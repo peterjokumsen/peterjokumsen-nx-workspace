@@ -1,5 +1,5 @@
 name: '[🧪] all'
-# Workflow to test and lint all application(s)
+# Workflow to test, lint, and check coverage for applications and libraries
 on:
   push:
     branches:
@@ -9,13 +9,57 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
-  id-token: write
-  contents: write
-  pull-requests: write
-  security-events: write
+  contents: read
 
 jobs:
+  # repo-wide lint checks
+  lint:
+    runs-on: ubuntu-latest
+    name: 'Lint 🔎'
+    permissions:
+      contents: read
+    env:
+      ACTIONLINT_VERSION: '1.7.12'
+      SHFMT_VERSION: '3.15.0'
+      GITLEAKS_VERSION: '8.30.1'
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Install lint tools 🧰'
+        shell: bash
+        run: |
+          set -euo pipefail
+          https_only='=https'
+          install_dir="$HOME/.local/bin"
+          mkdir -p "$install_dir"
+          echo "$install_dir" >> "$GITHUB_PATH"
+
+          curl --proto "$https_only" --proto-redir "$https_only" --tlsv1.2 -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C "$install_dir" actionlint
+          chmod +x "$install_dir/actionlint"
+
+          curl --proto "$https_only" --proto-redir "$https_only" --tlsv1.2 -fsSL -o "$install_dir/shfmt" \
+            "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
+          chmod +x "$install_dir/shfmt"
+
+          curl --proto "$https_only" --proto-redir "$https_only" --tlsv1.2 -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$install_dir" gitleaks
+          chmod +x "$install_dir/gitleaks"
+
+      - name: 'Run repo lint 🔎'
+        run: pnpm lint:repo
+
   # lint and test all affected
   test_and_lint:
     if: github.event.action != 'closed'
@@ -23,7 +67,7 @@ jobs:
     name: 'Test & lint 🧪'
     steps:
       - name: 'Checkout 📥'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
@@ -36,39 +80,30 @@ jobs:
 
       - name: 'Set SHAs 📝'
         id: set_base
-        uses: nrwl/nx-set-shas@v5
+        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
 
       - name: 'Check formatting 📐'
-        run: npx nx format:check
+        run: pnpm exec nx format:check
 
       - name: 'Lint, Test affected 🧪'
-        id: test_affected
         if: github.event_name != 'push'
+        shell: bash
         run: |
-          echo ::group::nx affected -t lint test --configuration=ci"
-          npx nx affected -t lint test --configuration=ci"
-          echo ::endgroup::
-          coverage_reports="No"
-          if [ -d "coverage" ]; then
-            coverage_reports="Yes"
-          fi
-
-          echo output [coverage_reports="$coverage_reports"]
-          echo "coverage_reports=$coverage_reports" >> "$GITHUB_OUTPUT"
+          echo "::group::nx affected -t lint test --configuration=ci"
+          pnpm exec nx affected -t lint test --configuration=ci
+          echo "::endgroup::"
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
       - name: 'Lint, Test all 🧪'
-        run: npx nx run-many -t lint test --configuration=ci
+        run: pnpm exec nx run-many -t lint test --configuration=ci
         if: github.event_name == 'push'
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
       - name: 'Publish coverage 📊'
-        if: |
-          github.event_name == 'push' ||
-          steps.test_affected.outputs.coverage_reports == 'Yes'
-        uses: codecov/codecov-action@v4
+        if: github.event_name == 'push'
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
         with:
           directory: coverage
           verbose: true

@@ -6,7 +6,7 @@ This document provides instructions for developing and maintaining the Blog appl
 
 The blog is built with **Angular (Standalone)** and is designed to be a lightweight, markdown-driven documentation and learning tracker.
 
-### Key Components:
+### Key Components
 
 - **`DisplayMarkdownComponent`**: The core component that fetches and renders markdown files from the `assets` folder.
 - **`PjMarkdownClient`**: Service (from `@peterjokumsen/ng-services`) used to fetch markdown content via HTTP.

@@ -11,7 +11,6 @@
     "**/.idea/**",
     "**/report/**",
     "**/*.svg",
-    "**/megalinter-reports/**",
     "**/*.spec.ts",
     "dist/**",
     "**/tsconfig.json",
@@ -20,6 +19,7 @@
     "**/tailwind.config.js",
     "**/.eslintrc.json",
     "apps/**/server.ts",
+    "**/jest.config.ts",
     "**/playwright.config.ts",
     "**/index.html",
     "**/game-store.ts"

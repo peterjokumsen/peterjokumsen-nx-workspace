@@ -2,7 +2,7 @@
 
 [![[🧪] all](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml)
 [![codecov](https://codecov.io/gh/peterjokumsen/peterjokumsen-nx-workspace/graph/badge.svg?token=0QX0KNI1R4)](https://codecov.io/gh/peterjokumsen/peterjokumsen-nx-workspace)
-[![🤖 MegaLinter](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/mega-linter.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/mega-linter.yml)
+[![[🚀] deploy](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml)
 
 This repository is meant as a playground of sorts, that I've created as a collection of applications and libraries, to play around with theories.
 
@@ -16,8 +16,6 @@ Application, located in [`apps/blog`](./apps/blog), is the initial project, to b
 
 Hosted as an [Azure Static Web App](https://docs.microsoft.com/en-us/azure/static-web-apps/overview), using bicep for infrastructure as code, at [https://blog.peterjokumsen.com](https://blog.peterjokumsen.com).
 
-Deployment workflow: [![[🚀] blog](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy-blog.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy-blog.yml)
-
 ### Bullet Journal
 
 <a href="https://bullet-journal.peterjokumsen.com" target="_blank" rel="noreferrer"><img alt="Bullet Journal" src="https://bullet-journal.peterjokumsen.com/logo-150.webp" width="150"></a>
@@ -26,8 +24,6 @@ Application, located in [`apps/bullet-journal`](./apps/bullet-journal). This an 
 
 Hosted as an [Azure Static Web App](https://docs.microsoft.com/en-us/azure/static-web-apps/overview), using bicep for infrastructure as code, at [https://bullet-journal.peterjokumsen.com](https://bullet-journal.peterjokumsen.com).
 
-Deployment workflow: [![[🚀] bullet-journal](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy-bullet-journal.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy-bullet-journal.yml)
-
 ### BB Score
 
 <!-- <a href="https://bb-score.peterjokumsen.com" target="_blank" rel="noreferrer"><img alt="BB Score" src="https://bb-score.peterjokumsen.com/icons/icon-152x152.png" width="152"></a> -->
@@ -35,8 +31,6 @@ Deployment workflow: [![[🚀] bullet-journal](https://github.com/peterjokumsen/
 Application, located in [`apps/bb-score`](./apps/bb-score). This is an application for scoring baseball games.
 
 <!-- Hosted as an [Azure Static Web App](https://docs.microsoft.com/en-us/azure/static-web-apps/overview), using bicep for infrastructure as code, at [https://bb-score.peterjokumsen.com](https://bb-score.peterjokumsen.com). -->
-
-Deployment workflow: [![[🚀] bb-score](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy-bb-score.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy-bb-score.yml)
 
 ## Libraries
 

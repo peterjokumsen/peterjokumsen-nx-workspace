@@ -18,7 +18,7 @@ Starting with deleting `Windows 3.1` files from my father's computer when I was 
 
 I am passionate about learning new technologies and solving problems in **_interesting ways_**.
 
-# What is the purpose of this blog?
+## What is the purpose of this blog?
 
 The purpose of this blog is:
 
@@ -26,13 +26,13 @@ The purpose of this blog is:
 - learn new things and grow as a software engineer
 - help others learn new things and grow as software engineers
 
-# What will you find on this blog?
+## What will you find on this blog?
 
 On this blog, you will find articles on various topics related to software engineering.
 
 I will cover topics such as programming languages, frameworks, tools, best practices, workarounds that I've found and some completely unrelated topics too.
 
-# Where is the repository for this blog?
+## Where is the repository for this blog?
 
 The repository for this blog is available on GitHub.
 

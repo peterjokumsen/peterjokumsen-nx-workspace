@@ -1,0 +1,240 @@
+name: '[🚀] deploy'
+# Workflow to build, preview, and deploy applications to Azure Static Web Apps
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches:
+      - main
+
+concurrency:
+  group: deploy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # build, preview or deploy each affected application
+  deploy:
+    if: github.event_name == 'push' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    name: '🏭 & 🚀 ${{ matrix.name }}'
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: blog
+            sub_domain: blog
+          - name: bb-score
+            sub_domain: bb-score
+          - name: bullet-journal
+            sub_domain: bullet-journal
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Set SHAs 📝'
+        id: set_base
+        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
+
+      - name: 'Check application is affected 📦'
+        id: is_affected
+        shell: bash
+        run: |
+          echo "::group::nx show projects --type app --affected"
+          affected_projects=$(pnpm exec nx show projects --type app --affected)
+
+          affected="No"
+          if grep -Fxq "${{ matrix.name }}" <<< "$affected_projects"; then
+            affected="Yes"
+          fi
+
+          echo "$affected_projects"
+          echo "::endgroup::"
+
+          echo "output [affected=$affected]"
+          echo "affected=$affected" >> "$GITHUB_OUTPUT"
+
+      - name: 'Build ${{ matrix.name }} 📦'
+        id: build_app
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_configuration="production"
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            build_configuration="staging"
+          fi
+          echo "$build_configuration is the configuration for branch ${{ github.ref }}"
+
+          echo "::group::nx run ${{ matrix.name }}:build:${build_configuration}"
+          pnpm exec nx run "${{ matrix.name }}:build:${build_configuration}"
+          echo "::endgroup::"
+        env:
+          NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+
+      - name: 'AZ CLI login 🔑'
+        if: steps.is_affected.outputs.affected == 'Yes'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: 'Deploy bicep 🚀'
+        if: |
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="${{ matrix.name }}"
+          sub_domain="${{ matrix.sub_domain }}"
+          deployment_name="${app}.main.${GITHUB_SHA:0:7}"
+          az deployment sub create \
+            --name "$deployment_name" \
+            --location westeurope \
+            --template-file .biceps/main.bicep \
+            --parameters \
+              location=westeurope \
+              appName="$app" \
+              subDomain="$sub_domain"
+
+      - name: 'Get SWA deployment token 🔑'
+        id: swa_token
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="${{ matrix.name }}"
+          api_key=$(az staticwebapp secrets list \
+            --name "${app}-static-web-app" \
+            --resource-group "${app}-swa-rg" \
+            --query properties.apiKey \
+            --output tsv)
+          echo "::add-mask::$api_key"
+          echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
+
+      - name: 'Deploy ${{ matrix.name }} to SWA 🚀'
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_env="production"
+          if [ "${{ github.event_name }}" != "push" ]; then
+            deploy_env="${{ github.event.pull_request.number }}"
+          fi
+          pnpm exec swa deploy "./dist/apps/${{ matrix.name }}/browser" \
+            --deployment-token "${{ steps.swa_token.outputs.api_key }}" \
+            --env "$deploy_env" \
+            --swa-config-location "./dist/apps/${{ matrix.name }}/browser"
+
+      - name: 'Get deployment URL & wait 🌐'
+        id: deployment_url
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="${{ matrix.name }}"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            hostname=$(az staticwebapp show \
+              --name "${app}-static-web-app" \
+              --resource-group "${app}-swa-rg" \
+              --query "properties.defaultHostname || defaultHostname" \
+              --output tsv)
+          else
+            hostname=$(az staticwebapp environment show \
+              --name "${app}-static-web-app" \
+              --resource-group "${app}-swa-rg" \
+              --environment-name "${{ github.event.pull_request.number }}" \
+              --query "properties.hostname || hostname" \
+              --output tsv)
+          fi
+          url="https://${hostname}"
+          echo "deployed_url=$url" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### ${{ matrix.name }} deployment"
+            echo ""
+            echo "- URL: $url"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for attempt in $(seq 1 60); do
+            if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null "$url"; then
+              echo "Deployment reachable at $url"
+              exit 0
+            fi
+            echo "Waiting for $url (attempt $attempt/60)"
+            sleep 2
+          done
+
+          echo "Deployment at $url did not become reachable in time" >&2
+          exit 1
+
+      - name: 'Comment preview URL ✍️'
+        if: |
+          github.event_name == 'pull_request' &&
+          steps.is_affected.outputs.affected == 'Yes'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
+        with:
+          number: ${{ github.event.pull_request.number }}
+          header: preview_${{ matrix.name }}
+          message: |
+            **${{ matrix.name }} preview:** ${{ steps.deployment_url.outputs.deployed_url }}
+
+  # close preview environments when a pull request is closed
+  close:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    name: '🧹 close preview'
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [blog, bb-score, bullet-journal]
+    steps:
+      - name: 'AZ CLI login 🔑'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: 'Close preview environment 🚪'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="${{ matrix.name }}"
+          swa_name="${app}-static-web-app"
+          resource_group="${app}-swa-rg"
+          environment_name="${{ github.event.pull_request.number }}"
+
+          environment_count=$(az staticwebapp environment list \
+            --name "$swa_name" \
+            --resource-group "$resource_group" \
+            --query "[?name=='${environment_name}'] | length(@)" \
+            --output tsv)
+          if [ "$environment_count" != "0" ]; then
+            az staticwebapp environment delete \
+              --name "$swa_name" \
+              --resource-group "$resource_group" \
+              --environment-name "$environment_name" \
+              --yes
+          else
+            echo "No preview environment '$environment_name' found for '$app'; nothing to close."
+          fi

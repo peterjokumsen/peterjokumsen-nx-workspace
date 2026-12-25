@@ -64,8 +64,8 @@ argument instead of running a misleading partial check.
   it: `pnpm exec nx affected -t build --base=<base> --parallel=5`.
 - E2E only for relevant apps when configured and practical; otherwise note
   it was not run.
-- Docs/other-file checks: relevant Prettier check and MegaLinter
-  (`pnpm run mega-lint`) where available; do not stall on unavailable
+- Docs/other-file checks: relevant Prettier check and repo-wide lint
+  (`pnpm run lint:repo`) where available; do not stall on unavailable
   network/tooling.
 - Bicep changes: `az bicep build --file .biceps/main.bicep` and
   `az bicep lint --file .biceps/main.bicep` when `az` is available.
@@ -77,5 +77,5 @@ argument instead of running a misleading partial check.
 - List checks not run and why (missing dependencies/tools, out-of-scope
   E2E, etc.).
 - Explicitly state that local checks do not verify remote required checks
-  (`Test & lint 🧪`, `MegaLinter` on the latest PR candidate) or authorize
+  (`Test & lint 🧪`, `Lint 🔎` on the latest PR candidate) or authorize
   merge.

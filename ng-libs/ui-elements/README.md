@@ -12,7 +12,7 @@ This library is meant as a collection of reusable UI elements.
 - [PageIntroduction `pj-ui-page-introduction`](./src/lib/page-introduction/page-introduction.component.ts)
 - [RouterNav `pj-ui-router-nav`](./src/lib/router-nav/router-nav.component.ts)
 
-The plan is to document these components in `/development-notes/ui-elements` of the blog, [here](https://blog.peterjokumsen.com/development-notes/ui-elements). 🤞
+The plan is to document these components in [the blog's ui-elements development notes](https://blog.peterjokumsen.com/development-notes/ui-elements). 🤞
 
 ## Running unit tests
 

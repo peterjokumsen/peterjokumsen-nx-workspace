@@ -5,7 +5,15 @@
   "scripts": {
     "prepare": "husky || true",
     "update-peer-dependencies": "node update-peer-dependencies.js",
-    "mega-lint": "npx mega-linter-runner --flavor javascript",
+    "lint:repo": "concurrently --names markdown,spell,copy-paste,editorconfig,shell,actions,yaml,secrets \"pnpm run lint:markdown\" \"pnpm run lint:spell\" \"pnpm run lint:copy-paste\" \"pnpm run lint:editorconfig\" \"pnpm run lint:shell\" \"pnpm run lint:actions\" \"pnpm run lint:yaml\" \"pnpm run lint:secrets\"",
+    "lint:markdown": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#dist\" \"#coverage\" \"#.nx\" \"#.angular\" \"#ts-libs/md-parser/test-mds\"",
+    "lint:spell": "cspell lint --no-progress --show-context --show-suggestions --no-must-find-files -c .cspell.json .",
+    "lint:copy-paste": "jscpd --gitignore --reporters console -c .jscpd.json .",
+    "lint:editorconfig": "editorconfig-checker -no-color -exclude LICENSE",
+    "lint:shell": "node scripts/run-optional-tool.mjs shellcheck --color=auto --external-sources $(git ls-files --cached --others --exclude-standard '*.sh' '*.bash') && node scripts/run-optional-tool.mjs shfmt -d $(git ls-files --cached --others --exclude-standard '*.sh' '*.bash')",
+    "lint:actions": "node scripts/run-optional-tool.mjs actionlint $(git ls-files --cached --others --exclude-standard '.github/workflows/*.yml' '.github/workflows/*.yaml')",
+    "lint:yaml": "node scripts/run-optional-tool.mjs yamllint --format standard -c .yamllint.yml $(git ls-files --cached --others --exclude-standard '*.yml' '*.yaml' | grep -v '^pnpm-lock.yaml$')",
+    "lint:secrets": "node scripts/run-optional-tool.mjs gitleaks detect --redact --verbose --source .",
     "format": "nx format:write",
     "format:check": "nx format:check",
     "prep-commit": "nx format:write && nx affected --uncommitted -t lint test --parallel=5",
@@ -93,6 +101,8 @@
     "@typescript-eslint/utils": "8.40.0",
     "autoprefixer": "^10.4.20",
     "concurrently": "^9.1.2",
+    "cspell": "10.7.0",
+    "editorconfig-checker": "6.2.0",
     "esbuild": "^0.19.2",
     "eslint": "8.57.0",
     "eslint-config-prettier": "10.0.0",
@@ -103,7 +113,10 @@
     "jest-environment-jsdom": "30.0.0",
     "jest-environment-node": "^29.7.0",
     "jest-preset-angular": "16.0.0",
+    "jest-util": "^30.0.0",
+    "jscpd": "4.0.8",
     "jsonc-eslint-parser": "^2.4.0",
+    "markdownlint-cli2": "0.25.0",
     "ng-mocks": "^14.13.2",
     "ng-packagr": "21.2.2",
     "nx": "22.6.3",
@@ -115,7 +128,6 @@
     "sharp": "^0.34.1",
     "ts-jest": "29.4.5",
     "ts-node": "10.9.2",
-    "typescript": "5.9.3",
-    "jest-util": "^30.0.0"
+    "typescript": "5.9.3"
   }
 }
