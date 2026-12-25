@@ -525,9 +525,8 @@ describe('SheetsFamilyQuestRepository contract', () => {
       RevisionConflictError,
     );
     expect(
-      (await repository.listQuestRevisions(SYNTHETIC_PREVIEW_ACTOR, lanternId))
-        .length,
-    ).toBe(2);
+      await repository.listQuestRevisions(SYNTHETIC_PREVIEW_ACTOR, lanternId),
+    ).toHaveLength(2);
   });
 
   it('creates, claims and revokes invitations with durable idempotency and authorization', async () => {
