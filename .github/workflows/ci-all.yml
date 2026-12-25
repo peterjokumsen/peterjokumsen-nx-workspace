@@ -40,19 +40,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          https_only='=https'
           install_dir="$HOME/.local/bin"
           mkdir -p "$install_dir"
           echo "$install_dir" >> "$GITHUB_PATH"
 
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+          curl --proto "$https_only" --proto-redir "$https_only" --tlsv1.2 -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
             | tar -xz -C "$install_dir" actionlint
           chmod +x "$install_dir/actionlint"
 
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$install_dir/shfmt" \
+          curl --proto "$https_only" --proto-redir "$https_only" --tlsv1.2 -fsSL -o "$install_dir/shfmt" \
             "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_amd64"
           chmod +x "$install_dir/shfmt"
 
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+          curl --proto "$https_only" --proto-redir "$https_only" --tlsv1.2 -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | tar -xz -C "$install_dir" gitleaks
           chmod +x "$install_dir/gitleaks"
 
