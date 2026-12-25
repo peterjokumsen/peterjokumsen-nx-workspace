@@ -1,0 +1,30 @@
+{
+  "name": "Family Quest",
+  "short_name": "Family Quest",
+  "description": "A cozy, invitation-only family quest tracker.",
+  "display": "standalone",
+  "scope": "./",
+  "start_url": "./",
+  "theme_color": "#4f378b",
+  "background_color": "#fef7ff",
+  "icons": [
+    {
+      "src": "icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

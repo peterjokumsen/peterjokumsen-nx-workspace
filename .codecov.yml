@@ -48,3 +48,6 @@ component_management:
     - component_id: app_bullet_journal
       paths:
         - apps/bullet-journal/**
+    - component_id: app_family_quest
+      paths:
+        - apps/family-quest/**

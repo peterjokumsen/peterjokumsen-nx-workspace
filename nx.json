@@ -69,9 +69,14 @@
             "apps/bb-score",
             "apps/blog",
             "apps/bullet-journal",
+            "apps/family-quest",
+            "apps/family-quest-e2e",
             "ng-libs/md-renderer",
             "ng-libs/services",
-            "ng-libs/ui-elements"
+            "ng-libs/ui-elements",
+            "ng-libs/family-quest/data-access",
+            "ng-libs/family-quest/feature-shell",
+            "ng-libs/family-quest/feature-quests"
           ]
         },
         "inputs": [
@@ -167,9 +172,12 @@
         "apps/bb-score/**/*",
         "apps/blog/**/*",
         "apps/bullet-journal/**/*",
+        "apps/family-quest/**/*",
+        "apps/family-quest-e2e/**/*",
         "ng-libs/md-renderer/**/*",
         "ng-libs/services/**/*",
-        "ng-libs/ui-elements/**/*"
+        "ng-libs/ui-elements/**/*",
+        "ng-libs/family-quest/**/*"
       ]
     },
     {
@@ -181,9 +189,11 @@
         "apps/bb-score/**/*",
         "apps/blog/**/*",
         "apps/bullet-journal/**/*",
+        "apps/family-quest/**/*",
         "ng-libs/md-renderer/**/*",
         "ng-libs/services/**/*",
         "ng-libs/ui-elements/**/*",
+        "ng-libs/family-quest/**/*",
         "ts-libs/md-parser/**/*",
         "ts-libs/ts-md-models/**/*",
         "ts-libs/ts-utils/**/*"
