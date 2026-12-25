@@ -3,6 +3,8 @@ description: Implement a GitHub issue with traceability, local validation and bo
 argument-hint: '#issue'
 ---
 
+# Implement Command
+
 Follow the canonical playbook at `.agents/workflows/implement.md` with these
 arguments:
 

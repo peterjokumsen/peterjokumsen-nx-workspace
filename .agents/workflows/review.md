@@ -31,34 +31,41 @@ tracker.
 
 ## Procedure
 
-1. **Establish the candidate**
-   - Resolve the PR and inspect `gh pr view --json number,title,body,state,
+### 1. Establish the candidate
+
+- Resolve the PR and inspect `gh pr view --json number,title,body,state,
 isDraft,baseRefName,baseRefOid,headRefName,headRefOid,author,commits,files,statusCheckRollup,reviewDecision`
-     plus the diff (`gh pr diff`) or local `git diff base...head`.
-   - Read the linked issue(s), acceptance criteria, stack relationship and
-     current check state. Note exact head/base SHAs reviewed and any
-     uncommitted/stale/closed/blocked condition.
-2. **Inspect changes against rules**
-   - Check scope alignment, small focused diff, Angular/Nx conventions,
-     tests for changed behavior, docs/configuration consistency and Bicep/
-     workflow boundaries as applicable.
-   - Look for correctness bugs, regressions, missing edge cases/tests,
-     security/privacy issues, generated-artifact edits, unrelated lockfile
-     changes, gate weakening and documentation drift.
-   - Treat existing required checks (`Test & lint 🧪`, `MegaLinter`) as
-     evidence only when observed on the current candidate; SonarCloud is not
-     configured here. Flag missing/unverified evidence rather than assuming
-     green.
-3. **Report**
-   - Order findings by severity: **Critical**, **Warning**, **Nit**.
-   - For each finding include `file:line` (or a precise evidence reference),
-     what is wrong, why it matters and a minimal suggested direction. Do not
-     include unrequested large rewrites.
-   - Summarize acceptance-criteria status, test/validation evidence, missing
-     checks and open questions. If no issues are found, say so and list any
-     residual risk/unverified areas.
-4. **Publish only when requested**
-   - Only when the user explicitly asks, post/update the review on the PR
-     (`gh pr review`/`gh pr comment`) or issue comment; otherwise return the
-     report and state that nothing was posted. Do not approve or merge unless
-     explicitly instructed by the owner with appropriate permissions.
+  plus the diff (`gh pr diff`) or local `git diff base...head`.
+- Read the linked issue(s), acceptance criteria, stack relationship and
+  current check state. Note exact head/base SHAs reviewed and any
+  uncommitted/stale/closed/blocked condition.
+
+### 2. Inspect changes against rules
+
+- Check scope alignment, small focused diff, Angular/Nx conventions,
+  tests for changed behavior, docs/configuration consistency and Bicep/
+  workflow boundaries as applicable.
+- Look for correctness bugs, regressions, missing edge cases/tests,
+  security/privacy issues, generated-artifact edits, unrelated lockfile
+  changes, gate weakening and documentation drift.
+- Treat existing required checks (`Test & lint 🧪`, `MegaLinter`) as
+  evidence only when observed on the current candidate; SonarCloud is not
+  configured here. Flag missing/unverified evidence rather than assuming
+  green.
+
+### 3. Report
+
+- Order findings by severity: **Critical**, **Warning**, **Nit**.
+- For each finding include `file:line` (or a precise evidence reference),
+  what is wrong, why it matters and a minimal suggested direction. Do not
+  include large rewrites that were not requested.
+- Summarize acceptance-criteria status, test/validation evidence, missing
+  checks and open questions. If no issues are found, say so and list any
+  residual risk/unverified areas.
+
+### 4. Publish only when requested
+
+- Only when the user explicitly asks, post/update the review on the PR
+  (`gh pr review`/`gh pr comment`) or issue comment; otherwise return the
+  report and state that nothing was posted. Do not approve or merge unless
+  explicitly instructed by the owner with appropriate permissions.

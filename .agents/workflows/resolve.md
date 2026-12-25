@@ -47,43 +47,54 @@ automation workflows to work around access limits.
 
 ## Procedure
 
-1. **Refresh candidate state**
-   - Inspect PR state, base/head SHAs, draft/mergeability, reviews and checks
-     (`gh pr view <n> --json ...`, `gh pr checks <n>`). Stop if the PR is
-     closed/merged; report stale branch or unknown candidate instead of fixing
-     the wrong SHA.
-   - Confirm the local worktree matches the candidate branch/head or use the
-     appropriate worktree. Preserve unrelated uncommitted work.
-2. **Collect actionable findings**
-   - Gather review threads, failing required checks and linked issue acceptance
-     criteria. Use blocking `gh pr checks <n> --watch --fail-fast` when waiting
-     for current checks; use `gh run watch <run-id> --exit-status` or
-     `gh run view <run-id> --job <job-id> --log-failed` for logs.
-   - If checks have not registered, verify whether the PR targets a supported
-     workflow branch (`main`); record unobserved remote checks honestly.
-3. **Check and record the attempt budget**
-   - Find the persisted attempt records in the issue/PR handover comments (or
-     repository tooling if later added). If three remediation attempts are
-     already recorded for this PR, stop and post/update the handover with
-     evidence and next owner action.
-   - Otherwise record the next attempt number and current head SHA.
-4. **Fix at the earliest owning layer**
-   - For shared stack findings, fix in the earliest parent/root layer that
-     owns the cause, not by masking in a descendant. Keep changes scoped to the
-     finding/issue; ask or open/link a follow-up for unrelated defects.
-   - Follow `.agents/workflows/validate.md` and repository rules; add/update
-     tests for behavior changes.
-5. **Restack, validate, push and revalidate**
-   - Commit conventionally. Use `gh stack sync`/`gh stack rebase` and
-     `gh stack push`/`submit` to propagate parent fixes; never plain force
-     push.
-   - Revalidate the exact new candidate head/base (and invalidated descendants)
-     with local checks and blocking remote checks. Discard stale findings tied
-     to old SHAs.
-6. **Hand over when blocked or complete**
-   - Update the issue/PR with attempt count and remaining budget, current
-     head/base SHAs, stack position, exact checks run and results, failed check
-     links/key errors, completed fixes, blockers and next action.
-   - If GitHub is unavailable/read-only, prepare the pending updates and state
-     they were not published. Never claim unobserved checks passed or merge the
-     PR.
+### 1. Refresh candidate state
+
+- Inspect PR state, base/head SHAs, draft/mergeability, reviews and checks
+  (`gh pr view <n> --json ...`, `gh pr checks <n>`). Stop if the PR is
+  closed/merged; report stale branch or unknown candidate instead of fixing
+  the wrong SHA.
+- Confirm the local worktree matches the candidate branch/head or use the
+  appropriate worktree. Preserve unrelated uncommitted work.
+
+### 2. Collect actionable findings
+
+- Gather review threads, failing required checks and linked issue acceptance
+  criteria. Use blocking `gh pr checks <n> --watch --fail-fast` when waiting
+  for current checks; use `gh run watch <run-id> --exit-status` or
+  `gh run view <run-id> --job <job-id> --log-failed` for logs.
+- If checks have not registered, verify whether the PR targets a supported
+  workflow branch (`main`); record unobserved remote checks honestly.
+
+### 3. Check and record the attempt budget
+
+- Find the persisted attempt records in the issue/PR handover comments (or
+  repository tooling if later added). If three remediation attempts are
+  already recorded for this PR, stop and post/update the handover with
+  evidence and next owner action.
+- Otherwise record the next attempt number and current head SHA.
+
+### 4. Fix at the earliest owning layer
+
+- For shared stack findings, fix in the earliest parent/root layer that
+  owns the cause, not by masking in a descendant. Keep changes scoped to the
+  finding/issue; ask or open/link a follow-up for unrelated defects.
+- Follow `.agents/workflows/validate.md` and repository rules; add/update
+  tests for behavior changes.
+
+### 5. Restack, validate, push and revalidate
+
+- Commit conventionally. Use `gh stack sync`/`gh stack rebase` and
+  `gh stack push`/`submit` to propagate parent fixes; never plain force
+  push.
+- Revalidate the exact new candidate head/base (and invalidated descendants)
+  with local checks and blocking remote checks. Discard stale findings tied
+  to old SHAs.
+
+### 6. Hand over when blocked or complete
+
+- Update the issue/PR with attempt count and remaining budget, current
+  head/base SHAs, stack position, exact checks run and results, failed check
+  links/key errors, completed fixes, blockers and next action.
+- If GitHub is unavailable/read-only, prepare the pending updates and state
+  they were not published. Never claim unobserved checks passed or merge the
+  PR.

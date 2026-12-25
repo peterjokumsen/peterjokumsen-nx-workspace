@@ -3,6 +3,8 @@ description: Resolve authorized review or CI findings with root-cause fixes and 
 argument-hint: '#PR|#issue'
 ---
 
+# Resolve Command
+
 Follow the canonical playbook at `.agents/workflows/resolve.md` with these
 arguments:
 

@@ -3,6 +3,8 @@ description: Review a PR or issue candidate read-only against acceptance criteri
 argument-hint: '#PR|#issue'
 ---
 
+# Review Command
+
 Follow the canonical playbook at `.agents/workflows/review.md` with these
 arguments:
 
