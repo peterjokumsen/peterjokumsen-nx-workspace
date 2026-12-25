@@ -17,39 +17,10 @@ permissions:
   contents: read
 
 jobs:
-  # Explicit, protected authorization gate for Family Quest live deployment.
-  # Family Quest deployment remains fail-closed until #258 owner authorization.
-  authorize_family_quest:
-    if: |
-      vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true' &&
-      (github.event_name == 'push' || github.event.action != 'closed')
-    runs-on: ubuntu-latest
-    name: '🔐 family-quest deployment authorization'
-    environment: family-quest-production
-    permissions:
-      contents: read
-    outputs:
-      authorized: ${{ steps.gate.outputs.authorized }}
-    steps:
-      - name: 'Check explicit Family Quest authorization 🔐'
-        id: gate
-        shell: bash
-        env:
-          AUTHORIZED: ${{ vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED }}
-        run: |
-          set -euo pipefail
-          if [ "${AUTHORIZED:-}" = "true" ]; then
-            echo "authorized=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "authorized=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  # build, preview or deploy each affected application
+  # build, preview or deploy each affected existing application
   deploy:
     if: |
-      always() &&
-      (github.event_name == 'push' || github.event.action != 'closed')
-    needs: authorize_family_quest
+      github.event_name == 'push' || github.event.action != 'closed'
     runs-on: ubuntu-latest
     name: '🏭 & 🚀 ${{ matrix.name }}'
     permissions:
@@ -66,8 +37,6 @@ jobs:
             sub_domain: bb-score
           - name: bullet-journal
             sub_domain: bullet-journal
-          - name: family-quest
-            sub_domain: family-quest
     steps:
       - name: 'Checkout 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -117,44 +86,8 @@ jobs:
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
-      - name: 'Validate Family Quest SWA artifact 🔎'
-        id: swa_artifact
-        if: |
-          matrix.name == 'family-quest' &&
-          steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          target="preview"
-          if [ "${EVENT_NAME}" = "push" ]; then
-            target="production"
-          fi
-          node scripts/family-quest-swa-artifact.mjs \
-            --target "$target" \
-            --output "dist/swa/family-quest"
-          echo "path=dist/swa/family-quest" >> "$GITHUB_OUTPUT"
-
-      - name: 'Evaluate deployment gate 🔒'
-        id: deployment_gate
-        shell: bash
-        env:
-          APP: ${{ matrix.name }}
-          AUTHORIZED: ${{ needs.authorize_family_quest.outputs.authorized }}
-          AUTHORIZATION_RESULT: ${{ needs.authorize_family_quest.result }}
-        run: |
-          set -euo pipefail
-          node scripts/family-quest-deployment-gate.mjs gate \
-            --app "$APP" \
-            --authorized "$AUTHORIZED" \
-            --authorization-result "$AUTHORIZATION_RESULT" \
-            --github-output "$GITHUB_OUTPUT"
-
       - name: 'AZ CLI login 🔑'
-        if: |
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes'
+        if: steps.is_affected.outputs.affected == 'Yes'
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -165,18 +98,13 @@ jobs:
         if: |
           github.event_name == 'push' &&
           github.ref == 'refs/heads/main' &&
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes'
+          steps.is_affected.outputs.affected == 'Yes'
         shell: bash
         run: |
           set -euo pipefail
           app="${{ matrix.name }}"
           sub_domain="${{ matrix.sub_domain }}"
           deployment_name="${app}.main.${GITHUB_SHA:0:7}"
-          extra_params=()
-          if [ "${app}" = "family-quest" ]; then
-            extra_params=(dailyQuotaGb=0.05 appInsightsSamplingPercentage=50)
-          fi
           az deployment sub create \
             --name "$deployment_name" \
             --location westeurope \
@@ -184,78 +112,11 @@ jobs:
             --parameters \
               location=westeurope \
               appName="$app" \
-              subDomain="$sub_domain" \
-              "${extra_params[@]}"
-
-      - name: 'Check Family Quest SWA resource 🔎'
-        id: swa_resource
-        if: |
-          matrix.name == 'family-quest' &&
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if az staticwebapp show \
-            --name family-quest-static-web-app \
-            --resource-group family-quest-swa-rg \
-            --query name \
-            --output tsv >/dev/null 2>&1; then
-            echo "exists=Yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=No" >> "$GITHUB_OUTPUT"
-            echo "::notice::Family Quest SWA resource is missing; authorized provisioning under #258 is required before preview or deployment."
-          fi
-
-      - name: 'Check Family Quest preview capacity 📊'
-        id: preview_capacity
-        if: |
-          matrix.name == 'family-quest' &&
-          github.event_name == 'pull_request' &&
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes' &&
-          steps.swa_resource.outputs.exists == 'Yes'
-        shell: bash
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          environments=$(az staticwebapp environment list \
-            --name family-quest-static-web-app \
-            --resource-group family-quest-swa-rg \
-            --query "[?name!='production'].name" \
-            --output tsv)
-          node scripts/family-quest-deployment-gate.mjs preview-capacity \
-            --app family-quest \
-            --event pull_request \
-            --pr "$PR_NUMBER" \
-            --environments "$environments" \
-            --github-output "$GITHUB_OUTPUT"
-
-      - name: 'Confirm deployment readiness ✅'
-        id: deployment_ready
-        shell: bash
-        env:
-          APP: ${{ matrix.name }}
-          AFFECTED: ${{ steps.is_affected.outputs.affected }}
-          GATE_ALLOWED: ${{ steps.deployment_gate.outputs.allowed }}
-          RESOURCE_EXISTS: ${{ steps.swa_resource.outputs.exists }}
-          CAPACITY_ALLOWED: ${{ steps.preview_capacity.outputs.allowed }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          node scripts/family-quest-deployment-gate.mjs readiness \
-            --app "$APP" \
-            --affected "$AFFECTED" \
-            --gate-allowed "$GATE_ALLOWED" \
-            --resource-exists "$RESOURCE_EXISTS" \
-            --capacity-allowed "$CAPACITY_ALLOWED" \
-            --event "$EVENT_NAME" \
-            --github-output "$GITHUB_OUTPUT"
+              subDomain="$sub_domain"
 
       - name: 'Get SWA deployment token 🔑'
         id: swa_token
-        if: steps.deployment_ready.outputs.ready == 'Yes'
+        if: steps.is_affected.outputs.affected == 'Yes'
         shell: bash
         run: |
           set -euo pipefail
@@ -269,7 +130,7 @@ jobs:
           echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
 
       - name: 'Deploy ${{ matrix.name }} to SWA 🚀'
-        if: steps.deployment_ready.outputs.ready == 'Yes'
+        if: steps.is_affected.outputs.affected == 'Yes'
         shell: bash
         env:
           APP: ${{ matrix.name }}
@@ -282,9 +143,6 @@ jobs:
             deploy_env="${PR_NUMBER}"
           fi
           deploy_path="dist/apps/${APP}/browser"
-          if [ "${APP}" = "family-quest" ]; then
-            deploy_path="dist/swa/family-quest"
-          fi
           # Retry swa deploy to absorb transient ETXTBSY/Ultracache (401) failures
           # observed on runner images (see docs/deployment/swa-deployment.md).
           for attempt in 1 2 3; do
@@ -302,7 +160,7 @@ jobs:
 
       - name: 'Get deployment URL & wait 🌐'
         id: deployment_url
-        if: steps.deployment_ready.outputs.ready == 'Yes'
+        if: steps.is_affected.outputs.affected == 'Yes'
         shell: bash
         run: |
           set -euo pipefail
@@ -349,7 +207,7 @@ jobs:
       - name: 'Comment preview URL ✍️'
         if: |
           github.event_name == 'pull_request' &&
-          steps.deployment_ready.outputs.ready == 'Yes'
+          steps.is_affected.outputs.affected == 'Yes'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
           number: ${{ github.event.pull_request.number }}
@@ -357,7 +215,261 @@ jobs:
           message: |
             **${{ matrix.name }} preview:** ${{ steps.deployment_url.outputs.deployed_url }}
 
-  # close preview environments when a pull request is closed
+  # Build and validate the synthetic-only Family Quest static artifact without
+  # Azure credentials. Live Family Quest previews are intentionally disabled.
+  validate_family_quest:
+    if: |
+      github.event_name == 'push' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    name: '🧪 Family Quest static artifact'
+    permissions:
+      contents: read
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Set SHAs 📝'
+        id: set_base
+        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
+
+      - name: 'Check Family Quest is affected 📦'
+        id: is_affected
+        shell: bash
+        run: |
+          set -euo pipefail
+          affected_projects=$(pnpm exec nx show projects --type app --affected)
+          affected="No"
+          if grep -Fxq 'family-quest' <<< "$affected_projects"; then
+            affected="Yes"
+          fi
+          echo "affected=$affected" >> "$GITHUB_OUTPUT"
+
+      - name: 'Build Family Quest static output 📦'
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_configuration="staging"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            build_configuration="production"
+          fi
+          pnpm exec nx run "family-quest:build:${build_configuration}"
+
+      - name: 'Package Family Quest artifact 🔎'
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          target="preview"
+          if [ "${EVENT_NAME}" = "push" ]; then
+            target="production"
+          fi
+          node scripts/family-quest-swa-artifact.mjs \
+            --target "$target" \
+            --output "dist/swa/family-quest"
+
+  # Credential-bearing production deployment for Family Quest. This job is
+  # fail-closed: it only runs for trusted pushes to main, inside the protected
+  # environment, and only when the explicit authorization variable is true.
+  # Pull request code can never reach these Azure credentials or deployment tokens.
+  deploy_family_quest:
+    if: |
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'
+    needs: validate_family_quest
+    runs-on: ubuntu-latest
+    name: '🔐 & 🚀 family-quest production'
+    environment: family-quest-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Set SHAs 📝'
+        id: set_base
+        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
+
+      - name: 'Check Family Quest is affected 📦'
+        id: is_affected
+        shell: bash
+        run: |
+          set -euo pipefail
+          affected_projects=$(pnpm exec nx show projects --type app --affected)
+          affected="No"
+          if grep -Fxq 'family-quest' <<< "$affected_projects"; then
+            affected="Yes"
+          fi
+          echo "affected=$affected" >> "$GITHUB_OUTPUT"
+
+      - name: 'Build Family Quest production output 📦'
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec nx run family-quest:build:production
+
+      - name: 'Package Family Quest production artifact 🔎'
+        if: steps.is_affected.outputs.affected == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/family-quest-swa-artifact.mjs \
+            --target production \
+            --output "dist/swa/family-quest"
+
+      - name: 'Evaluate deployment gate 🔒'
+        id: deployment_gate
+        shell: bash
+        env:
+          AUTHORIZED: ${{ vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED }}
+          AUTHORIZATION_RESULT: success
+        run: |
+          set -euo pipefail
+          node scripts/family-quest-deployment-gate.mjs gate \
+            --app family-quest \
+            --authorized "$AUTHORIZED" \
+            --authorization-result "$AUTHORIZATION_RESULT" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: 'AZ CLI login 🔑'
+        if: |
+          steps.is_affected.outputs.affected == 'Yes' &&
+          steps.deployment_gate.outputs.allowed == 'Yes'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: 'Deploy Family Quest bicep 🚀'
+        if: |
+          steps.is_affected.outputs.affected == 'Yes' &&
+          steps.deployment_gate.outputs.allowed == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deployment_name="family-quest.main.${GITHUB_SHA:0:7}"
+          az deployment sub create \
+            --name "$deployment_name" \
+            --location westeurope \
+            --template-file .biceps/main.bicep \
+            --parameters \
+              location=westeurope \
+              appName=family-quest \
+              subDomain=family-quest \
+              dailyQuotaGb=0.05 \
+              appInsightsSamplingPercentage=50
+
+      - name: 'Check Family Quest SWA resource 🔎'
+        id: swa_resource
+        if: |
+          steps.is_affected.outputs.affected == 'Yes' &&
+          steps.deployment_gate.outputs.allowed == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! az staticwebapp show \
+            --name family-quest-static-web-app \
+            --resource-group family-quest-swa-rg \
+            --query name \
+            --output tsv >/dev/null 2>&1; then
+            echo "::error::Family Quest SWA resource is missing after authorized provisioning." >&2
+            exit 1
+          fi
+          echo "exists=Yes" >> "$GITHUB_OUTPUT"
+
+      - name: 'Confirm deployment readiness ✅'
+        id: deployment_ready
+        shell: bash
+        env:
+          AFFECTED: ${{ steps.is_affected.outputs.affected }}
+          GATE_ALLOWED: ${{ steps.deployment_gate.outputs.allowed }}
+          RESOURCE_EXISTS: ${{ steps.swa_resource.outputs.exists }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          node scripts/family-quest-deployment-gate.mjs readiness \
+            --app family-quest \
+            --affected "$AFFECTED" \
+            --gate-allowed "$GATE_ALLOWED" \
+            --resource-exists "$RESOURCE_EXISTS" \
+            --event "$EVENT_NAME" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: 'Get Family Quest SWA deployment token 🔑'
+        id: swa_token
+        if: steps.deployment_ready.outputs.ready == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          api_key=$(az staticwebapp secrets list \
+            --name family-quest-static-web-app \
+            --resource-group family-quest-swa-rg \
+            --query properties.apiKey \
+            --output tsv)
+          echo "::add-mask::$api_key"
+          echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
+
+      - name: 'Deploy Family Quest to SWA 🚀'
+        if: steps.deployment_ready.outputs.ready == 'Yes'
+        shell: bash
+        env:
+          APP: family-quest
+        run: |
+          set -euo pipefail
+          deploy_path="dist/swa/family-quest"
+          pnpm exec swa deploy "./${deploy_path}" \
+            --deployment-token "${{ steps.swa_token.outputs.api_key }}" \
+            --env production \
+            --swa-config-location "./${deploy_path}"
+
+      - name: 'Get deployment URL & wait 🌐'
+        id: deployment_url
+        if: steps.deployment_ready.outputs.ready == 'Yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          hostname=$(az staticwebapp show \
+            --name family-quest-static-web-app \
+            --resource-group family-quest-swa-rg \
+            --query "properties.defaultHostname || defaultHostname" \
+            --output tsv)
+          url="https://${hostname}"
+          echo "deployed_url=$url" >> "$GITHUB_OUTPUT"
+          {
+            echo "### family-quest deployment"
+            echo ""
+            echo "- URL: $url"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for attempt in $(seq 1 60); do
+            if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null "$url"; then
+              echo "Deployment reachable at $url"
+              exit 0
+            fi
+            echo "Waiting for $url (attempt $attempt/60)"
+            sleep 2
+          done
+          echo "Deployment at $url did not become reachable in time" >&2
+          exit 1
+
+  # close preview environments when a pull request is closed.
+  # Family Quest live preview environments are disabled, so it is intentionally
+  # excluded from this Azure-credentialed cleanup path.
   close:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'
     runs-on: ubuntu-latest
@@ -372,55 +484,18 @@ jobs:
           - name: blog
           - name: bb-score
           - name: bullet-journal
-          - name: family-quest
     steps:
       - name: 'Checkout 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: 'Evaluate cleanup gate 🔒'
-        id: cleanup_gate
-        shell: bash
-        env:
-          APP: ${{ matrix.name }}
-          AUTHORIZED: ${{ vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED }}
-        run: |
-          set -euo pipefail
-          node scripts/family-quest-deployment-gate.mjs cleanup-gate \
-            --app "$APP" \
-            --authorized "$AUTHORIZED" \
-            --github-output "$GITHUB_OUTPUT"
-
       - name: 'AZ CLI login 🔑'
-        if: steps.cleanup_gate.outputs.allowed == 'Yes'
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: 'Check Family Quest SWA resource for cleanup 🔎'
-        id: close_resource
-        if: |
-          matrix.name == 'family-quest' &&
-          steps.cleanup_gate.outputs.allowed == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if az staticwebapp show \
-            --name family-quest-static-web-app \
-            --resource-group family-quest-swa-rg \
-            --query name \
-            --output tsv >/dev/null 2>&1; then
-            echo "exists=Yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=No" >> "$GITHUB_OUTPUT"
-            echo "::notice::Family Quest SWA resource is missing; nothing to close."
-          fi
-
       - name: 'Close preview environment 🚪'
-        if: |
-          steps.cleanup_gate.outputs.allowed == 'Yes' &&
-          (matrix.name != 'family-quest' || steps.close_resource.outputs.exists == 'Yes')
         shell: bash
         env:
           APP: ${{ matrix.name }}

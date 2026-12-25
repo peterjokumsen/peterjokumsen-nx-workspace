@@ -3,6 +3,8 @@ import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const FAMILY_QUEST_APP = 'family-quest';
+// Retained as documented Free-plan headroom; live previews remain disabled by
+// default so this capacity check is never a credential authorization boundary.
 export const FAMILY_QUEST_MAX_PREVIEWS = 3;
 
 export function evaluateDeploymentGate({
@@ -37,57 +39,26 @@ export function evaluateCleanupGate({ app, authorized }) {
         'Existing applications retain automatic preview cleanup behavior.',
     };
   }
-  if (authorized !== 'true') {
-    return {
-      allowed: false,
-      reason:
-        'Family Quest cleanup is fail-closed until explicitly authorized under #258.',
-    };
-  }
   return {
-    allowed: true,
-    reason: 'Family Quest cleanup explicitly authorized.',
+    allowed: false,
+    reason:
+      authorized === 'true'
+        ? 'Family Quest live previews are disabled; no authorized preview environments exist to clean up.'
+        : 'Family Quest cleanup is fail-closed and live previews are disabled.',
   };
 }
 
-export function evaluatePreviewCapacity({
-  app,
-  eventName,
-  prNumber,
-  environments,
-  maxPreviews = FAMILY_QUEST_MAX_PREVIEWS,
-}) {
-  if (app !== FAMILY_QUEST_APP || eventName !== 'pull_request') {
+export function evaluatePreviewCapacity({ app }) {
+  if (app !== FAMILY_QUEST_APP) {
     return {
       allowed: true,
       reason: 'Preview capacity only applies to Family Quest pull requests.',
     };
   }
-  const previews = String(environments ?? '')
-    .split(/\s+/)
-    .filter(Boolean);
-  const targetEnvironment = String(prNumber ?? '');
-  if (!targetEnvironment) {
-    return {
-      allowed: false,
-      reason: 'A pull request number is required to evaluate preview capacity.',
-    };
-  }
-  if (previews.includes(targetEnvironment)) {
-    return {
-      allowed: true,
-      reason: `Preview environment ${targetEnvironment} already exists and may be updated.`,
-    };
-  }
-  if (previews.length >= maxPreviews) {
-    return {
-      allowed: false,
-      reason: `Family Quest concurrent preview limit (${maxPreviews}) reached.`,
-    };
-  }
   return {
-    allowed: true,
-    reason: `Family Quest preview capacity available (${previews.length}/${maxPreviews}).`,
+    allowed: false,
+    reason:
+      'Family Quest live PR previews are disabled pending #258 authorization; no preview credentials or environments are created.',
   };
 }
 
@@ -96,7 +67,6 @@ export function evaluateDeploymentReadiness({
   affected,
   gateAllowed,
   resourceExists,
-  capacityAllowed,
   eventName,
 }) {
   if (affected !== 'Yes' || gateAllowed !== 'Yes') {
@@ -111,18 +81,18 @@ export function evaluateDeploymentReadiness({
       reason: 'Existing application retains its deployment behavior.',
     };
   }
+  if (eventName !== 'push') {
+    return {
+      ready: false,
+      reason:
+        'Family Quest live PR previews are disabled pending #258 authorization.',
+    };
+  }
   if (resourceExists !== 'Yes') {
     return {
       ready: false,
       reason:
         'Family Quest SWA resource is missing; authorized provisioning under #258 is required before preview or deployment.',
-    };
-  }
-  if (eventName !== 'push' && capacityAllowed !== 'Yes') {
-    return {
-      ready: false,
-      reason:
-        'Family Quest preview deployment skipped because capacity was not available or not evaluated.',
     };
   }
   return {

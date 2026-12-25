@@ -8,8 +8,10 @@ param appName string
 param customDomain string = 'peterjokumsen.com'
 @description('Subdomain to use, defaults to "{appName}"')
 param subDomain string = ''
-@description('Daily ingestion quota in GB for the Application Insights workspace. -1 means unlimited.')
-param dailyQuotaGb int = -1
+@description('Daily ingestion quota in GB for the Application Insights workspace. -1 means unlimited; decimals such as 0.05 are supported as a string and converted to a JSON number.')
+@minLength(1)
+@maxLength(20)
+param dailyQuotaGb string = '-1'
 @description('Application Insights telemetry sampling percentage (0-100).')
 @minValue(0)
 @maxValue(100)

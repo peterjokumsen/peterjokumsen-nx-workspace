@@ -4,7 +4,7 @@ Status: **offline/CI engineering complete — live Azure provisioning, DNS/custo
 domain verification, real API delivery and deployment remain disabled until
 owner authorization under
 [#258](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/258).**
-Prepared on 2026-12-25 for
+Updated on 2026-12-25 for
 [#247](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/247)
 (parent epic [#239](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/239)),
 reusing the architecture/free-tier guardrails from
@@ -12,33 +12,44 @@ reusing the architecture/free-tier guardrails from
 No live resources, credentials or deployments were created or changed; this is
 not live readiness evidence.
 
-## Workflow integration and fail-closed gate
+## Workflow integration and fail-closed boundary
 
-- Existing `.github/workflows/deploy.yml` stages/matrices now include
-  `family-quest` in both deploy (`sub_domain: family-quest`) and preview cleanup.
-  Existing apps keep their automatic behavior and required check names remain
-  `Test & lint 🧪` and `Lint 🔎`.
-- **Explicit owner gate:** `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED` repository
-  variable must equal `true`, **and** the new `authorize_family_quest` job uses
-  the protected `family-quest-production` GitHub Environment. With the variable
-  absent/false (default), that job is skipped and every Family Quest Azure step
-  (login, token lookup, Bicep deployment, SWA deploy and preview cleanup) is
-  skipped. Before activation the owner must configure the environment with
-  required reviewers and set the variable only after #258 authorization.
-- **No first-preview resource assumption:** after authorized Azure login, a
-  Family Quest resource-existence preflight checks
-  `family-quest-static-web-app` in `family-quest-swa-rg`. If the resource is
-  missing, the workflow records a notice and skips token lookup/deploy/cleanup
-  instead of assuming it exists. Authorized `main` pushes create the resource
-  through Bicep before the same run's resource check.
-- **Preview cap:** authorized Family Quest PR previews query existing
-  environments and allow at most 3 concurrent previews (`production` excluded);
-  an existing environment for the same PR may be updated. Other apps are not
-  changed by this check.
+- Existing `.github/workflows/deploy.yml` retains its automatic build/preview/
+  deploy and preview-cleanup matrices for `blog`, `bb-score` and
+  `bullet-journal` only. Required check names remain `Test & lint 🧪` and
+  `Lint 🔎`.
+- **Family Quest static artifact validation:** `validate_family_quest` has
+  `contents: read` only, no `id-token: write`, no Azure login and no secrets.
+  It builds `staging` on pull requests or `production` on `main` pushes and
+  runs `scripts/family-quest-swa-artifact.mjs` with target `preview` (PRs) or
+  `production` (push). PRs can validate the synthetic browser artifact but
+  cannot retrieve deployment credentials or tokens.
+- **Credential-bearing production job:** `deploy_family_quest` runs only when
+  `github.event_name == 'push'`, `github.ref == 'refs/heads/main'` and
+  `vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'`. The job itself declares
+  `environment: family-quest-production` (protected approval environment) and
+  is the only Family Quest job with `id-token: write`, Azure OIDC login, SWA
+  token lookup or `az deployment sub create`. Its gate script executes only on
+  trusted `main` code inside that protected environment. With the variable
+  absent/false (default) the job is skipped; without environment approval it
+  waits before any step or credential can run.
+- **No first-preview resource assumption / no-resource failure:** on an
+  authorized `main` push the protected job deploys Bicep first, then checks
+  that `family-quest-static-web-app` exists before fetching the deployment
+  token. A missing resource after authorized provisioning fails closed rather
+  than assuming a hardcoded preview token exists.
+- **Live PR previews disabled:** Family Quest is not deployed to live PR
+  preview environments and has no PR credential path. `close` intentionally
+  excludes `family-quest`, so cleanup never targets unowned or hypothetical
+  preview environments. The preview-capacity snapshot race cannot be triggered
+  because no live Family Quest preview environment is created; future live
+  preview activation remains a separate owner decision under #258.
 - **Dry-run model tested:** `scripts/family-quest-deployment-gate.mjs` encodes
   gate, cleanup, preview-capacity and readiness decisions. Tests cover existing
-  app pass-through, absent/unapproved gate denial, missing resource denial,
-  preview cap/update behavior and single-line GitHub outputs.
+  app pass-through, absent/unapproved/wrong-result gate denial, missing
+  resource denial, disabled live previews/cleanup and single-line GitHub
+  outputs. Workflow tests verify the main/ref/environment/variable credential
+  boundaries and that existing apps remain in their automatic matrices.
 
 ## Synthetic preview isolation and artifact packaging
 
@@ -63,12 +74,12 @@ not live readiness evidence.
     and rejects forbidden names such as `.env*`, `local.settings.json`,
     `appsettings.json`, `credentials.json`, `service-account*`, `*.pem`,
     `*.key`, `*.p12`, `*.pfx`.
-- **Measured local production/staging build:** 18 files, **903,906 bytes
-  (~0.86 MiB)** static; 0 API files/bytes (real API deferred). Well below the
+- **Measured local production/staging build:** 18 files, **923,593 bytes
+  (~0.88 MiB)** static; 0 API files/bytes (real API deferred). Well below the
   Free plan 250 MB/environment and 15,000-file limits documented in
   [R0 cost model](r0-cost-model.md).
 
-## Bicep reuse, DNS and cost guardrails
+## Bicep reuse, DNS, fractional quota and cost guardrails
 
 - Reuses `.biceps/main.bicep`, `_swa-rg.bicep`, `_static-web-app.bicep`,
   `_app-insights.bicep` and existing `_dns-zone.bicep`; adds only the existing
@@ -76,14 +87,24 @@ not live readiness evidence.
   `peterjokumsen.com` zone (no duplicate zone). Custom-domain registration
   remains the documented manual portal step. No general Bicep optimization is
   included (related #194).
-- Added optional `dailyQuotaGb` (`int = -1`, unlimited) and
-  `appInsightsSamplingPercentage` (`int = 100`) parameters through `main.bicep`
-  and `_swa-rg.bicep` into `_app-insights.bicep`. Defaults preserve existing
-  apps' behavior; the authorized Family Quest deployment call passes
-  `dailyQuotaGb=0.05` and `appInsightsSamplingPercentage=50` to bound telemetry
-  ingestion inside the R0 shared allowance. No resources were deployed; owner
-  must still verify subscription usage/free-grant eligibility and daily-cap
-  behavior before #258.
+- **Fractional quota representation:** Bicep/ARM typed integer parameters
+  cannot represent `0.05`, and the Log Analytics
+  `workspaceCapping.dailyQuotaGb` property accepts a JSON number. `dailyQuotaGb`
+  is therefore a validated-length string parameter (`@minLength(1)`,
+  `@maxLength(20)`, default `'-1'`) threaded through `main.bicep`,
+  `_swa-rg.bicep` and `_app-insights.bicep`; `_app-insights.bicep` converts it
+  with `json(dailyQuotaGb)`. Existing apps omit the parameter and receive the
+  unchanged `-1` unlimited default. The authorized Family Quest deployment
+  call keeps the exact CLI mapping `dailyQuotaGb=0.05` and
+  `appInsightsSamplingPercentage=50` (integer percentage), bounding telemetry
+  ingestion without rounding to 0, 1 or unlimited.
+- **Offline contract coverage:** `scripts/family-quest-workflow.test.mjs`
+  compiles all three Bicep modules with `az bicep build --stdout` and verifies
+  the compiled parameter type (`string`, default `-1`), module pass-through and
+  `[json(parameters('dailyQuotaGb'))]` property binding, plus the exact
+  fractional CLI value. `az bicep lint` and build were run locally.
+- No resources were deployed; owner must still verify subscription
+  usage/free-grant eligibility and daily-cap behavior before #258.
 
 ## CI integration
 
@@ -104,16 +125,20 @@ not live readiness evidence.
 
 ## Validation evidence (local, 2026-12-25)
 
-- `az bicep build --file .biceps/main.bicep --stdout` and
+- `az bicep build --file .biceps/main.bicep --stdout`,
+  `az bicep build --file .biceps/_swa-rg.bicep --stdout`,
+  `az bicep build --file .biceps/_app-insights.bicep --stdout` and
   `az bicep lint --file .biceps/main.bicep` — passed (Bicep CLI 0.50.24).
 - `actionlint .github/workflows/ci-all.yml .github/workflows/deploy.yml` —
-  passed; YAML parsed successfully.
-- `pnpm run test:family-quest-deploy` — 21 tests passed (gate/cleanup/capacity/
-  readiness, synthetic artifact seam/preview exclusion/secret+size checks,
-  workflow/config/Bicep assertions).
+  pending local re-run after workflow hardening (no workflow_dispatch; syntax
+  and expression checks recorded in the PR handover).
+- `pnpm run test:family-quest-deploy` — 22 tests passed (gate/cleanup/
+  disabled preview/readiness, synthetic artifact seam/preview exclusion/secret+
+  size checks, workflow branch/event/environment credential boundaries,
+  compiled Bicep fractional contract).
 - `pnpm exec nx run family-quest:build:production` and
   `pnpm exec nx run family-quest:build:staging` — passed; artifact script
-  preview/production summaries `staticFiles: 18`, `staticBytes: 903906`,
+  preview/production summaries `staticFiles: 18`, `staticBytes: 923593`,
   `apiBytes: 0`.
 - `CI=true pnpm exec nx run family-quest:e2e` — 1 passed against
   `serve-static` production build using the preinstalled Chrome channel.
@@ -131,6 +156,7 @@ effects and custom-domain step; then set
 `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED=true` only for the authorized rollout.
 
 Live first provision, DNS/custom-domain validation, real API artifact/route
-delivery, preview deploy/cleanup against Azure, production credentials and
+delivery, live preview deploy/cleanup against Azure, production credentials and
 domain smoke remain **deferred to #258/M06** and must not be claimed from this
-offline evidence.
+offline evidence. `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED` remains unset and no
+cloud resources were created.
