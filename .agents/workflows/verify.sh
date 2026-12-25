@@ -32,7 +32,7 @@ for name in plan validate implement review resolve housekeeping next; do
     continue
   fi
   check_contains "$adapter" "$name.md"
-  check_contains "$adapter" '$ARGUMENTS'
+  check_contains "$adapter" "\$ARGUMENTS"
   check_contains "$root/.agents/workflows/README.md" "$name.md"
 done
 
