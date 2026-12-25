@@ -67,6 +67,53 @@ describe('Family Quest Sheets backup and restore', () => {
     ).toEqual(backup.tables.Quests);
   });
 
+  it('restores a smaller backup into a populated sheet without retaining stale rows', async () => {
+    const options = await createSeededOptions();
+    const backup = await exportFamilyQuestBackup(options);
+    options.transport.setSheetValues('Members', [
+      ...backup.tables.Members,
+      [
+        'member-extra',
+        'Extra',
+        'member',
+        'active',
+        '2026-01-01T00:00:00.000Z',
+        'github',
+        'synthetic-extra',
+      ],
+    ]);
+    expect(options.transport.readSheet('Members')).toHaveLength(6);
+
+    await restoreFamilyQuestBackup(options, backup);
+    expect(options.transport.readSheet('Members')).toHaveLength(6);
+    const restoredTables = await readFamilyQuestSheetTables(
+      options.transport,
+      spreadsheetId,
+      ['Members'],
+    );
+    expect(restoredTables.Members).toEqual(backup.tables.Members);
+  });
+
+  it('fails closed when restore readback does not match the backup', async () => {
+    const options = await createSeededOptions();
+    const backup = await exportFamilyQuestBackup(options);
+    const originalWrite = options.transport.batchUpdateValues.bind(
+      options.transport,
+    );
+    jest
+      .spyOn(options.transport, 'batchUpdateValues')
+      .mockImplementation(async (...args) => {
+        await originalWrite(...args);
+        options.transport.setSheetValues('Members', [
+          backup.tables.Members[0] as string[],
+          ['corrupt', '', '', '', '', '', ''],
+        ]);
+      });
+    await expect(restoreFamilyQuestBackup(options, backup)).rejects.toThrow(
+      /restore readback validation failed/,
+    );
+  });
+
   it('rejects invalid backups and uninitialized or unsupported destinations', async () => {
     const options = await createSeededOptions();
     const backup = await exportFamilyQuestBackup(options);

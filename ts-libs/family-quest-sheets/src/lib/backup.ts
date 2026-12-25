@@ -9,6 +9,7 @@ import {
 import { createHash } from 'node:crypto';
 import {
   FAMILY_QUEST_SHEETS_SCHEMA_VERSION,
+  FAMILY_QUEST_SHEET_HEADERS,
   FAMILY_QUEST_SHEET_NAMES,
   assertFamilyQuestSheetHeader,
   inspectFamilyQuestSchema,
@@ -132,13 +133,42 @@ export async function restoreFamilyQuestBackup(
         { field: 'schema' },
       );
     }
+    const paddedTables: Record<FamilyQuestSheetName, string[][]> = {
+      ...tables,
+    };
+    for (const name of FAMILY_QUEST_SHEET_NAMES) {
+      const currentRows = (schema.tables[name] as string[][]).length;
+      const backupRows = tables[name].length;
+      const targetRows = Math.max(currentRows, backupRows);
+      const blankRow = new Array<string>(
+        FAMILY_QUEST_SHEET_HEADERS[name].length,
+      ).fill('');
+      paddedTables[name] = [
+        ...tables[name],
+        ...new Array<string[]>(targetRows - backupRows).fill(blankRow),
+      ];
+    }
     await writeFamilyQuestSheetTables(
       {
         transport: options.transport,
         spreadsheetId: options.spreadsheetId,
       },
-      tables,
+      paddedTables,
     );
+    const restoredTables = await readCurrentFamilyQuestSchema(
+      options.transport,
+      options.spreadsheetId,
+    );
+    for (const name of FAMILY_QUEST_SHEET_NAMES) {
+      if (
+        JSON.stringify(restoredTables[name]) !== JSON.stringify(tables[name])
+      ) {
+        throw new DomainValidationError(
+          `Family Quest backup restore readback validation failed for ${name}.`,
+          { field: `backup.tables.${name}` },
+        );
+      }
+    }
     return {
       schemaVersion: FAMILY_QUEST_SHEETS_SCHEMA_VERSION,
       restoredSheets: FAMILY_QUEST_SHEET_NAMES,

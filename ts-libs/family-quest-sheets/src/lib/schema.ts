@@ -145,15 +145,17 @@ export function normalizeFamilyQuestSheetRows(
   values: readonly (readonly string[])[],
 ): string[][] {
   const width = FAMILY_QUEST_SHEET_HEADERS[name].length;
-  return values.map((row, index) => {
-    if (row.length > width) {
-      throw new DomainValidationError(
-        `Family Quest sheet ${name} row ${index + 2} has too many columns.`,
-        { field: `${name}.row` },
-      );
-    }
-    return [...row, ...new Array<string>(width - row.length).fill('')];
-  });
+  return values
+    .map((row, index) => {
+      if (row.length > width) {
+        throw new DomainValidationError(
+          `Family Quest sheet ${name} row ${index + 2} has too many columns.`,
+          { field: `${name}.row` },
+        );
+      }
+      return [...row, ...new Array<string>(width - row.length).fill('')];
+    })
+    .filter((row) => row.some((cell) => cell !== ''));
 }
 
 export function assertFamilyQuestSheetHeader(
@@ -163,7 +165,9 @@ export function assertFamilyQuestSheetHeader(
   const expected = FAMILY_QUEST_SHEET_HEADERS[name];
   if (
     headerRow?.length !== expected.length ||
-    expected.some((header, index) => header !== headerRow![index])
+    expected.some(
+      (header, index) => header !== (headerRow as readonly string[])[index],
+    )
   ) {
     throw new DomainValidationError(
       `Family Quest sheet ${name} has unexpected headers.`,
@@ -483,13 +487,13 @@ export async function writeFamilyQuestSheetTables(
   options: SheetSchemaOperationOptions,
   tables: Readonly<Partial<Record<FamilyQuestSheetName, string[][]>>>,
 ): Promise<void> {
-  const updates = FAMILY_QUEST_SHEET_NAMES.filter(
-    (name) => tables[name] !== undefined,
-  ).map((name) => ({
-    range: sheetWriteRange(name),
-    majorDimension: 'ROWS' as const,
-    values: tables[name] as string[][],
-  }));
+  const updates = (Object.keys(tables) as FamilyQuestSheetName[])
+    .filter((name) => tables[name] !== undefined)
+    .map((name) => ({
+      range: sheetWriteRange(name),
+      majorDimension: 'ROWS' as const,
+      values: tables[name] as string[][],
+    }));
   await options.transport.batchUpdateValues(
     options.spreadsheetId,
     updates,

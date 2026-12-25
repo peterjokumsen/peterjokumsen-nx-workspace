@@ -83,13 +83,15 @@ async function setup(
 ) {
   const transport = new FakeGoogleSheetsTransport(spreadsheetId);
   const serializer = createInMemoryWriteSerializer();
-  const schemaOptions = { transport, spreadsheetId, serializer };
+  const clock = createDeterministicClock();
+  const schemaOptions = { transport, spreadsheetId, serializer, clock };
   await initializeFamilyQuestSchema(schemaOptions);
   await seedFamilyQuestSheets(schemaOptions, seed);
   const options: SheetsFamilyQuestRepositoryOptions = {
     transport,
     spreadsheetId,
     serializer,
+    clock,
   };
   const repository = new SheetsFamilyQuestRepository(options);
   return { transport, serializer, repository, options };
@@ -541,7 +543,7 @@ describe('SheetsFamilyQuestRepository contract', () => {
       role: 'member',
       tokenHash: 'a'.repeat(64),
       issuedByMemberId: 'member-sage',
-      issuedAt: '2026-01-10T00:00:00.000Z',
+      issuedAt: '2026-01-10T00:01:00.000Z',
       expiresAt: '2030-01-01T00:00:00.000Z',
       status: 'pending',
     });
@@ -801,7 +803,7 @@ describe('SheetsFamilyQuestRepository contract', () => {
       createInvitationInput({
         idempotencyKey: parseIdempotencyKey('sheet-expired-invite'),
         recipientIdentitySubject: 'synthetic-expired',
-        expiresAt: parseIsoDateTime('2026-01-10T00:01:00.000Z'),
+        expiresAt: parseIsoDateTime('2026-01-10T00:02:00.000Z'),
       }),
     );
     const expiredRepo = new SheetsFamilyQuestRepository({
@@ -826,7 +828,6 @@ describe('SheetsFamilyQuestRepository contract', () => {
     const noSerializer = new SheetsFamilyQuestRepository({
       transport,
       spreadsheetId,
-      clock: createDeterministicClock(),
     });
     expect(await noSerializer.listQuests(SYNTHETIC_PREVIEW_ACTOR)).toHaveLength(
       1,
@@ -897,5 +898,50 @@ describe('SheetsFamilyQuestRepository contract', () => {
       identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
     }));
     expect(members).toHaveLength(4);
+  });
+
+  it('keeps pending claims non-authorizing and recovers before conflicting writes', async () => {
+    const { repository, transport, serializer } = await setup();
+    const invitation = await repository.createInvitation(adminSage, {
+      ...createInvitationInput(),
+      idempotencyKey: parseIdempotencyKey('sheet-pending-claim-invite'),
+      recipientIdentitySubject: 'synthetic-pending-claim',
+    });
+    const identity: VerifiedIdentity = {
+      provider: 'github',
+      subject: 'synthetic-pending-claim',
+    };
+    const claimInput = {
+      invitationId: parseInvitationId(invitation.id),
+      idempotencyKey: parseIdempotencyKey('sheet-pending-claim'),
+      tokenHash: 'a'.repeat(64),
+      memberId: parseMemberId('member-pending-claim'),
+      displayName: 'Pending Claim Member',
+    };
+
+    transport.queueBatchUpdateValuesFailure('partial', {
+      applyCount: 1,
+      match: (data) => data.some((item) => item.range === 'Invitations!A1'),
+    });
+    await expect(
+      repository.claimInvitation(identity, claimInput),
+    ).rejects.toThrow(SheetsTransportError);
+
+    const fresh = new SheetsFamilyQuestRepository({
+      transport,
+      spreadsheetId,
+      serializer,
+    });
+    expect(await fresh.resolveMemberByIdentity(identity)).toBeNull();
+    const recovered = await fresh.claimInvitation(identity, claimInput);
+    expect(recovered.member.id).toBe('member-pending-claim');
+    expect(recovered.invitation.status).toBe('accepted');
+
+    await expect(
+      fresh.revokeInvitation(SYNTHETIC_PREVIEW_ACTOR, {
+        invitationId: parseInvitationId(invitation.id),
+        idempotencyKey: parseIdempotencyKey('sheet-competing-revoke'),
+      }),
+    ).rejects.toThrow(AuthorizationError);
   });
 });

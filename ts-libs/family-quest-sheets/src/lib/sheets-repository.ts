@@ -16,7 +16,7 @@ import {
   assertValidMember,
   assertValidQuestTransitionRequest,
   assertVerifiedIdentity,
-  createDeterministicClock,
+  createSystemClock,
   normalizeQuestTransitionRequest,
   parseIdempotencyKey,
   parseInvitationId,
@@ -62,7 +62,6 @@ import {
   type StoredMember,
 } from './rows';
 import {
-  FAMILY_QUEST_SHEET_NAMES,
   readFamilyQuestSheetTables,
   sheetWriteRange,
   writeFamilyQuestSheetTables,
@@ -160,8 +159,8 @@ function buildPlannedWrites(operation: string, result: unknown): PlannedWrites {
         subject: claim.invitation.recipientIdentitySubject,
       });
       return {
-        Members: [encodeMemberRow({ member: claim.member, identity })],
         Invitations: [encodeInvitationRow(claim.invitation)],
+        Members: [encodeMemberRow({ member: claim.member, identity })],
       };
     }
     default:
@@ -181,7 +180,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
   constructor(options: SheetsFamilyQuestRepositoryOptions) {
     this.transport = options.transport;
     this.spreadsheetId = options.spreadsheetId;
-    this.clock = options.clock ?? createDeterministicClock();
+    this.clock = options.clock ?? createSystemClock();
     this.serializer = options.serializer;
   }
 
@@ -353,6 +352,10 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       );
       const { tables, member, invitations, requests } =
         await this.loadAdminInvitationContext(actor);
+      const recoveredRequests = await this.recoverPendingRequests(
+        tables,
+        requests,
+      );
       const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
       const actorKey = requestActorMember(member.id);
       const fingerprint = JSON.stringify({
@@ -362,12 +365,11 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         recipientIdentityProvider,
         recipientIdentitySubject,
         role,
-        tokenHash,
         expiresAt,
       });
       return this.executeDurable<Invitation>({
         currentTables: tables,
-        requests,
+        requests: recoveredRequests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -405,6 +407,10 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
       const { tables, member, invitations, requests } =
         await this.loadAdminInvitationContext(actor);
+      const recoveredRequests = await this.recoverPendingRequests(
+        tables,
+        requests,
+      );
       const actorKey = requestActorMember(member.id);
       const fingerprint = JSON.stringify({
         operation: 'revokeInvitation',
@@ -413,7 +419,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<Invitation>({
         currentTables: tables,
-        requests,
+        requests: recoveredRequests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -473,6 +479,10 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         decodeInvitationRow,
       );
       const requests = this.decodeTable(tables, 'Requests', decodeRequestRow);
+      const recoveredRequests = await this.recoverPendingRequests(
+        tables,
+        requests,
+      );
       const actorKey = requestActorIdentity(validatedIdentity);
       const fingerprint = JSON.stringify({
         operation: 'claimInvitation',
@@ -484,7 +494,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<ClaimInvitationResult>({
         currentTables: tables,
-        requests,
+        requests: recoveredRequests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -576,6 +586,10 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       const member = assertActiveMember(members, actor);
       const quests = this.decodeTable(tables, 'Quests', decodeQuestRow);
       const requests = this.decodeTable(tables, 'Requests', decodeRequestRow);
+      const recoveredRequests = await this.recoverPendingRequests(
+        tables,
+        requests,
+      );
       const actorKey = requestActorMember(member.id);
       const fingerprint = JSON.stringify({
         operation: 'transitionQuest',
@@ -586,7 +600,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<QuestMutationResult>({
         currentTables: tables,
-        requests,
+        requests: recoveredRequests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -698,6 +712,29 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     return existing;
   }
 
+  private async recoverPendingRequests(
+    tables: FamilyQuestSheetTables,
+    requests: readonly DurableRequestRecord[],
+  ): Promise<readonly DurableRequestRecord[]> {
+    let currentRequests = [...requests];
+    for (const request of requests) {
+      if (request.status !== 'pending') {
+        continue;
+      }
+      const planned = buildPlannedWrites(request.operation, request.result);
+      await this.applyPlannedWrites(planned, tables);
+      const completed: DurableRequestRecord = {
+        ...request,
+        status: 'completed',
+      };
+      currentRequests = currentRequests.map((candidate) =>
+        candidate.requestKey === request.requestKey ? completed : candidate,
+      );
+      await this.writeRequests(currentRequests);
+    }
+    return currentRequests;
+  }
+
   private decodeMembers(
     rows: readonly (readonly string[])[] | undefined,
   ): Member[] {
@@ -727,22 +764,6 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       if (existing.fingerprint !== operation.fingerprint) {
         throw new IdempotencyConflictError();
       }
-      if (existing.status === 'completed') {
-        return existing.result as T;
-      }
-      await this.applyPlannedWrites(
-        buildPlannedWrites(existing.operation, existing.result),
-        operation.currentTables,
-      );
-      const completed: DurableRequestRecord = {
-        ...existing,
-        status: 'completed',
-      };
-      await this.writeRequests(
-        operation.requests.map((request) =>
-          request.requestKey === existing.requestKey ? completed : request,
-        ),
-      );
       return existing.result as T;
     }
 
@@ -773,11 +794,8 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     currentTables: FamilyQuestSheetTables,
   ): Promise<void> {
     const updates: FamilyQuestSheetTables = {};
-    for (const sheet of FAMILY_QUEST_SHEET_NAMES) {
-      const plannedRows = planned[sheet];
-      if (plannedRows === undefined) {
-        continue;
-      }
+    for (const sheet of Object.keys(planned) as FamilyQuestSheetName[]) {
+      const plannedRows = planned[sheet] as readonly (readonly string[])[];
       const currentRows = (
         currentTables[sheet] as readonly (readonly string[])[]
       )
