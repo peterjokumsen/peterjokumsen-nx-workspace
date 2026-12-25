@@ -287,7 +287,6 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
       recipientIdentityProvider,
       recipientIdentitySubject,
       role,
-      tokenHash,
       expiresAt,
     });
 
