@@ -18,10 +18,13 @@ detailed procedures for individual lifecycle operations.
 
 ## Lifecycle playbooks
 
-| Playbook                     | OpenCode command        | Default mode                    | Purpose                                                                                                                                                |
-| ---------------------------- | ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`plan.md`](plan.md)         | `/plan #issue [--post]` | Read-only (code and tracker)    | Inspect an issue, dependencies, affected projects and stack needs; produce an ordered plan. Publishing a plan comment requires explicit authorization. |
-| [`validate.md`](validate.md) | `/validate [scope]`     | Read-only except explicit fixes | Resolve affected Nx scope, run applicable local checks and report exact commands/outcomes; local checks are not remote merge readiness.                |
+| Playbook                       | OpenCode command        | Default mode                    | Purpose                                                                                                                                                                 |
+| ------------------------------ | ----------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`plan.md`](plan.md)           | `/plan #issue [--post]` | Read-only (code and tracker)    | Inspect an issue, dependencies, affected projects and stack needs; produce an ordered plan. Publishing a plan comment requires explicit authorization.                  |
+| [`validate.md`](validate.md)   | `/validate [scope]`     | Read-only except explicit fixes | Resolve affected Nx scope, run applicable local checks and report exact commands/outcomes; local checks are not remote merge readiness.                                 |
+| [`implement.md`](implement.md) | `/implement #issue`     | Authorized implementation       | Refresh issue/PR state, plan, implement genuine stack layers, locally validate each layer, converge CI and hand over with issue traceability; never merge.              |
+| [`review.md`](review.md)       | `/review #PR\|#issue`   | Read-only by default            | Independently review the current candidate against acceptance criteria/rules, reporting severity with `file:line`, test evidence and missing evidence.                  |
+| [`resolve.md`](resolve.md)     | `/resolve #PR\|#issue`  | Authorized remediation          | Fix review/CI findings at the earliest owning layer using existing tooling/`gh` fallback, restack/revalidate exact candidates and respect the three-attempt-per-PR cap. |
 
 ## Supporting workspace workflows
 
