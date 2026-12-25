@@ -58,8 +58,8 @@ export const parseAssetId = (value: unknown): AssetId =>
 function stableIdSuffix(seed: string): string {
   let first = 0xdeadbeef ^ seed.length;
   let second = 0x41c6ce57 ^ seed.length;
-  for (let index = 0; index < seed.length; index += 1) {
-    const code = seed.charCodeAt(index);
+  for (const character of seed) {
+    const code = character.codePointAt(0) as number;
     first = Math.imul(first ^ code, 2654435761);
     second = Math.imul(second ^ code, 1597334677);
   }

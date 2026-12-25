@@ -158,7 +158,7 @@ export function encodeProgressEventRow(event: ProgressEvent): string[] {
     event.type,
     event.actorMemberId,
     event.occurredAt,
-    event.note === undefined ? '' : event.note,
+    event.note ?? '',
   ];
 }
 
@@ -212,10 +212,8 @@ export function encodeInvitationRow(invitation: Invitation): string[] {
     invitation.issuedAt,
     invitation.expiresAt,
     invitation.status,
-    invitation.acceptedByMemberId === undefined
-      ? ''
-      : invitation.acceptedByMemberId,
-    invitation.revokedAt === undefined ? '' : invitation.revokedAt,
+    invitation.acceptedByMemberId ?? '',
+    invitation.revokedAt ?? '',
   ];
 }
 
@@ -241,7 +239,7 @@ export function decodeInvitationRow(row: readonly string[]): Invitation {
 export function encodeAssetRow(asset: AssetMetadata): string[] {
   return [
     asset.id,
-    asset.questId === null ? '' : asset.questId,
+    asset.questId ?? '',
     asset.ownerMemberId,
     asset.kind,
     asset.mediaType,

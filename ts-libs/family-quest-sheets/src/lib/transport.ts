@@ -99,7 +99,7 @@ function rangeSheetName(range: string): string {
  */
 export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
   private readonly spreadsheets = new Map<string, FakeSpreadsheet>();
-  private failures: QueuedFailure[] = [];
+  private readonly failures: QueuedFailure[] = [];
 
   constructor(
     private readonly spreadsheetId = 'synthetic-family-quest-sheet',

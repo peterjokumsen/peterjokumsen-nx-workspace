@@ -162,9 +162,8 @@ export function assertFamilyQuestSheetHeader(
 ): void {
   const expected = FAMILY_QUEST_SHEET_HEADERS[name];
   if (
-    headerRow === undefined ||
-    headerRow.length !== expected.length ||
-    expected.some((header, index) => header !== headerRow[index])
+    headerRow?.length !== expected.length ||
+    expected.some((header, index) => header !== headerRow![index])
   ) {
     throw new DomainValidationError(
       `Family Quest sheet ${name} has unexpected headers.`,
