@@ -2,6 +2,12 @@ param location string
 param tags object
 param workspaceName string = 'appInsightsWorkspace'
 param appInsightsName string = 'appInsights'
+@description('Daily ingestion quota in GB for the Log Analytics workspace. -1 means unlimited.')
+param dailyQuotaGb int = -1
+@description('Application Insights telemetry sampling percentage (0-100).')
+@minValue(0)
+@maxValue(100)
+param samplingPercentage int = 100
 
 // https://learn.microsoft.com/en-us/azure/templates/microsoft.operationalinsights/workspaces?pivots=deployment-language-bicep
 resource workspace 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
@@ -13,7 +19,9 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
       name: 'PerGB2018'
     }
     retentionInDays: 30
-    workspaceCapping: {}
+    workspaceCapping: {
+      dailyQuotaGb: dailyQuotaGb
+    }
   }
 }
 
@@ -29,6 +37,7 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
     RetentionInDays: 90
     Request_Source: 'rest'
     IngestionMode: 'LogAnalytics'
+    SamplingPercentage: samplingPercentage
     publicNetworkAccessForIngestion: 'Enabled'
     publicNetworkAccessForQuery: 'Enabled'
   }

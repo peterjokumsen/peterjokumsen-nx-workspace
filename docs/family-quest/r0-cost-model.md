@@ -214,3 +214,9 @@ marked unverified.
   close-preview workflow includes Family Quest in #247.
 - Track actual usage in #257/#258 and treat any non-zero recurring cost as a
   blocker requiring explicit owner approval.
+- Deployment integration (#247) adds optional Bicep parameters
+  `dailyQuotaGb` (default `-1`) and `appInsightsSamplingPercentage` (default
+  `100`) that preserve existing apps; authorized Family Quest deployment passes
+  `0.05` GB/day and `50%` sampling. No resources were provisioned; owner
+  billing/quota verification and protected-environment authorization remain
+  required before #258.

@@ -16,6 +16,10 @@ test('mobile smoke: navigates between home and synthetic quests', async ({
 
   await page.getByRole('link', { name: 'Quests', exact: true }).click();
   await expect(page).toHaveURL(/\/quests$/);
+
+  // Direct route reload exercises SPA fallback for the deployed static shell.
+  await page.reload();
+  await expect(page).toHaveURL(/\/quests$/);
   await expect(
     page.getByRole('heading', { name: 'Sample quests' }),
   ).toBeVisible();

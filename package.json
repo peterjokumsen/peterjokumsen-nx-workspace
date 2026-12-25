@@ -38,7 +38,8 @@
     "lint:uncommitted": "nx affected --target=lint --uncommitted --parallel=5",
     "test:all": "nx run-many --target=test --all",
     "test:affected": "nx affected --target=test --base=origin/main",
-    "test:uncommitted": "nx affected --target=test --uncommitted"
+    "test:uncommitted": "nx affected --target=test --uncommitted",
+    "test:family-quest-deploy": "node --test scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs"
   },
   "packageManager": "pnpm@10.33.0",
   "private": true,

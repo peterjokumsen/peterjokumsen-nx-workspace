@@ -15,14 +15,21 @@ pnpm exec nx serve family-quest
 # production build (includes the shell-only service worker)
 pnpm exec nx build family-quest
 
+# staging build used by PR previews (compatible configuration)
+pnpm exec nx build family-quest --configuration=staging
+
 # affected checks
 pnpm exec nx affected -t lint test build --base=origin/main
 
 # project tests
-pnpm exec nx test family-quest family-quest-data-access family-quest-feature-shell family-quest-feature-quests
+pnpm exec nx run-many -t test --projects=family-quest,family-quest-data-access,family-quest-feature-shell,family-quest-feature-quests
 
-# mobile smoke E2E (uses the system Google Chrome install)
+# mobile smoke E2E (uses system Chrome; CI uses static server)
 pnpm exec nx run family-quest:e2e
+CI=true pnpm exec nx run family-quest:e2e
+
+# deployment gate/artifact dry-run checks
+pnpm run test:family-quest-deploy
 ```
 
 ## Structure
@@ -42,6 +49,17 @@ pnpm exec nx run family-quest:e2e
 Future domain contracts, authentication and real persistence replace only the
 repository implementation behind the injection token; UI tests and the local
 vertical slice continue to use deterministic synthetic fixtures.
+
+## Deployment and CI
+
+`public/staticwebapp.config.json` pins SPA fallback (excluding `/api/*`) and
+`platform.apiRuntime: node:22`. `scripts/family-quest-swa-artifact.mjs` packages
+synthetic static-only previews (excluding API artifacts/secrets) and an optional
+future production API seam; bounded affected-only E2E runs through
+`family-quest:e2e` in CI. Family Quest Azure login, Bicep, deploy and cleanup
+remain fail-closed behind the explicit `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED` gate
+and protected `family-quest-production` environment until #258 authorization.
+See [`docs/family-quest/deployment-ci.md`](../../docs/family-quest/deployment-ci.md).
 
 ## PWA cache boundary
 
