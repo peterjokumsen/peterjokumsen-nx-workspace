@@ -200,14 +200,38 @@ test('deployment readiness models missing resources and unapproved gates', () =>
   );
 });
 
-test('CLI writes GitHub outputs and fails closed on invalid arguments', () => {
+function runCli(args) {
+  return spawnSync(process.execPath, [scriptPath, ...args], {
+    encoding: 'utf8',
+  });
+}
+
+function assertSuccessfulJson(result) {
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+function withTempOutput(operation) {
   const tempDir = mkdtempSync(join(tmpdir(), 'fq-gate-'));
   try {
-    const outputPath = join(tempDir, 'github-output.txt');
-    const result = spawnSync(
-      process.execPath,
-      [
-        scriptPath,
+    return operation(join(tempDir, 'github-output.txt'));
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+function assertCliFails(args, pattern) {
+  const result = runCli(args);
+  assert.equal(result.status, 1);
+  if (pattern) {
+    assert.match(result.stderr, pattern);
+  }
+}
+
+test('CLI writes GitHub outputs and fails closed on invalid arguments', () => {
+  withTempOutput((outputPath) => {
+    const gateResult = assertSuccessfulJson(
+      runCli([
         'gate',
         '--app',
         'family-quest',
@@ -217,17 +241,13 @@ test('CLI writes GitHub outputs and fails closed on invalid arguments', () => {
         'skipped',
         '--github-output',
         outputPath,
-      ],
-      { encoding: 'utf8' },
+      ]),
     );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).allowed, false);
+    assert.equal(gateResult.allowed, false);
     assert.match(readFileSync(outputPath, 'utf8'), /allowed=No/);
 
-    const cleanupResult = spawnSync(
-      process.execPath,
-      [
-        scriptPath,
+    const cleanupResult = assertSuccessfulJson(
+      runCli([
         'cleanup-gate',
         '--app',
         'blog',
@@ -235,16 +255,12 @@ test('CLI writes GitHub outputs and fails closed on invalid arguments', () => {
         '',
         '--github-output',
         '-',
-      ],
-      { encoding: 'utf8' },
+      ]),
     );
-    assert.equal(cleanupResult.status, 0, cleanupResult.stderr);
-    assert.equal(JSON.parse(cleanupResult.stdout).allowed, true);
+    assert.equal(cleanupResult.allowed, true);
 
-    const capacityResult = spawnSync(
-      process.execPath,
-      [
-        scriptPath,
+    const capacityResult = assertSuccessfulJson(
+      runCli([
         'preview-capacity',
         '--app',
         'family-quest',
@@ -256,16 +272,12 @@ test('CLI writes GitHub outputs and fails closed on invalid arguments', () => {
         '1\n2\n3',
         '--github-output',
         outputPath,
-      ],
-      { encoding: 'utf8' },
+      ]),
     );
-    assert.equal(capacityResult.status, 0, capacityResult.stderr);
-    assert.equal(JSON.parse(capacityResult.stdout).allowed, false);
+    assert.equal(capacityResult.allowed, false);
 
-    const readinessResult = spawnSync(
-      process.execPath,
-      [
-        scriptPath,
+    const readinessResult = assertSuccessfulJson(
+      runCli([
         'readiness',
         '--app',
         'family-quest',
@@ -281,68 +293,37 @@ test('CLI writes GitHub outputs and fails closed on invalid arguments', () => {
         'push',
         '--github-output',
         outputPath,
-      ],
-      { encoding: 'utf8' },
+      ]),
     );
-    assert.equal(readinessResult.status, 0, readinessResult.stderr);
-    assert.equal(JSON.parse(readinessResult.stdout).ready, false);
+    assert.equal(readinessResult.ready, false);
 
-    const invalidResult = spawnSync(process.execPath, [scriptPath, 'unknown'], {
-      encoding: 'utf8',
-    });
-    assert.equal(invalidResult.status, 1);
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
+    assertCliFails(['unknown']);
+  });
 });
 
 test('CLI reports missing arguments without crashing', () => {
-  const result = spawnSync(process.execPath, [scriptPath], {
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /mode is required/i);
-
-  const invalidFlag = spawnSync(
-    process.execPath,
-    [scriptPath, 'gate', '--app'],
-    { encoding: 'utf8' },
-  );
-  assert.equal(invalidFlag.status, 1);
-  assert.match(invalidFlag.stderr, /invalid or incomplete argument/i);
-
-  const missingModeValue = spawnSync(process.execPath, [scriptPath, ''], {
-    encoding: 'utf8',
-  });
-  assert.equal(missingModeValue.status, 1);
+  assertCliFails([], /mode is required/i);
+  assertCliFails(['gate', '--app'], /invalid or incomplete argument/i);
+  assertCliFails(['']);
 });
 
 test('gate written output values stay single-line', () => {
-  const tempDir = mkdtempSync(join(tmpdir(), 'fq-gate-'));
-  try {
-    const outputPath = join(tempDir, 'output.txt');
+  withTempOutput((outputPath) => {
     writeFileSync(outputPath, '');
-    const result = spawnSync(
-      process.execPath,
-      [
-        scriptPath,
-        'gate',
-        '--app',
-        'blog',
-        '--authorized',
-        '',
-        '--authorization-result',
-        'skipped',
-        '--github-output',
-        outputPath,
-      ],
-      { encoding: 'utf8' },
-    );
-    assert.equal(result.status, 0, result.stderr);
+    const result = runCli([
+      'gate',
+      '--app',
+      'blog',
+      '--authorized',
+      '',
+      '--authorization-result',
+      'skipped',
+      '--github-output',
+      outputPath,
+    ]);
+    assertSuccessfulJson(result);
     const output = readFileSync(outputPath, 'utf8');
     assert.match(output, /allowed=Yes/);
     assert.equal(output.split('\n').filter(Boolean).length, 2);
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
+  });
 });
