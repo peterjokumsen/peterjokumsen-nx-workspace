@@ -352,9 +352,11 @@ jobs:
           steps.deployment_gate.outputs.allowed == 'Yes'
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          # Environment-scoped production principal only. Existing preview/app
+          # credentials are intentionally not used for Family Quest resources.
+          client-id: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
 
       - name: 'Deploy Family Quest bicep 🚀'
         if: |

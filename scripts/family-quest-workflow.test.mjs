@@ -53,6 +53,13 @@ test('Family Quest production deployment is isolated behind main and protected e
     /vars\.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'/,
   );
   assert.match(familyQuestDeploy, /id-token: write/);
+  assert.match(familyQuestDeploy, /secrets\.FAMILY_QUEST_AZURE_CLIENT_ID/);
+  assert.match(familyQuestDeploy, /secrets\.FAMILY_QUEST_AZURE_TENANT_ID/);
+  assert.match(
+    familyQuestDeploy,
+    /secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID/,
+  );
+  assert.doesNotMatch(familyQuestDeploy, /secrets\.AZURE_CLIENT_ID/);
   assert.match(familyQuestDeploy, /azure\/login/);
   assert.match(familyQuestDeploy, /family-quest-deployment-gate\.mjs gate/);
   assert.match(
