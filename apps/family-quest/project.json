@@ -1,0 +1,83 @@
+{
+  "name": "family-quest",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "prefix": "fq",
+  "sourceRoot": "apps/family-quest/src",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@angular-devkit/build-angular:application",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "outputPath": "dist/apps/family-quest",
+        "index": "apps/family-quest/src/index.html",
+        "browser": "apps/family-quest/src/main.ts",
+        "polyfills": ["zone.js"],
+        "tsConfig": "apps/family-quest/tsconfig.app.json",
+        "inlineStyleLanguage": "scss",
+        "assets": [
+          {
+            "glob": "**/*",
+            "input": "apps/family-quest/public"
+          }
+        ],
+        "styles": ["apps/family-quest/src/styles.scss"],
+        "scripts": []
+      },
+      "configurations": {
+        "production": {
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "500kb",
+              "maximumError": "1mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "8kb"
+            }
+          ],
+          "outputHashing": "all",
+          "serviceWorker": "apps/family-quest/ngsw-config.json"
+        },
+        "development": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true
+        }
+      }
+    },
+    "serve": {
+      "executor": "@angular-devkit/build-angular:dev-server",
+      "continuous": true,
+      "readyWhen": {
+        "signal": true
+      },
+      "defaultConfiguration": "development",
+      "configurations": {
+        "production": {
+          "buildTarget": "family-quest:build:production"
+        },
+        "development": {
+          "buildTarget": "family-quest:build:development"
+        }
+      }
+    },
+    "serve-static": {
+      "executor": "@nx/web:file-server",
+      "options": {
+        "buildTarget": "family-quest:build",
+        "port": 4200,
+        "staticFilePath": "dist/apps/family-quest/browser",
+        "spa": true
+      },
+      "readyWhen": {
+        "signal": true
+      },
+      "dependsOn": ["build"]
+    }
+  }
+}

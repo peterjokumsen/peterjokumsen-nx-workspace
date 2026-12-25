@@ -1,0 +1,10 @@
+{
+  "name": "family-quest-feature-shell",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "ng-libs/family-quest/feature-shell/src",
+  "prefix": "fq",
+  "projectType": "library",
+  "tags": [],
+  "// targets": "to see all targets run: nx show project family-quest-feature-shell --web",
+  "targets": {}
+}

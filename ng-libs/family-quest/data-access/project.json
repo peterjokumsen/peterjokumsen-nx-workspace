@@ -1,0 +1,10 @@
+{
+  "name": "family-quest-data-access",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "ng-libs/family-quest/data-access/src",
+  "prefix": "fq",
+  "projectType": "library",
+  "tags": [],
+  "// targets": "to see all targets run: nx show project family-quest-data-access --web",
+  "targets": {}
+}
