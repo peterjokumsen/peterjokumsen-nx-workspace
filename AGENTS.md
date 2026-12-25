@@ -24,10 +24,13 @@ instructions.
   thin wrappers that load the canonical playbook with the supplied arguments;
   do not copy policy into an adapter.
 - In OpenCode invoke `/plan #issue`, `/validate [scope]`,
-  `/implement #issue`, `/review #PR|#issue` or `/resolve #PR|#issue`.
+  `/implement #issue`, `/review #PR|#issue`, `/resolve #PR|#issue`,
+  `/housekeeping [epic/issues]` or `/next [--implement]`.
 - In other coding agents, provide the playbook path and arguments as plain
   text, for example: `Follow .agents/workflows/plan.md with arguments: #123`.
-  Slash-command syntax is OpenCode-specific.
+  Slash-command syntax is OpenCode-specific. See
+  [`docs/AGENT_PLAYBOOKS.md`](docs/AGENT_PLAYBOOKS.md) for portable invocation,
+  fallback behavior and verification scenarios.
 - Read the playbook before acting. Playbooks default to safe/read-only behavior
   unless the command or the user explicitly requests mutation. Missing or
   ambiguous arguments must be clarified instead of guessed.

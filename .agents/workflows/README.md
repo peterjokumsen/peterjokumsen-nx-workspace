@@ -18,13 +18,15 @@ detailed procedures for individual lifecycle operations.
 
 ## Lifecycle playbooks
 
-| Playbook                       | OpenCode command        | Default mode                    | Purpose                                                                                                                                                                 |
-| ------------------------------ | ----------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`plan.md`](plan.md)           | `/plan #issue [--post]` | Read-only (code and tracker)    | Inspect an issue, dependencies, affected projects and stack needs; produce an ordered plan. Publishing a plan comment requires explicit authorization.                  |
-| [`validate.md`](validate.md)   | `/validate [scope]`     | Read-only except explicit fixes | Resolve affected Nx scope, run applicable local checks and report exact commands/outcomes; local checks are not remote merge readiness.                                 |
-| [`implement.md`](implement.md) | `/implement #issue`     | Authorized implementation       | Refresh issue/PR state, plan, implement genuine stack layers, locally validate each layer, converge CI and hand over with issue traceability; never merge.              |
-| [`review.md`](review.md)       | `/review #PR\|#issue`   | Read-only by default            | Independently review the current candidate against acceptance criteria/rules, reporting severity with `file:line`, test evidence and missing evidence.                  |
-| [`resolve.md`](resolve.md)     | `/resolve #PR\|#issue`  | Authorized remediation          | Fix review/CI findings at the earliest owning layer using existing tooling/`gh` fallback, restack/revalidate exact candidates and respect the three-attempt-per-PR cap. |
+| Playbook                             | OpenCode command              | Default mode                    | Purpose                                                                                                                                                                 |
+| ------------------------------------ | ----------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`plan.md`](plan.md)                 | `/plan #issue [--post]`       | Read-only (code and tracker)    | Inspect an issue, dependencies, affected projects and stack needs; produce an ordered plan. Publishing a plan comment requires explicit authorization.                  |
+| [`validate.md`](validate.md)         | `/validate [scope]`           | Read-only except explicit fixes | Resolve affected Nx scope, run applicable local checks and report exact commands/outcomes; local checks are not remote merge readiness.                                 |
+| [`implement.md`](implement.md)       | `/implement #issue`           | Authorized implementation       | Refresh issue/PR state, plan, implement genuine stack layers, locally validate each layer, converge CI and hand over with issue traceability; never merge.              |
+| [`review.md`](review.md)             | `/review #PR\|#issue`         | Read-only by default            | Independently review the current candidate against acceptance criteria/rules, reporting severity with `file:line`, test evidence and missing evidence.                  |
+| [`resolve.md`](resolve.md)           | `/resolve #PR\|#issue`        | Authorized remediation          | Fix review/CI findings at the earliest owning layer using existing tooling/`gh` fallback, restack/revalidate exact candidates and respect the three-attempt-per-PR cap. |
+| [`housekeeping.md`](housekeeping.md) | `/housekeeping [epic/issues]` | Dry-run read-only; `--apply`    | Reconcile issue/PR state, merged evidence, checklists, blockers and stale handovers; preserve concurrent edits and owner deferrals.                                     |
+| [`next.md`](next.md)                 | `/next [--implement]`         | Recommend read-only; opt-in     | Rank eligible unblocked issues, coordinate active work/file overlap and recommend independently executable groups; implement only with `--implement`.                   |
 
 ## Supporting workspace workflows
 
@@ -47,3 +49,7 @@ look. They are not lifecycle commands:
   results.
 - Never merge PRs, bypass protection or weaken CI checks from a playbook.
 - Required checks and CI rules live in `AGENTS.md` and `.github/workflows/`.
+- Run `sh .agents/workflows/verify.sh` for read-only contract checks of the
+  playbook index, adapters and no-cloud assumption. See
+  [`docs/AGENT_PLAYBOOKS.md`](../../docs/AGENT_PLAYBOOKS.md) for portable
+  invocation, fallback behavior and verification scenarios.
