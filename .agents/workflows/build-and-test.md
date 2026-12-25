@@ -11,7 +11,7 @@ When an agent needs to build, lint, and test affected code after making modifica
 1. First, check code formatting (or format it) by running:
 
 ```bash
-pnpm run format:write
+pnpm run format
 ```
 
 2. After ensuring format is correct, test if any uncommitted changes break the local linting config:
@@ -39,3 +39,6 @@ If you need to verify changes completely from `main` state:
 - All Linting: `pnpm run lint:affected`
 - All Tests: `pnpm run test:affected`
 - All Builds: `pnpm run build:affected`
+
+For the full command contract, safety defaults and validation report format,
+use [`validate.md`](validate.md).
