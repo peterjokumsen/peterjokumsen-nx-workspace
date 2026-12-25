@@ -1,6 +1,12 @@
 import { InjectionToken } from '@angular/core';
-
-export type QuestStatus = 'available' | 'in-progress' | 'complete';
+import {
+  SYNTHETIC_FAMILY_QUESTS,
+  SYNTHETIC_PREVIEW_ACTOR,
+  SyntheticFamilyQuestRepository,
+  type Quest as DomainQuest,
+  type FamilyQuestRepository,
+  type QuestStatus,
+} from '@peterjokumsen/family-quest/domain';
 
 export interface QuestSummary {
   readonly id: string;
@@ -17,29 +23,33 @@ export const FAMILY_QUEST_REPOSITORY = new InjectionToken<QuestRepository>(
   'FAMILY_QUEST_REPOSITORY',
 );
 
-export const SYNTHETIC_QUESTS: readonly QuestSummary[] = [
-  {
-    id: 'quest-lantern-hollow',
-    title: 'The Lantern of Ember Hollow',
-    description: 'Gather stories and light the path to the old orchard.',
-    status: 'available',
-  },
-  {
-    id: 'quest-picnic-meadow',
-    title: 'Picnic in Clover Meadow',
-    description: 'Pack a basket and share three favorite family memories.',
-    status: 'in-progress',
-  },
-  {
-    id: 'quest-library-map',
-    title: 'Map the Reading Nook',
-    description: 'Sort the bookshelf and choose the next bedtime adventure.',
-    status: 'complete',
-  },
-];
+function toQuestSummary(quest: DomainQuest): QuestSummary {
+  return {
+    id: quest.id,
+    title: quest.title,
+    description: quest.description,
+    status: quest.status,
+  };
+}
 
+export const SYNTHETIC_QUESTS: readonly QuestSummary[] =
+  SYNTHETIC_FAMILY_QUESTS.map(toQuestSummary);
+
+/**
+ * Angular adapter preserving the existing injection-token seam while delegating
+ * to the framework-independent deterministic synthetic repository.
+ */
 export class SyntheticQuestRepository implements QuestRepository {
+  private questsPromise?: Promise<readonly QuestSummary[]>;
+
+  constructor(
+    private readonly repository: FamilyQuestRepository = new SyntheticFamilyQuestRepository(),
+  ) {}
+
   listQuests(): Promise<readonly QuestSummary[]> {
-    return Promise.resolve(SYNTHETIC_QUESTS);
+    this.questsPromise ??= this.repository
+      .listQuests(SYNTHETIC_PREVIEW_ACTOR)
+      .then((quests) => quests.map(toQuestSummary));
+    return this.questsPromise;
   }
 }

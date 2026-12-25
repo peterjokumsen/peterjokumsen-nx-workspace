@@ -94,9 +94,10 @@ export class FamilyQuestQuestsComponent implements OnInit {
   readonly loading = signal(true);
   readonly error = signal(false);
   protected readonly statusLabels: Record<QuestStatus, string> = {
-    available: 'Available',
+    open: 'Open',
     'in-progress': 'In progress',
-    complete: 'Complete',
+    completed: 'Completed',
+    disputed: 'Disputed',
   };
 
   ngOnInit(): void {

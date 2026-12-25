@@ -1,0 +1,19 @@
+{
+  "name": "family-quest-domain",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "ts-libs/family-quest-domain/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/ts-libs/family-quest-domain",
+        "main": "ts-libs/family-quest-domain/src/index.ts",
+        "tsConfig": "ts-libs/family-quest-domain/tsconfig.lib.json",
+        "assets": ["ts-libs/family-quest-domain/*.md"]
+      }
+    }
+  }
+}
