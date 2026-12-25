@@ -1,4 +1,4 @@
-import { Component, ViewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
   FlexAlign,
@@ -20,6 +20,7 @@ import { RouterNavComponent } from './router-nav.component';
       [flexDirection]="flexDirection"
     ></pj-ui-router-nav>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   standalone: true,
 })
 class RouterNavHostComponent {

@@ -1,4 +1,5 @@
 import {
+  ChangeDetectionStrategy,
   Component,
   ComponentRef,
   ViewChild,
@@ -16,6 +17,7 @@ import { MdComponentMapService } from '../services';
 import { MdContentInjectionDirective } from './md-content-injection.directive';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: '',
 })
 class HasContentComponent implements HasContent<ExpectedContentTypes> {
@@ -24,6 +26,7 @@ class HasContentComponent implements HasContent<ExpectedContentTypes> {
 
 @Component({
   standalone: false,
+  changeDetection: ChangeDetectionStrategy.Eager,
   template:
     '<pj-mdr-md-wrapper [pjMdrMdContentInjection]="content"></pj-mdr-md-wrapper>',
 })
@@ -69,12 +72,12 @@ describe('MdContentInjectionDirective', () => {
         // providers
         { provide: MdComponentMapService, useValue: mapSpy },
       ],
+      imports: [HasContentComponent],
       declarations: [
         MdContentInjectionDirective,
         MdWrapperComponent,
         MockComponent(MdWrapperComponent),
         SectionHostComponent,
-        HasContentComponent,
       ],
     }).compileComponents();
 

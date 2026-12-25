@@ -43,9 +43,9 @@ describe('MdLinkComponent', () => {
         { provide: PjLogger, useValue: { to: loggerSpy } },
         { provide: MdContentService, useValue: mdContentSpy },
       ],
+      imports: [MockComponent(MatIcon)],
       declarations: [
         MockComponent(MdWrapperComponent),
-        MockComponent(MatIcon),
         MockDirective(MdContentInjectionDirective),
         MdLinkComponent,
       ],

@@ -7,7 +7,12 @@ import {
   withMethods,
   withState,
 } from '@ngrx/signals';
-import { Dispatcher, event, Events, withEffects } from '@ngrx/signals/events';
+import {
+  Dispatcher,
+  event,
+  Events,
+  withEventHandlers,
+} from '@ngrx/signals/events';
 import { tap } from 'rxjs';
 import {
   Bases,
@@ -302,7 +307,7 @@ export const GameStore = signalStore(
       }
     },
   })),
-  withEffects(
+  withEventHandlers(
     (state, events = inject(Events), dispatcher = inject(Dispatcher)) => ({
       strikeCount$: events.on(strikeEvent).pipe(
         tap((event) => {

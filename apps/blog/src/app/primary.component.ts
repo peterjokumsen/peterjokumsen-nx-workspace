@@ -1,4 +1,9 @@
-import { Component, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  inject,
+} from '@angular/core';
 import {
   ChildrenOutletContexts,
   NavigationStart,
@@ -29,6 +34,7 @@ import { HeaderComponent } from './components/header';
       min-height: 100vh;
     }
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   animations: [slideInAnimation('routeAnimations')],
 })
 export class PrimaryComponent implements OnInit {

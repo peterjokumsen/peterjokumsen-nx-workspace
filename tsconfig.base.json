@@ -27,7 +27,12 @@
       "@peterjokumsen/ts-md-models": ["ts-libs/ts-md-models/src/index.ts"],
       "@peterjokumsen/ts-utils": ["ts-libs/ts-utils/src/index.ts"],
       "@peterjokumsen/ui-elements": ["ng-libs/ui-elements/src/index.ts"]
-    }
+    },
+    "strict": false,
+    "noUncheckedSideEffectImports": false,
+    "types": ["*"],
+    "esModuleInterop": false,
+    "ignoreDeprecations": "6.0"
   },
   "exclude": ["node_modules", "tmp", ".nx-cache", ".obsidian"]
 }
