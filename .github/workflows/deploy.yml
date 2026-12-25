@@ -197,7 +197,7 @@ jobs:
   close:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'
     runs-on: ubuntu-latest
-    name: '🧹 ${{ matrix.name }}'
+    name: '🧹 close preview'
     strategy:
       fail-fast: false
       matrix:
