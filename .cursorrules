@@ -1,6 +1,8 @@
 # Agent Directives & Architecture Context
 
-This document outlines the standard rules and practices for the `peterjokumsen-nx-workspace` repository. Any AI agent modifying code in this repository must align with these directives.
+`AGENTS.md` is the authoritative entry point for coding agents in this repository. Follow its playbook index in `.agents/workflows/` and link policies there rather than duplicating them.
+
+This document outlines the standard workspace rules and practices for the `peterjokumsen-nx-workspace` repository. Any AI agent modifying code in this repository must align with these directives.
 
 ## Tech Stack & Architecture
 
@@ -26,7 +28,7 @@ This document outlines the standard rules and practices for the `peterjokumsen-n
 
 ## Agent Workflows
 
-Before performing workflows like building, linting, testing, or creating components, agents should check out the following `workflows/` directory relative to project root: `.agent/workflows/`.
+Before performing workflows like building, linting, testing, or creating components, agents should check the canonical playbooks and workflows in `.agents/workflows/` (see `.agents/workflows/README.md`). Check `AGENTS.md` first for repository-wide rules.
 
 ## Task Execution & Output Limits
 
@@ -43,4 +45,4 @@ Run the command:
 pnpm run prep-commit
 ```
 (This formats files and runs tests internally).
-If only formatting needs a fix, use: `pnpm run format:write`
+If only formatting needs a fix, use: `pnpm run format`

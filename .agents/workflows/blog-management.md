@@ -40,17 +40,14 @@ When asked to improve the blog architecture, use these guidelines:
 
 ### Milestone 1: Dynamic Slug Routing
 
-1.  **Modify `app.routes.ts`**: Add a route `{ path: 'posts/:slug', loadComponent: () => import('./pages/post-detail').then(m => m.PostDetailComponent) }`.
-2.  **Create `PostDetailComponent`**:
-    - Inject `ActivatedRoute`.
-    - Use `route.paramMap` to get the `slug`.
-    - Pass the path `'/assets/docs/' + slug + '.md'` to `DisplayMarkdownComponent`.
-3.  **Refactor Existing Pages**: Move `about-me` and `development-notes` to use this new dynamic system if possible.
+1. **Modify `app.routes.ts`**: Add a route `{ path: 'posts/:slug', loadComponent: () => import('./pages/post-detail').then(m => m.PostDetailComponent) }`.
+2. **Create `PostDetailComponent`**: Inject `ActivatedRoute`, use `route.paramMap` to get the `slug`, and pass `'/assets/docs/' + slug + '.md'` to `DisplayMarkdownComponent`.
+3. **Refactor Existing Pages**: Move `about-me` and `development-notes` to use this new dynamic system if possible.
 
 ### Milestone 2: Automated Indexing
 
-1.  **Post Index Generator**: Create a script in `scripts/generate-blog-index.ts` that reads all files in `assets/docs/`, extracts their metadata (if frontmatter is present), and writes a `posts.json` file.
-2.  **Frontend Listing**: On the `LandingComponent`, fetch the `posts.json` and render a list of recent posts.
+1. **Post Index Generator**: Create a script in `scripts/generate-blog-index.ts` that reads all files in `assets/docs/`, extracts their metadata (if frontmatter is present), and writes a `posts.json` file.
+2. **Frontend Listing**: On the `LandingComponent`, fetch the `posts.json` and render a list of recent posts.
 
 ---
 
