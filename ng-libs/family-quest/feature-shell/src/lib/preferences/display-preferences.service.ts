@@ -52,7 +52,7 @@ export function parseDisplayPreferences(
 export class DisplayPreferencesService {
   private readonly document = inject(DOCUMENT);
   private readonly systemDark = signal(false);
-  private mediaQuery: MediaQueryList | null = null;
+  private readonly mediaQuery: MediaQueryList | null;
 
   readonly theme = signal<ThemePreference>('system');
   readonly artStyle = signal<ArtStyle>('rpg');
@@ -70,8 +70,11 @@ export class DisplayPreferencesService {
     );
     this.theme.set(stored.theme);
     this.artStyle.set(stored.artStyle);
-    if (typeof window.matchMedia === 'function') {
-      this.mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    this.mediaQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+    if (this.mediaQuery !== null) {
       this.systemDark.set(this.mediaQuery.matches);
       this.mediaQuery.addEventListener('change', (event) => {
         this.systemDark.set(event.matches);
@@ -103,8 +106,8 @@ export class DisplayPreferencesService {
   private applyToDocument(): void {
     const root = this.document.documentElement;
     const resolved = this.resolvedTheme();
-    root.setAttribute('data-theme', resolved);
-    root.setAttribute('data-art-style', this.artStyle());
+    root.dataset['theme'] = resolved;
+    root.dataset['artStyle'] = this.artStyle();
     root.style.colorScheme = resolved;
   }
 }
