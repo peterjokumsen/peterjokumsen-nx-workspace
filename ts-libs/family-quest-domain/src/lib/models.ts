@@ -1,0 +1,205 @@
+import type {
+  AssetId,
+  CharacterId,
+  InvitationId,
+  MemberId,
+  ProgressEventId,
+  QuestId,
+  RevisionId,
+} from './ids';
+
+declare const isoDateTimeBrand: unique symbol;
+
+export type IsoDateTime = string & {
+  readonly [isoDateTimeBrand]: 'IsoDateTime';
+};
+
+export const FAMILY_QUEST_SCHEMA_VERSION = 1 as const;
+export type FamilyQuestSchemaVersion = typeof FAMILY_QUEST_SCHEMA_VERSION;
+
+export const QUEST_STATUSES = [
+  'open',
+  'in-progress',
+  'completed',
+  'disputed',
+] as const;
+export type QuestStatus = (typeof QUEST_STATUSES)[number];
+
+export const MEMBER_ROLES = ['member', 'admin'] as const;
+export type MemberRole = (typeof MEMBER_ROLES)[number];
+
+export const MEMBER_STATUSES = ['active', 'revoked'] as const;
+export type MemberStatus = (typeof MEMBER_STATUSES)[number];
+
+export const INVITATION_STATUSES = ['pending', 'accepted', 'revoked'] as const;
+export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
+
+export const ASSET_STORAGE_PROVIDERS = ['google-drive', 'synthetic'] as const;
+export type AssetStorageProvider = (typeof ASSET_STORAGE_PROVIDERS)[number];
+
+export const PROGRESS_EVENT_TYPES = [
+  'started',
+  'completed',
+  'disputed',
+  'dispute-resolved',
+  'reopened',
+] as const;
+export type ProgressEventType = (typeof PROGRESS_EVENT_TYPES)[number];
+
+export const DISPUTE_RESOLUTION_OUTCOMES = [
+  'upheld-completion',
+  'reopened',
+] as const;
+export type DisputeResolutionOutcome =
+  (typeof DISPUTE_RESOLUTION_OUTCOMES)[number];
+
+export interface Member {
+  readonly id: MemberId;
+  readonly displayName: string;
+  readonly role: MemberRole;
+  readonly status: MemberStatus;
+  readonly createdAt: IsoDateTime;
+}
+
+export interface Character {
+  readonly id: CharacterId;
+  readonly memberId: MemberId;
+  readonly name: string;
+  readonly title: string;
+}
+
+export interface QuestCompletion {
+  readonly completedByMemberId: MemberId;
+  readonly completedAt: IsoDateTime;
+  readonly note?: string;
+}
+
+export interface QuestDispute {
+  readonly disputedByMemberId: MemberId;
+  readonly disputedAt: IsoDateTime;
+  readonly reason: string;
+  readonly originalCompletion: QuestCompletion;
+}
+
+export interface QuestDisputeResolution {
+  readonly resolvedByMemberId: MemberId;
+  readonly resolvedAt: IsoDateTime;
+  readonly reason: string;
+  readonly outcome: DisputeResolutionOutcome;
+}
+
+export interface Quest {
+  readonly id: QuestId;
+  readonly title: string;
+  readonly description: string;
+  readonly status: QuestStatus;
+  readonly revision: number;
+  readonly createdAt: IsoDateTime;
+  readonly updatedAt: IsoDateTime;
+  readonly createdByMemberId: MemberId;
+  readonly completion: QuestCompletion | null;
+  readonly completionHistory: readonly QuestCompletion[];
+  readonly dispute: QuestDispute | null;
+  readonly disputeResolution: QuestDisputeResolution | null;
+}
+
+export interface ProgressEvent {
+  readonly id: ProgressEventId;
+  readonly questId: QuestId;
+  readonly revision: number;
+  readonly type: ProgressEventType;
+  readonly actorMemberId: MemberId;
+  readonly occurredAt: IsoDateTime;
+  readonly note?: string;
+}
+
+export interface Invitation {
+  readonly id: InvitationId;
+  readonly recipientLabel: string;
+  readonly role: MemberRole;
+  readonly tokenHash: string;
+  readonly issuedByMemberId: MemberId;
+  readonly issuedAt: IsoDateTime;
+  readonly expiresAt: IsoDateTime;
+  readonly status: InvitationStatus;
+  readonly acceptedByMemberId?: MemberId;
+  readonly revokedAt?: IsoDateTime;
+}
+
+export interface AssetMetadata {
+  readonly id: AssetId;
+  readonly questId: QuestId | null;
+  readonly ownerMemberId: MemberId;
+  readonly kind: 'image';
+  readonly mediaType: string;
+  readonly byteSize: number;
+  readonly checksumSha256: string;
+  readonly storageProvider: AssetStorageProvider;
+  readonly storageKey: string;
+  readonly visibility: 'private';
+  readonly createdAt: IsoDateTime;
+}
+
+export const QUEST_REVISION_ACTIONS = [
+  'initial',
+  ...PROGRESS_EVENT_TYPES,
+] as const;
+export type QuestRevisionAction = (typeof QUEST_REVISION_ACTIONS)[number];
+
+export interface QuestRevision {
+  readonly id: RevisionId;
+  readonly schemaVersion: FamilyQuestSchemaVersion;
+  readonly questId: QuestId;
+  readonly revision: number;
+  readonly action: QuestRevisionAction;
+  readonly actorMemberId: MemberId;
+  readonly recordedAt: IsoDateTime;
+  readonly snapshot: Quest;
+}
+
+export const QUEST_ACTION_TYPES = [
+  'start',
+  'complete',
+  'dispute',
+  'resolve-dispute',
+] as const;
+export type QuestActionType = (typeof QUEST_ACTION_TYPES)[number];
+
+export type QuestTransitionRequest =
+  | { readonly type: 'start' }
+  | { readonly type: 'complete'; readonly note?: string }
+  | {
+      readonly type: 'dispute';
+      readonly reason: string;
+    }
+  | {
+      readonly type: 'resolve-dispute';
+      readonly reason: string;
+      readonly outcome: DisputeResolutionOutcome;
+    };
+
+export type QuestAction =
+  | {
+      readonly type: 'start';
+      readonly actorMemberId: MemberId;
+      readonly occurredAt: IsoDateTime;
+    }
+  | {
+      readonly type: 'complete';
+      readonly actorMemberId: MemberId;
+      readonly occurredAt: IsoDateTime;
+      readonly note?: string;
+    }
+  | {
+      readonly type: 'dispute';
+      readonly actorMemberId: MemberId;
+      readonly occurredAt: IsoDateTime;
+      readonly reason: string;
+    }
+  | {
+      readonly type: 'resolve-dispute';
+      readonly actorMemberId: MemberId;
+      readonly occurredAt: IsoDateTime;
+      readonly reason: string;
+      readonly outcome: DisputeResolutionOutcome;
+    };

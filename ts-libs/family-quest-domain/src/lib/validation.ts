@@ -1,0 +1,589 @@
+import { DomainValidationError } from './errors';
+import {
+  parseAssetId,
+  parseCharacterId,
+  parseInvitationId,
+  parseMemberId,
+  parseProgressEventId,
+  parseQuestId,
+  parseRevisionId,
+} from './ids';
+import {
+  ASSET_STORAGE_PROVIDERS,
+  DISPUTE_RESOLUTION_OUTCOMES,
+  FAMILY_QUEST_SCHEMA_VERSION,
+  INVITATION_STATUSES,
+  MEMBER_ROLES,
+  MEMBER_STATUSES,
+  PROGRESS_EVENT_TYPES,
+  QUEST_ACTION_TYPES,
+  QUEST_REVISION_ACTIONS,
+  QUEST_STATUSES,
+  type AssetMetadata,
+  type Character,
+  type FamilyQuestSchemaVersion,
+  type Invitation,
+  type IsoDateTime,
+  type Member,
+  type ProgressEvent,
+  type Quest,
+  type QuestAction,
+  type QuestCompletion,
+  type QuestDispute,
+  type QuestDisputeResolution,
+  type QuestRevision,
+  type QuestStatus,
+  type QuestTransitionRequest,
+} from './models';
+
+const ISO_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+
+export function assertEnum<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  field: string,
+): T {
+  if (typeof value !== 'string' || !allowed.includes(value as T)) {
+    throw new DomainValidationError(
+      `${field} must be one of: ${allowed.join(', ')}.`,
+      { field },
+    );
+  }
+  return value as T;
+}
+
+export function assertRecord(
+  value: unknown,
+  field: string,
+): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    throw new DomainValidationError(`${field} must be an object.`, { field });
+  }
+  return value as Record<string, unknown>;
+}
+
+export function assertText(
+  value: unknown,
+  field: string,
+  minLength: number,
+  maxLength: number,
+): string {
+  if (typeof value !== 'string') {
+    throw new DomainValidationError(`${field} must be a string.`, { field });
+  }
+  if (value.trim().length < minLength || value.length > maxLength) {
+    throw new DomainValidationError(
+      `${field} must be between ${minLength} and ${maxLength} characters and not blank.`,
+      { field },
+    );
+  }
+  return value;
+}
+
+export function assertOptionalText(
+  value: unknown,
+  field: string,
+  maxLength: number,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return assertText(value, field, 1, maxLength);
+}
+
+export function assertPositiveInteger(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new DomainValidationError(`${field} must be a positive integer.`, {
+      field,
+    });
+  }
+  return value;
+}
+
+export function assertSha256Hex(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !SHA256_PATTERN.test(value)) {
+    throw new DomainValidationError(
+      `${field} must be a lowercase SHA-256 hex digest.`,
+      { field },
+    );
+  }
+  return value;
+}
+
+export function parseIsoDateTime(
+  value: unknown,
+  field = 'timestamp',
+): IsoDateTime {
+  if (typeof value !== 'string' || !ISO_DATETIME_PATTERN.test(value)) {
+    throw new DomainValidationError(
+      `${field} must be an ISO-8601 UTC timestamp with milliseconds.`,
+      { field },
+    );
+  }
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== value) {
+    throw new DomainValidationError(`${field} must be a valid calendar time.`, {
+      field,
+    });
+  }
+  return value as IsoDateTime;
+}
+
+function assertValidCompletion(value: unknown, field: string): QuestCompletion {
+  const completion = assertRecord(value, field);
+  const completedByMemberId = parseMemberId(completion['completedByMemberId']);
+  const completedAt = parseIsoDateTime(
+    completion['completedAt'],
+    `${field}.completedAt`,
+  );
+  const note = assertOptionalText(completion['note'], `${field}.note`, 2000);
+
+  return note === undefined
+    ? { completedByMemberId, completedAt }
+    : { completedByMemberId, completedAt, note };
+}
+
+function assertValidDispute(value: unknown, field: string): QuestDispute {
+  const dispute = assertRecord(value, field);
+  return {
+    disputedByMemberId: parseMemberId(dispute['disputedByMemberId']),
+    disputedAt: parseIsoDateTime(dispute['disputedAt'], `${field}.disputedAt`),
+    reason: assertText(dispute['reason'], `${field}.reason`, 1, 1000),
+    originalCompletion: assertValidCompletion(
+      dispute['originalCompletion'],
+      `${field}.originalCompletion`,
+    ),
+  };
+}
+
+function assertValidDisputeResolution(
+  value: unknown,
+  field: string,
+): QuestDisputeResolution {
+  const resolution = assertRecord(value, field);
+  return {
+    resolvedByMemberId: parseMemberId(resolution['resolvedByMemberId']),
+    resolvedAt: parseIsoDateTime(
+      resolution['resolvedAt'],
+      `${field}.resolvedAt`,
+    ),
+    reason: assertText(resolution['reason'], `${field}.reason`, 1, 1000),
+    outcome: assertEnum(
+      resolution['outcome'],
+      DISPUTE_RESOLUTION_OUTCOMES,
+      `${field}.outcome`,
+    ),
+  };
+}
+
+export function assertValidMember(value: unknown): Member {
+  const member = assertRecord(value, 'member');
+  return {
+    id: parseMemberId(member['id']),
+    displayName: assertText(member['displayName'], 'member.displayName', 1, 80),
+    role: assertEnum(member['role'], MEMBER_ROLES, 'member.role'),
+    status: assertEnum(member['status'], MEMBER_STATUSES, 'member.status'),
+    createdAt: parseIsoDateTime(member['createdAt'], 'member.createdAt'),
+  };
+}
+
+export function assertValidCharacter(value: unknown): Character {
+  const character = assertRecord(value, 'character');
+  return {
+    id: parseCharacterId(character['id']),
+    memberId: parseMemberId(character['memberId']),
+    name: assertText(character['name'], 'character.name', 1, 80),
+    title: assertText(character['title'], 'character.title', 1, 80),
+  };
+}
+
+export function assertValidQuest(value: unknown): Quest {
+  const quest = assertRecord(value, 'quest');
+  const id = parseQuestId(quest['id']);
+  const status = assertEnum(quest['status'], QUEST_STATUSES, 'quest.status');
+  const revision = assertPositiveInteger(quest['revision'], 'quest.revision');
+
+  const rawCompletion = quest['completion'];
+  const completion =
+    rawCompletion === null
+      ? null
+      : assertValidCompletion(rawCompletion, 'quest.completion');
+
+  if (!Array.isArray(quest['completionHistory'])) {
+    throw new DomainValidationError(
+      'quest.completionHistory must be an array.',
+      { field: 'quest.completionHistory' },
+    );
+  }
+  const completionHistory = quest['completionHistory'].map(
+    (entry: unknown, index: number) =>
+      assertValidCompletion(entry, `quest.completionHistory[${index}]`),
+  );
+
+  const rawDispute = quest['dispute'];
+  const dispute =
+    rawDispute === null
+      ? null
+      : assertValidDispute(rawDispute, 'quest.dispute');
+
+  const rawResolution = quest['disputeResolution'];
+  const disputeResolution =
+    rawResolution === null
+      ? null
+      : assertValidDisputeResolution(rawResolution, 'quest.disputeResolution');
+
+  assertQuestStateInvariants(status, completion, dispute, disputeResolution);
+
+  return {
+    id,
+    title: assertText(quest['title'], 'quest.title', 1, 120),
+    description: assertText(quest['description'], 'quest.description', 1, 2000),
+    status,
+    revision,
+    createdAt: parseIsoDateTime(quest['createdAt'], 'quest.createdAt'),
+    updatedAt: parseIsoDateTime(quest['updatedAt'], 'quest.updatedAt'),
+    createdByMemberId: parseMemberId(quest['createdByMemberId']),
+    completion,
+    completionHistory,
+    dispute,
+    disputeResolution,
+  };
+}
+
+function assertOpenOrInProgressInvariants(
+  status: 'open' | 'in-progress',
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  if (completion !== null) {
+    throw new DomainValidationError(
+      `A quest in '${status}' status cannot have an active completion.`,
+      { field: 'quest.completion' },
+    );
+  }
+  if (dispute === null) {
+    if (disputeResolution !== null) {
+      throw new DomainValidationError(
+        'quest.disputeResolution requires quest.dispute.',
+        { field: 'quest.disputeResolution' },
+      );
+    }
+    return;
+  }
+  if (disputeResolution?.outcome !== 'reopened') {
+    throw new DomainValidationError(
+      `A quest in '${status}' status with a dispute requires a reopened resolution.`,
+      { field: 'quest.disputeResolution' },
+    );
+  }
+}
+
+function assertCompletedInvariants(
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  if (completion === null) {
+    throw new DomainValidationError(
+      "A quest in 'completed' status requires completion.",
+      { field: 'quest.completion' },
+    );
+  }
+  if (dispute === null) {
+    if (disputeResolution !== null) {
+      throw new DomainValidationError(
+        'quest.disputeResolution requires quest.dispute.',
+        { field: 'quest.disputeResolution' },
+      );
+    }
+    return;
+  }
+  if (disputeResolution?.outcome !== 'upheld-completion') {
+    throw new DomainValidationError(
+      "A completed quest with a dispute requires an 'upheld-completion' resolution.",
+      { field: 'quest.disputeResolution' },
+    );
+  }
+}
+
+function assertDisputedInvariants(
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  if (completion === null) {
+    throw new DomainValidationError(
+      "A quest in 'disputed' status requires the disputed completion.",
+      { field: 'quest.completion' },
+    );
+  }
+  if (dispute === null) {
+    throw new DomainValidationError(
+      "A quest in 'disputed' status requires a dispute.",
+      { field: 'quest.dispute' },
+    );
+  }
+  if (disputeResolution !== null) {
+    throw new DomainValidationError(
+      "A quest in 'disputed' status cannot have a resolution.",
+      { field: 'quest.disputeResolution' },
+    );
+  }
+}
+
+function assertQuestStateInvariants(
+  status: QuestStatus,
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  switch (status) {
+    case 'open':
+    case 'in-progress':
+      assertOpenOrInProgressInvariants(
+        status,
+        completion,
+        dispute,
+        disputeResolution,
+      );
+      return;
+    case 'completed':
+      assertCompletedInvariants(completion, dispute, disputeResolution);
+      return;
+    case 'disputed':
+      assertDisputedInvariants(completion, dispute, disputeResolution);
+  }
+}
+
+export function assertValidProgressEvent(value: unknown): ProgressEvent {
+  const event = assertRecord(value, 'progressEvent');
+  const note = assertOptionalText(event['note'], 'progressEvent.note', 2000);
+  const base = {
+    id: parseProgressEventId(event['id']),
+    questId: parseQuestId(event['questId']),
+    revision: assertPositiveInteger(
+      event['revision'],
+      'progressEvent.revision',
+    ),
+    type: assertEnum(event['type'], PROGRESS_EVENT_TYPES, 'progressEvent.type'),
+    actorMemberId: parseMemberId(event['actorMemberId']),
+    occurredAt: parseIsoDateTime(
+      event['occurredAt'],
+      'progressEvent.occurredAt',
+    ),
+  };
+  return note === undefined ? base : { ...base, note };
+}
+
+export function assertValidInvitation(value: unknown): Invitation {
+  const invitation = assertRecord(value, 'invitation');
+  const issuedAt = parseIsoDateTime(
+    invitation['issuedAt'],
+    'invitation.issuedAt',
+  );
+  const expiresAt = parseIsoDateTime(
+    invitation['expiresAt'],
+    'invitation.expiresAt',
+  );
+  if (Date.parse(expiresAt) <= Date.parse(issuedAt)) {
+    throw new DomainValidationError(
+      'invitation.expiresAt must be after invitation.issuedAt.',
+      { field: 'invitation.expiresAt' },
+    );
+  }
+
+  const rawAcceptedBy = invitation['acceptedByMemberId'];
+  const acceptedByMemberId =
+    rawAcceptedBy === undefined ? undefined : parseMemberId(rawAcceptedBy);
+  const rawRevokedAt = invitation['revokedAt'];
+  const revokedAt =
+    rawRevokedAt === undefined
+      ? undefined
+      : parseIsoDateTime(rawRevokedAt, 'invitation.revokedAt');
+
+  return {
+    id: parseInvitationId(invitation['id']),
+    recipientLabel: assertText(
+      invitation['recipientLabel'],
+      'invitation.recipientLabel',
+      1,
+      80,
+    ),
+    role: assertEnum(invitation['role'], MEMBER_ROLES, 'invitation.role'),
+    tokenHash: assertSha256Hex(invitation['tokenHash'], 'invitation.tokenHash'),
+    issuedByMemberId: parseMemberId(invitation['issuedByMemberId']),
+    issuedAt,
+    expiresAt,
+    status: assertEnum(
+      invitation['status'],
+      INVITATION_STATUSES,
+      'invitation.status',
+    ),
+    ...(acceptedByMemberId === undefined ? {} : { acceptedByMemberId }),
+    ...(revokedAt === undefined ? {} : { revokedAt }),
+  };
+}
+
+export function assertValidAssetMetadata(value: unknown): AssetMetadata {
+  const asset = assertRecord(value, 'asset');
+  if (asset['kind'] !== 'image') {
+    throw new DomainValidationError("asset.kind must be 'image'.", {
+      field: 'asset.kind',
+    });
+  }
+  if (asset['visibility'] !== 'private') {
+    throw new DomainValidationError("asset.visibility must be 'private'.", {
+      field: 'asset.visibility',
+    });
+  }
+  const rawQuestId = asset['questId'];
+  const questId = rawQuestId === null ? null : parseQuestId(rawQuestId);
+
+  return {
+    id: parseAssetId(asset['id']),
+    questId,
+    ownerMemberId: parseMemberId(asset['ownerMemberId']),
+    kind: 'image',
+    mediaType: assertText(asset['mediaType'], 'asset.mediaType', 1, 100),
+    byteSize: assertPositiveInteger(asset['byteSize'], 'asset.byteSize'),
+    checksumSha256: assertSha256Hex(
+      asset['checksumSha256'],
+      'asset.checksumSha256',
+    ),
+    storageProvider: assertEnum(
+      asset['storageProvider'],
+      ASSET_STORAGE_PROVIDERS,
+      'asset.storageProvider',
+    ),
+    storageKey: assertText(asset['storageKey'], 'asset.storageKey', 1, 200),
+    visibility: 'private',
+    createdAt: parseIsoDateTime(asset['createdAt'], 'asset.createdAt'),
+  };
+}
+
+export function assertValidQuestRevision(value: unknown): QuestRevision {
+  const revisionRecord = assertRecord(value, 'revision');
+  if (revisionRecord['schemaVersion'] !== FAMILY_QUEST_SCHEMA_VERSION) {
+    throw new DomainValidationError(
+      `revision.schemaVersion must be ${FAMILY_QUEST_SCHEMA_VERSION}.`,
+      { field: 'revision.schemaVersion' },
+    );
+  }
+  const questId = parseQuestId(revisionRecord['questId']);
+  const revision = assertPositiveInteger(
+    revisionRecord['revision'],
+    'revision.revision',
+  );
+  const snapshot = assertValidQuest(revisionRecord['snapshot']);
+  if (snapshot.id !== questId) {
+    throw new DomainValidationError(
+      'revision.snapshot.id must match revision.questId.',
+      { field: 'revision.snapshot.id' },
+    );
+  }
+  if (snapshot.revision !== revision) {
+    throw new DomainValidationError(
+      'revision.snapshot.revision must match revision.revision.',
+      { field: 'revision.snapshot.revision' },
+    );
+  }
+
+  return {
+    id: parseRevisionId(revisionRecord['id']),
+    schemaVersion: FAMILY_QUEST_SCHEMA_VERSION as FamilyQuestSchemaVersion,
+    questId,
+    revision,
+    action: assertEnum(
+      revisionRecord['action'],
+      QUEST_REVISION_ACTIONS,
+      'revision.action',
+    ),
+    actorMemberId: parseMemberId(revisionRecord['actorMemberId']),
+    recordedAt: parseIsoDateTime(
+      revisionRecord['recordedAt'],
+      'revision.recordedAt',
+    ),
+    snapshot,
+  };
+}
+
+export function assertValidQuestTransitionRequest(
+  value: unknown,
+): QuestTransitionRequest {
+  const request = assertRecord(value, 'transition');
+  const type = assertEnum(
+    request['type'],
+    QUEST_ACTION_TYPES,
+    'transition.type',
+  );
+
+  switch (type) {
+    case 'start':
+      return { type };
+    case 'complete': {
+      const note = assertOptionalText(request['note'], 'transition.note', 2000);
+      return note === undefined ? { type } : { type, note };
+    }
+    case 'dispute':
+      return {
+        type,
+        reason: assertText(request['reason'], 'transition.reason', 1, 1000),
+      };
+    case 'resolve-dispute':
+      return {
+        type,
+        reason: assertText(request['reason'], 'transition.reason', 1, 1000),
+        outcome: assertEnum(
+          request['outcome'],
+          DISPUTE_RESOLUTION_OUTCOMES,
+          'transition.outcome',
+        ),
+      };
+  }
+}
+
+export function assertValidQuestAction(value: unknown): QuestAction {
+  const action = assertRecord(value, 'questAction');
+  const type = assertEnum(
+    action['type'],
+    QUEST_ACTION_TYPES,
+    'questAction.type',
+  );
+  const actorMemberId = parseMemberId(action['actorMemberId']);
+  const occurredAt = parseIsoDateTime(
+    action['occurredAt'],
+    'questAction.occurredAt',
+  );
+
+  switch (type) {
+    case 'start':
+      return { type, actorMemberId, occurredAt };
+    case 'complete': {
+      const note = assertOptionalText(action['note'], 'questAction.note', 2000);
+      return note === undefined
+        ? { type, actorMemberId, occurredAt }
+        : { type, actorMemberId, occurredAt, note };
+    }
+    case 'dispute':
+      return {
+        type,
+        actorMemberId,
+        occurredAt,
+        reason: assertText(action['reason'], 'questAction.reason', 1, 1000),
+      };
+    case 'resolve-dispute':
+      return {
+        type,
+        actorMemberId,
+        occurredAt,
+        reason: assertText(action['reason'], 'questAction.reason', 1, 1000),
+        outcome: assertEnum(
+          action['outcome'],
+          DISPUTE_RESOLUTION_OUTCOMES,
+          'questAction.outcome',
+        ),
+      };
+  }
+}

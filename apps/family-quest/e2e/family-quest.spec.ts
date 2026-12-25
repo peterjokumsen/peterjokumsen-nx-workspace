@@ -22,7 +22,7 @@ test('mobile smoke: navigates between home and synthetic quests', async ({
   await expect(
     page.getByRole('heading', { name: 'The Lantern of Ember Hollow' }),
   ).toBeVisible();
-  await expect(page.getByText('Available', { exact: true })).toBeVisible();
+  await expect(page.getByText('Open', { exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(
