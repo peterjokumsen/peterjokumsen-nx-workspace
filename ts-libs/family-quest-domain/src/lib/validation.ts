@@ -251,6 +251,88 @@ export function assertValidQuest(value: unknown): Quest {
   };
 }
 
+function assertOpenOrInProgressInvariants(
+  status: 'open' | 'in-progress',
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  if (completion !== null) {
+    throw new DomainValidationError(
+      `A quest in '${status}' status cannot have an active completion.`,
+      { field: 'quest.completion' },
+    );
+  }
+  if (dispute === null) {
+    if (disputeResolution !== null) {
+      throw new DomainValidationError(
+        'quest.disputeResolution requires quest.dispute.',
+        { field: 'quest.disputeResolution' },
+      );
+    }
+    return;
+  }
+  if (disputeResolution?.outcome !== 'reopened') {
+    throw new DomainValidationError(
+      `A quest in '${status}' status with a dispute requires a reopened resolution.`,
+      { field: 'quest.disputeResolution' },
+    );
+  }
+}
+
+function assertCompletedInvariants(
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  if (completion === null) {
+    throw new DomainValidationError(
+      "A quest in 'completed' status requires completion.",
+      { field: 'quest.completion' },
+    );
+  }
+  if (dispute === null) {
+    if (disputeResolution !== null) {
+      throw new DomainValidationError(
+        'quest.disputeResolution requires quest.dispute.',
+        { field: 'quest.disputeResolution' },
+      );
+    }
+    return;
+  }
+  if (disputeResolution?.outcome !== 'upheld-completion') {
+    throw new DomainValidationError(
+      "A completed quest with a dispute requires an 'upheld-completion' resolution.",
+      { field: 'quest.disputeResolution' },
+    );
+  }
+}
+
+function assertDisputedInvariants(
+  completion: QuestCompletion | null,
+  dispute: QuestDispute | null,
+  disputeResolution: QuestDisputeResolution | null,
+): void {
+  if (completion === null) {
+    throw new DomainValidationError(
+      "A quest in 'disputed' status requires the disputed completion.",
+      { field: 'quest.completion' },
+    );
+  }
+  if (dispute === null) {
+    throw new DomainValidationError(
+      "A quest in 'disputed' status requires a dispute.",
+      { field: 'quest.dispute' },
+    );
+  }
+  if (disputeResolution !== null) {
+    throw new DomainValidationError(
+      "A quest in 'disputed' status cannot have a resolution.",
+      { field: 'quest.disputeResolution' },
+    );
+  }
+}
+
 function assertQuestStateInvariants(
   status: QuestStatus,
   completion: QuestCompletion | null,
@@ -260,68 +342,18 @@ function assertQuestStateInvariants(
   switch (status) {
     case 'open':
     case 'in-progress':
-      if (completion !== null) {
-        throw new DomainValidationError(
-          `A quest in '${status}' status cannot have an active completion.`,
-          { field: 'quest.completion' },
-        );
-      }
-      if (dispute !== null && disputeResolution?.outcome !== 'reopened') {
-        throw new DomainValidationError(
-          `A quest in '${status}' status with a dispute requires a reopened resolution.`,
-          { field: 'quest.disputeResolution' },
-        );
-      }
-      if (dispute === null && disputeResolution !== null) {
-        throw new DomainValidationError(
-          'quest.disputeResolution requires quest.dispute.',
-          { field: 'quest.disputeResolution' },
-        );
-      }
-      break;
+      assertOpenOrInProgressInvariants(
+        status,
+        completion,
+        dispute,
+        disputeResolution,
+      );
+      return;
     case 'completed':
-      if (completion === null) {
-        throw new DomainValidationError(
-          "A quest in 'completed' status requires completion.",
-          { field: 'quest.completion' },
-        );
-      }
-      if (dispute === null && disputeResolution !== null) {
-        throw new DomainValidationError(
-          'quest.disputeResolution requires quest.dispute.',
-          { field: 'quest.disputeResolution' },
-        );
-      }
-      if (
-        dispute !== null &&
-        disputeResolution?.outcome !== 'upheld-completion'
-      ) {
-        throw new DomainValidationError(
-          "A completed quest with a dispute requires an 'upheld-completion' resolution.",
-          { field: 'quest.disputeResolution' },
-        );
-      }
-      break;
+      assertCompletedInvariants(completion, dispute, disputeResolution);
+      return;
     case 'disputed':
-      if (completion === null) {
-        throw new DomainValidationError(
-          "A quest in 'disputed' status requires the disputed completion.",
-          { field: 'quest.completion' },
-        );
-      }
-      if (dispute === null) {
-        throw new DomainValidationError(
-          "A quest in 'disputed' status requires a dispute.",
-          { field: 'quest.dispute' },
-        );
-      }
-      if (disputeResolution !== null) {
-        throw new DomainValidationError(
-          "A quest in 'disputed' status cannot have a resolution.",
-          { field: 'quest.disputeResolution' },
-        );
-      }
-      break;
+      assertDisputedInvariants(completion, dispute, disputeResolution);
   }
 }
 

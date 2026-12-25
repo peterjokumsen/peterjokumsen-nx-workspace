@@ -1,5 +1,5 @@
 import type { AuthenticatedActor } from './authorization';
-import type { IdempotencyKey, MemberId, QuestId } from './ids';
+import type { IdempotencyKey, QuestId } from './ids';
 import type {
   AssetMetadata,
   Character,
@@ -58,5 +58,3 @@ export interface FamilyQuestRepository {
     input: TransitionQuestInput,
   ): Promise<QuestMutationResult>;
 }
-
-export type { AuthenticatedActor, MemberId };

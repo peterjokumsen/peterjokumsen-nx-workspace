@@ -1,4 +1,8 @@
-import { assertActiveMember, assertAdmin } from './authorization';
+import {
+  assertActiveMember,
+  assertAdmin,
+  type AuthenticatedActor,
+} from './authorization';
 import { createDeterministicClock, type Clock } from './clock';
 import {
   IdempotencyConflictError,
@@ -35,7 +39,6 @@ import {
   type QuestTransitionRequest,
 } from './models';
 import type {
-  AuthenticatedActor,
   CreateInvitationInput,
   FamilyQuestRepository,
   QuestMutationResult,
