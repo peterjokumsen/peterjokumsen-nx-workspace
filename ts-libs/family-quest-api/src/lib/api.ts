@@ -236,6 +236,50 @@ export function createFamilyQuestApi(
     };
   }
 
+  async function dispatchMemberRoute(
+    actor: Member,
+    method: string,
+    path: string,
+    body: unknown,
+  ): Promise<ApiResponse> {
+    if (method === 'GET') {
+      switch (path) {
+        case '/api/me':
+          return { status: 200, body: { member: actor } };
+        case '/api/guild': {
+          const actorContext = { memberId: actor.id };
+          const members = await repository.listMembers(actorContext);
+          const characters = await repository.listCharacters(actorContext);
+          return { status: 200, body: { members, characters } };
+        }
+        case '/api/quests': {
+          const quests = await repository.listQuests({ memberId: actor.id });
+          return { status: 200, body: { quests } };
+        }
+        case '/api/invitations': {
+          const invitations = await listInvitations(actor);
+          return {
+            status: 200,
+            body: { invitations: invitations.map(toInvitationView) },
+          };
+        }
+      }
+    }
+    if (method === 'POST') {
+      if (path === '/api/invitations') {
+        return createInvitation(actor, body);
+      }
+      if (path === '/api/auth/logout') {
+        return { status: 200, body: { logoutUrl } };
+      }
+      const revokeMatch = REVOKE_INVITATION_PATH.exec(path);
+      if (revokeMatch !== null) {
+        return revokeInvitation(actor, revokeMatch[1] as string, body);
+      }
+    }
+    throw new NotFoundError('route', `${method} ${path}`);
+  }
+
   async function dispatch(
     request: ApiRequest,
     principal: VerifiedPrincipal,
@@ -248,39 +292,7 @@ export function createFamilyQuestApi(
     }
 
     const actor = await resolveActor(principal);
-    const actorContext = { memberId: actor.id };
-
-    if (method === 'GET' && path === '/api/me') {
-      return { status: 200, body: { member: actor } };
-    }
-    if (method === 'GET' && path === '/api/guild') {
-      const members = await repository.listMembers(actorContext);
-      const characters = await repository.listCharacters(actorContext);
-      return { status: 200, body: { members, characters } };
-    }
-    if (method === 'GET' && path === '/api/quests') {
-      const quests = await repository.listQuests(actorContext);
-      return { status: 200, body: { quests } };
-    }
-    if (method === 'GET' && path === '/api/invitations') {
-      const invitations = await listInvitations(actor);
-      return {
-        status: 200,
-        body: { invitations: invitations.map(toInvitationView) },
-      };
-    }
-    if (method === 'POST' && path === '/api/invitations') {
-      return createInvitation(actor, request.body);
-    }
-    const revokeMatch = REVOKE_INVITATION_PATH.exec(path);
-    if (method === 'POST' && revokeMatch !== null) {
-      return revokeInvitation(actor, revokeMatch[1] as string, request.body);
-    }
-    if (method === 'POST' && path === '/api/auth/logout') {
-      return { status: 200, body: { logoutUrl } };
-    }
-
-    throw new NotFoundError('route', `${method} ${path}`);
+    return dispatchMemberRoute(actor, method, path, request.body);
   }
 
   return {

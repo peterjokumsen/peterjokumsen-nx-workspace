@@ -686,6 +686,11 @@ describe('Family Quest API composition root', () => {
     const unknown = await api.handle(request('GET', '/api/unknown?x=1', robin));
     expect(unknown.status).toBe(404);
     expect(errorCode(unknown)).toBe('not-found');
+    const unknownPost = await api.handle(
+      request('POST', '/api/unknown', robin, { synthetic: true }),
+    );
+    expect(unknownPost.status).toBe(404);
+    expect(errorCode(unknownPost)).toBe('not-found');
 
     const logoutAnonymous = await api.handle(
       request('POST', '/api/auth/logout'),
