@@ -4,6 +4,7 @@ import {
   HttpInterceptorFn,
   provideHttpClient,
   withInterceptors,
+  withXhr,
 } from '@angular/common/http';
 import { EnvironmentProviders, makeEnvironmentProviders } from '@angular/core';
 import {
@@ -23,7 +24,7 @@ export function providePjHttpTools(
   }
 
   return makeEnvironmentProviders([
-    provideHttpClient(...features, withInterceptors(interceptors)),
+    provideHttpClient(withXhr(), ...features, withInterceptors(interceptors)),
     HttpCallCountService,
   ]);
 }

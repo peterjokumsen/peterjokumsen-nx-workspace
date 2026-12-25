@@ -10,6 +10,7 @@
       "executor": "@angular-devkit/build-angular:application",
       "outputs": ["{options.outputPath}"],
       "dependsOn": ["generate-docs-index"],
+      "defaultConfiguration": "production",
       "options": {
         "outputPath": "dist/apps/blog",
         "index": "apps/blog/src/index.html",
@@ -95,8 +96,7 @@
           "extractLicenses": false,
           "sourceMap": true
         }
-      },
-      "defaultConfiguration": "production"
+      }
     },
     "serve": {
       "executor": "@angular-devkit/build-angular:dev-server",
@@ -108,25 +108,12 @@
         "development": {
           "buildTarget": "blog:build:development"
         }
-      },
-      "defaultConfiguration": "development",
-      "continuous": true
+      }
     },
     "extract-i18n": {
       "executor": "@angular-devkit/build-angular:extract-i18n",
       "options": {
         "buildTarget": "blog:build"
-      }
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint"
-    },
-    "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
-      "options": {
-        "jestConfig": "apps/blog/jest.config.ts",
-        "tsConfig": "apps/blog/tsconfig.spec.json"
       }
     },
     "generate-docs-index": {

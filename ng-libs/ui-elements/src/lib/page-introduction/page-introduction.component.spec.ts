@@ -1,4 +1,4 @@
-import { Component, ViewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
   IntroductionBackgroundStyle,
@@ -10,6 +10,7 @@ import { PageIntroductionComponent } from './';
 
 @Component({
   imports: [PageIntroductionComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <pj-ui-page-introduction
       [introductionTitle]="introductionTitle"

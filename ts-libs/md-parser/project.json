@@ -14,13 +14,6 @@
         "tsConfig": "ts-libs/md-parser/tsconfig.lib.json",
         "assets": ["ts-libs/md-parser/*.md"]
       }
-    },
-    "test": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
-      "options": {
-        "jestConfig": "ts-libs/md-parser/jest.config.ts"
-      }
     }
   }
 }

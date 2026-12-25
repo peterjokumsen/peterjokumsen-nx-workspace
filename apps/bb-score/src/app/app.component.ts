@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { RouterModule } from '@angular/router';
 import { GameStatusComponent, TeamComponent } from './components';
@@ -40,6 +40,7 @@ import { GameStore } from './signal-store';
     <app-game-play />
   `,
   styleUrl: 'app.component.scss',
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: [GameStore],
 })
 export class AppComponent {

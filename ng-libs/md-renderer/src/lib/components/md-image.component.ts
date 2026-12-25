@@ -14,7 +14,10 @@ import { HasContent } from '../has-content';
   selector: 'pj-mdr-md-image',
   template: `
     @if (imageValue()) {
-      <img [src]="imageValue()?.src" [alt]="imageValue()?.alt" />
+      <img
+        [src]="$safeNavigationMigration(imageValue()?.src)"
+        [alt]="$safeNavigationMigration(imageValue()?.alt)"
+      />
     }
   `,
   styles: `

@@ -6,6 +6,7 @@
     "production": [
       "default",
       "!{projectRoot}/.eslintrc.json",
+      "!{projectRoot}/eslint.config.*",
       "!{projectRoot}/eslint.config.js",
       "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(.snap)",
       "!{projectRoot}/tsconfig.spec.json",
@@ -23,32 +24,11 @@
       "dependsOn": ["^build"],
       "inputs": ["production", "^production", "ci"]
     },
-    "@nx/eslint:lint": {
-      "cache": true,
-      "inputs": [
-        "default",
-        "{workspaceRoot}/.eslintrc.json",
-        "{workspaceRoot}/.eslintignore",
-        "{workspaceRoot}/eslint.config.js"
-      ]
-    },
-    "@nx/jest:jest": {
-      "cache": true,
-      "inputs": [
-        "default",
-        "^production",
-        "{workspaceRoot}/jest.preset.js",
-        "codecov"
-      ],
-      "options": {
-        "passWithNoTests": true
-      },
-      "configurations": {
-        "ci": {
-          "ci": true,
-          "codeCoverage": true,
-          "coverageReporters": ["lcov"]
-        }
+    "@angular-devkit/build-angular:dev-server": {
+      "defaultConfiguration": "development",
+      "continuous": true,
+      "readyWhen": {
+        "signal": true
       }
     },
     "@nx/angular:package": {
@@ -64,7 +44,14 @@
     "@nx/esbuild:esbuild": {
       "cache": true,
       "dependsOn": ["^build"],
-      "inputs": ["production", "^production"]
+      "inputs": [
+        "production",
+        "^production",
+        {
+          "dependentTasksOutputFiles": "**/*",
+          "transitive": true
+        }
+      ]
     },
     "@nx/js:tsc": {
       "cache": true,
@@ -73,13 +60,89 @@
     },
     "e2e-ci--**/*": {
       "dependsOn": ["^build"]
-    }
+    },
+    "lint": [
+      {
+        "filter": {
+          "plugin": "@nx/eslint/plugin",
+          "projects": [
+            "apps/bb-score",
+            "apps/blog",
+            "apps/bullet-journal",
+            "ng-libs/md-renderer",
+            "ng-libs/services",
+            "ng-libs/ui-elements"
+          ]
+        },
+        "inputs": [
+          "default",
+          "^default",
+          "{workspaceRoot}/eslint.config.*",
+          "{workspaceRoot}/eslint.config.js",
+          "{workspaceRoot}/tools/eslint-rules/**/*",
+          {
+            "externalDependencies": ["eslint"]
+          }
+        ]
+      }
+    ],
+    "test": [
+      {
+        "filter": {
+          "plugin": "@nx/jest/plugin"
+        },
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          "codecov",
+          {
+            "externalDependencies": [
+              "jest",
+              "@nx/jest",
+              "ts-jest",
+              "jest-preset-angular"
+            ]
+          }
+        ],
+        "configurations": {
+          "ci": {
+            "ci": true,
+            "args": ["--coverageReporters=lcov"],
+            "coverage": true
+          }
+        },
+        "options": {
+          "passWithNoTests": true
+        }
+      },
+      {
+        "filter": {
+          "plugin": "@nx/jest/plugin",
+          "projects": [
+            "ts-libs/md-parser",
+            "ts-libs/ts-md-models",
+            "ts-libs/ts-utils"
+          ]
+        },
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          "codecov",
+          {
+            "externalDependencies": ["jest", "@nx/jest", "ts-jest"]
+          }
+        ]
+      }
+    ]
   },
   "plugins": [
     {
       "plugin": "@nx/playwright/plugin",
       "options": {
-        "targetName": "e2e"
+        "targetName": "e2e",
+        "installBrowsers": false
       }
     },
     {
@@ -93,6 +156,38 @@
       "options": {
         "analyzeSourceFiles": true
       }
+    },
+    {
+      "plugin": "@nx/eslint/plugin",
+      "options": {
+        "cwd": "workspaceRoot",
+        "targetName": "lint"
+      },
+      "include": [
+        "apps/bb-score/**/*",
+        "apps/blog/**/*",
+        "apps/bullet-journal/**/*",
+        "ng-libs/md-renderer/**/*",
+        "ng-libs/services/**/*",
+        "ng-libs/ui-elements/**/*"
+      ]
+    },
+    {
+      "plugin": "@nx/jest/plugin",
+      "options": {
+        "targetName": "test"
+      },
+      "include": [
+        "apps/bb-score/**/*",
+        "apps/blog/**/*",
+        "apps/bullet-journal/**/*",
+        "ng-libs/md-renderer/**/*",
+        "ng-libs/services/**/*",
+        "ng-libs/ui-elements/**/*",
+        "ts-libs/md-parser/**/*",
+        "ts-libs/ts-md-models/**/*",
+        "ts-libs/ts-utils/**/*"
+      ]
     }
   ],
   "generators": {
@@ -127,12 +222,6 @@
     },
     "@schematics/angular:service": {
       "type": "service"
-    },
-    "@nx/angular:scam": {
-      "type": "component"
-    },
-    "@nx/angular:scam-directive": {
-      "type": "directive"
     },
     "@nx/angular:guard": {
       "typeSeparator": "."
@@ -199,5 +288,8 @@
       }
     }
   },
-  "analytics": true
+  "analytics": true,
+  "affected": {
+    "legacy": true
+  }
 }
