@@ -14,9 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  id-token: write
   contents: read
-  pull-requests: write
 
 jobs:
   # build, preview or deploy each affected application
@@ -24,6 +22,10 @@ jobs:
     if: github.event_name == 'push' || github.event.action != 'closed'
     runs-on: ubuntu-latest
     name: '🏭 & 🚀 ${{ matrix.name }}'
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
@@ -36,7 +38,7 @@ jobs:
             sub_domain: bullet-journal
     steps:
       - name: 'Checkout 📥'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
@@ -45,7 +47,7 @@ jobs:
 
       - name: 'Set SHAs 📝'
         id: set_base
-        uses: nrwl/nx-set-shas@v5
+        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
 
       - name: 'Check application is affected 📦'
         id: is_affected
@@ -85,7 +87,7 @@ jobs:
 
       - name: 'AZ CLI login 🔑'
         if: steps.is_affected.outputs.affected == 'Yes'
-        uses: azure/login@v3
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -171,7 +173,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           for attempt in $(seq 1 60); do
-            if curl -fsSL -o /dev/null "$url"; then
+            if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null "$url"; then
               echo "Deployment reachable at $url"
               exit 0
             fi
@@ -186,7 +188,7 @@ jobs:
         if: |
           github.event_name == 'pull_request' &&
           steps.is_affected.outputs.affected == 'Yes'
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
           number: ${{ github.event.pull_request.number }}
           header: preview_${{ matrix.name }}
@@ -198,13 +200,16 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'
     runs-on: ubuntu-latest
     name: '🧹 close preview'
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
         name: [blog, bb-score, bullet-journal]
     steps:
       - name: 'AZ CLI login 🔑'
-        uses: azure/login@v3
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
