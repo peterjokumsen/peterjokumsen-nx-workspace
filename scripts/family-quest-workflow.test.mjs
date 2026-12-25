@@ -49,7 +49,8 @@ test('CI workflow runs bounded affected-only Family Quest E2E and deploy script 
   assert.match(ci, /family-quest:e2e/);
   assert.doesNotMatch(ci, /family-quest:e2e-ci/);
   assert.match(ci, /family-quest-affected|family_quest_affected/);
-  assert.match(ci, /playwright install --with-deps chromium/);
+  assert.match(ci, /google-chrome --version/);
+  assert.doesNotMatch(ci, /playwright install/);
   assert.match(ci, /test:family-quest-deploy/);
   assert.match(packageJson.scripts['test:family-quest-deploy'], /node --test/);
   assert.match(

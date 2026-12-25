@@ -16,12 +16,12 @@ export const FAMILY_QUEST_MAX_FILES = 15_000;
 export const FAMILY_QUEST_MAX_CONFIG_BYTES = 20 * 1024;
 export const FAMILY_QUEST_REQUIRED_API_RUNTIME = 'node:22';
 
-const FORBIDDEN_FILENAMES = [
+const FORBIDDEN_FILENAMES = new Set([
   '.env',
   'local.settings.json',
   'appsettings.json',
   'credentials.json',
-];
+]);
 const FORBIDDEN_SUFFIXES = ['.pem', '.key', '.p12', '.pfx'];
 
 function fail(message) {
@@ -50,7 +50,9 @@ function listArtifactFiles(root) {
     }
   };
   walk(root);
-  return files.sort();
+  return files.sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
 }
 
 function assertSafeArtifactFile(file, { forbidApiPath }) {
@@ -63,7 +65,7 @@ function assertSafeArtifactFile(file, { forbidApiPath }) {
     fail(`Refusing API artifact inside static browser output: ${file}`);
   }
   if (
-    FORBIDDEN_FILENAMES.includes(name) ||
+    FORBIDDEN_FILENAMES.has(name) ||
     name.startsWith('.env.') ||
     name.startsWith('service-account') ||
     FORBIDDEN_SUFFIXES.some((suffix) => name.endsWith(suffix))

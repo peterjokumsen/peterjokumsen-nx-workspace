@@ -89,13 +89,15 @@ not live readiness evidence.
 
 - `ci-all.yml` keeps `Lint 🔎` and `Test & lint 🧪` names. `test_and_lint` runs
   `pnpm run test:family-quest-deploy` and, only when `family-quest` is affected,
-  installs Playwright Chromium (`playwright install --with-deps chromium`) and
-  runs `pnpm exec nx run family-quest:e2e`.
+  verifies the preinstalled system Chrome (`google-chrome --version`) and runs
+  `pnpm exec nx run family-quest:e2e`.
 - The inferred `e2e-ci` atomized target requires Nx Cloud, which this workspace
   intentionally does not configure; **CI uses the in-project `e2e` target with
   `CI=true`**, which starts the production static `serve-static` target.
-  Playwright uses bundled Chromium in CI and falls back to system Chrome locally
-  (or `PLAYWRIGHT_CHANNEL` override where local downloads are unsupported).
+  Playwright uses the supported system Chrome channel (`channel: 'chrome'`);
+  GitHub's Ubuntu 26.04 runner and this local host do not support Playwright
+  1.51 bundled Chromium downloads (`PLAYWRIGHT_CHANNEL` remains an optional
+  explicit override where a supported browser is installed).
 - The mobile smoke reloads `/quests` directly to exercise SPA fallback via the
   static server, alongside existing home/quests navigation and synthetic content
   assertions.
@@ -113,9 +115,8 @@ not live readiness evidence.
   `pnpm exec nx run family-quest:build:staging` — passed; artifact script
   preview/production summaries `staticFiles: 18`, `staticBytes: 903906`,
   `apiBytes: 0`.
-- `CI=true PLAYWRIGHT_CHANNEL=chrome pnpm exec nx run family-quest:e2e` —
-  1 passed against `serve-static` production build (channel override because
-  this host cannot install bundled Chromium on Ubuntu 26.04).
+- `CI=true pnpm exec nx run family-quest:e2e` — 1 passed against
+  `serve-static` production build using the preinstalled Chrome channel.
 - `pnpm exec nx run family-quest:e2e` — 1 passed against local dev server.
 - Affected lint/test/build and repo lint checks recorded in the PR/issue
   handover.

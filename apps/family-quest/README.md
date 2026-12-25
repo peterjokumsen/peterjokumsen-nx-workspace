@@ -24,7 +24,7 @@ pnpm exec nx affected -t lint test build --base=origin/main
 # project tests
 pnpm exec nx run-many -t test --projects=family-quest,family-quest-data-access,family-quest-feature-shell,family-quest-feature-quests
 
-# mobile smoke E2E (local uses system Chrome; CI uses bundled Chromium + static server)
+# mobile smoke E2E (uses system Chrome; CI uses static server)
 pnpm exec nx run family-quest:e2e
 CI=true pnpm exec nx run family-quest:e2e
 
