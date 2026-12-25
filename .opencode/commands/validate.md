@@ -3,6 +3,8 @@ description: Resolve the applicable local Nx validation scope and report exact c
 argument-hint: '[scope] [--fix]'
 ---
 
+# Validate Command
+
 Follow the canonical playbook at `.agents/workflows/validate.md` with these
 arguments:
 

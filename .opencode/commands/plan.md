@@ -3,6 +3,8 @@ description: Inspect a GitHub issue and produce an ordered implementation plan w
 argument-hint: '#issue [--post]'
 ---
 
+# Plan Command
+
 Follow the canonical playbook at `.agents/workflows/plan.md` with these
 arguments:
 

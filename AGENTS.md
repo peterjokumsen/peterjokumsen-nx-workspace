@@ -36,24 +36,31 @@ instructions.
 
 ## Coding Workflow
 
-1. **Discover & Plan**
-   - Inspect relevant files, workspace conventions, existing workflows and
-     tests first.
-   - For significant work, use the relevant playbook and keep the target GitHub
-     issue current before making changes.
-2. **Minimal, Idiomatic Implementation**
-   - Match repository conventions, naming, Angular/Nx patterns and existing
-     architecture.
-   - Keep diffs small and focused; never leave `TODO` placeholders, stubs or
-     commented-out dead code.
-3. **Verify Before Finishing**
-   - Run the applicable formatting, lint, test and build checks for the changed
-     scope, plus `pnpm run prep-commit` where appropriate.
-   - Fix failures at the root cause. Never weaken gates, add suppressions or
-     reduce coverage/tests to obtain a pass.
-4. **Action Summary**
-   - Conclude with a brief bulleted summary of actions done and exact
-     verification commands/results.
+### 1. Discover & Plan
+
+- Inspect relevant files, workspace conventions, existing workflows and
+  tests first.
+- For significant work, use the relevant playbook and keep the target GitHub
+  issue current before making changes.
+
+### 2. Minimal, Idiomatic Implementation
+
+- Match repository conventions, naming, Angular/Nx patterns and existing
+  architecture.
+- Keep diffs small and focused; never leave `TODO` placeholders, stubs or
+  commented-out dead code.
+
+### 3. Verify Before Finishing
+
+- Run the applicable formatting, lint, test and build checks for the changed
+  scope, plus `pnpm run prep-commit` where appropriate.
+- Fix failures at the root cause. Never weaken gates, add suppressions or
+  reduce coverage/tests to obtain a pass.
+
+### 4. Action Summary
+
+- Conclude with a brief bulleted summary of actions done and exact
+  verification commands/results.
 
 ## Issue Traceability & Session Accountability
 
@@ -177,7 +184,7 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
   secrets, or lockfile changes unrelated to a dependency change.
 - **Dependencies:** Install packages with the package manager (`pnpm add`,
   `pnpm add -D`, `pnpm exec nx add <plugin>`) and commit `package.json` with the
-  resulting `pnpm-lock.yaml` change in the same PR. Never hand-edit lockfiles.
+  resulting `pnpm-lock.yaml` change in the same PR. Never hand-edit lock files.
   If a task needs a new dependency or tool, install it properly or stop and
   ask; never silently work around it.
 - **Branching & PRs:** Never commit to `main`. Fetch the latest base branch and

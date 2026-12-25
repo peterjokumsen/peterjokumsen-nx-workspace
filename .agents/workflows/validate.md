@@ -38,37 +38,44 @@ argument instead of running a misleading partial check.
 
 ## Procedure
 
-1. **Confirm repository state**
-   - Inspect `git status --short`, current branch and HEAD; identify the
-     intended base/scope. Do not modify tracked files.
-2. **Resolve scope**
-   - For affected work: `pnpm exec nx show projects --affected --base=<base>`
-     (or `--uncommitted`) to list affected projects, then inspect relevant
-     targets (`show project <name>`/`nx.json`/project configs).
-   - For explicit paths/projects: map them to owning Nx projects and relevant
-     targets; note any configuration/infrastructure/docs files outside Nx
-     targets.
-3. **Run applicable checks**
-   - Formatting: `pnpm run format:check` (or targeted
-     `pnpm exec prettier --check <files>` for a narrow scope) when available.
-     Only with explicit fix authorization, use `pnpm run format` or targeted
-     `prettier --write` and report the resulting file changes.
-   - Affected lint/test: `pnpm exec nx affected -t lint test --base=<base> --parallel=5 --configuration=ci`
-     for parity with CI when appropriate, or the explicit project targets.
-   - Build when changes can affect compilation/bundling or the user requested
-     it: `pnpm exec nx affected -t build --base=<base> --parallel=5`.
-   - E2E only for relevant apps when configured and practical; otherwise note
-     it was not run.
-   - Docs/other-file checks: relevant Prettier check and MegaLinter
-     (`pnpm run mega-lint`) where available; do not stall on unavailable
-     network/tooling.
-   - Bicep changes: `az bicep build --file .biceps/main.bicep` and
-     `az bicep lint --file .biceps/main.bicep` when `az` is available.
-4. **Report**
-   - Summarize scope, exact commands run, exit status/outcomes, affected
-     projects and failures with file paths/root errors.
-   - List checks not run and why (missing dependencies/tools, out-of-scope
-     E2E, etc.).
-   - Explicitly state that local checks do not verify remote required checks
-     (`Test & lint 🧪`, `MegaLinter` on the latest PR candidate) or authorize
-     merge.
+### 1. Confirm repository state
+
+- Inspect `git status --short`, current branch and HEAD; identify the
+  intended base/scope. Do not modify tracked files.
+
+### 2. Resolve scope
+
+- For affected work: `pnpm exec nx show projects --affected --base=<base>`
+  (or `--uncommitted`) to list affected projects, then inspect relevant
+  targets (`show project <name>`/`nx.json`/project configs).
+- For explicit paths/projects: map them to owning Nx projects and relevant
+  targets; note any configuration/infrastructure/docs files outside Nx
+  targets.
+
+### 3. Run applicable checks
+
+- Formatting: `pnpm run format:check` (or targeted
+  `pnpm exec prettier --check <files>` for a narrow scope) when available.
+  Only with explicit fix authorization, use `pnpm run format` or targeted
+  `prettier --write` and report the resulting file changes.
+- Affected lint/test: `pnpm exec nx affected -t lint test --base=<base> --parallel=5 --configuration=ci`
+  for parity with CI when appropriate, or the explicit project targets.
+- Build when changes can affect compilation/bundling or the user requested
+  it: `pnpm exec nx affected -t build --base=<base> --parallel=5`.
+- E2E only for relevant apps when configured and practical; otherwise note
+  it was not run.
+- Docs/other-file checks: relevant Prettier check and MegaLinter
+  (`pnpm run mega-lint`) where available; do not stall on unavailable
+  network/tooling.
+- Bicep changes: `az bicep build --file .biceps/main.bicep` and
+  `az bicep lint --file .biceps/main.bicep` when `az` is available.
+
+### 4. Report
+
+- Summarize scope, exact commands run, exit status/outcomes, affected
+  projects and failures with file paths/root errors.
+- List checks not run and why (missing dependencies/tools, out-of-scope
+  E2E, etc.).
+- Explicitly state that local checks do not verify remote required checks
+  (`Test & lint 🧪`, `MegaLinter` on the latest PR candidate) or authorize
+  merge.
