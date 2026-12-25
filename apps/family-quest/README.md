@@ -22,15 +22,13 @@ pnpm exec nx affected -t lint test build --base=origin/main
 pnpm exec nx test family-quest family-quest-data-access family-quest-feature-shell family-quest-feature-quests
 
 # mobile smoke E2E (uses the system Google Chrome install)
-pnpm exec nx run family-quest-e2e:e2e
+pnpm exec nx run family-quest:e2e
 ```
 
 ## Structure
 
 - `apps/family-quest` — standalone Angular application shell, lazy routes,
   Material theme and service-worker registration.
-- `apps/family-quest-e2e` — Playwright mobile smoke journey against synthetic
-  data.
 - `ng-libs/family-quest/feature-shell` — responsive Material toolbar/navigation
   shell and local home view.
 - `ng-libs/family-quest/data-access` — provider-neutral
@@ -38,6 +36,8 @@ pnpm exec nx run family-quest-e2e:e2e
   `SyntheticQuestRepository` (synthetic data only).
 - `ng-libs/family-quest/feature-quests` — lazy-loaded sample quests view
   consuming the data-access seam.
+- `e2e/` + `playwright.config.mts` — Playwright mobile smoke journey configured
+  as the `e2e` target of the `family-quest` project.
 
 Future domain contracts, authentication and real persistence replace only the
 repository implementation behind the injection token; UI tests and the local

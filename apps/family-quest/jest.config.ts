@@ -3,6 +3,7 @@ export default {
   preset: '../../jest.preset.js',
   setupFilesAfterEnv: ['<rootDir>/src/test-setup.ts'],
   coverageDirectory: '../../coverage/apps/family-quest',
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/e2e/'],
   coverageThreshold: {
     global: {
       branches: 100,
