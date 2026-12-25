@@ -20,3 +20,6 @@ and owner-authorized provisioning
 
 Local development with deterministic synthetic fixtures and mock repositories
 remains unblocked while the owner decisions listed in ADR-001 are resolved.
+
+Deployment/CI integration and fail-closed rollout gates are documented in
+[Deployment and CI integration](deployment-ci.md).

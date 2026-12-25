@@ -8,6 +8,12 @@ param appName string
 param customDomain string = 'peterjokumsen.com'
 @description('Subdomain to use, defaults to "{appName}"')
 param subDomain string = ''
+@description('Daily ingestion quota in GB for the Application Insights workspace. -1 means unlimited.')
+param dailyQuotaGb int = -1
+@description('Application Insights telemetry sampling percentage (0-100).')
+@minValue(0)
+@maxValue(100)
+param appInsightsSamplingPercentage int = 100
 
 var subDomainToUse = subDomain == '' ? appName : subDomain
 var swaName = '${appName}-static-web-app'
@@ -23,6 +29,8 @@ module appInsights './_app-insights.bicep' = {
     tags: { app: 'insights' }
     workspaceName: '${appName}-insights-workspace'
     appInsightsName: '${appName}-insights'
+    dailyQuotaGb: dailyQuotaGb
+    samplingPercentage: appInsightsSamplingPercentage
   }
 }
 

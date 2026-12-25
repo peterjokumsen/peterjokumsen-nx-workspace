@@ -8,6 +8,12 @@ param appName string
 param customDomain string = 'peterjokumsen.com'
 @description('Subdomain to use, defaults to "{appName}"')
 param subDomain string = ''
+@description('Daily ingestion quota in GB for the Application Insights workspace. -1 means unlimited.')
+param dailyQuotaGb int = -1
+@description('Application Insights telemetry sampling percentage (0-100).')
+@minValue(0)
+@maxValue(100)
+param appInsightsSamplingPercentage int = 100
 
 var resourceGroupName = '${appName}-swa-rg'
 
@@ -25,5 +31,7 @@ module allSwaResources './_swa-rg.bicep' = {
     appName: appName
     customDomain: customDomain
     subDomain: subDomain
+    dailyQuotaGb: dailyQuotaGb
+    appInsightsSamplingPercentage: appInsightsSamplingPercentage
   }
 }

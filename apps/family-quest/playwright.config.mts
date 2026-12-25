@@ -3,6 +3,8 @@ import { nxE2EPreset } from '@nx/playwright/preset';
 import { defineConfig, devices } from '@playwright/test';
 
 const isCI = !!process.env['CI'];
+const browserChannel =
+  process.env['PLAYWRIGHT_CHANNEL'] || (isCI ? undefined : 'chrome');
 // For CI, you may want to set BASE_URL to the deployed application.
 // getReadyUrl moves the address to the port the dev server task reported.
 const baseURL = process.env['BASE_URL'] || getReadyUrl('http://localhost:4200');
@@ -42,9 +44,12 @@ export default defineConfig({
   projects: [
     {
       name: 'mobile-chrome',
-      // Uses the system Chrome install so the mobile smoke journey runs on
-      // platforms where Playwright's bundled browser download is unsupported.
-      use: { ...devices['Pixel 5'], channel: 'chrome' },
+      // CI installs Playwright Chromium; local runs fall back to the system
+      // Chrome install on platforms where bundled downloads are unsupported.
+      use: {
+        ...devices['Pixel 5'],
+        ...(browserChannel ? { channel: browserChannel } : {}),
+      },
     },
   ],
 });
