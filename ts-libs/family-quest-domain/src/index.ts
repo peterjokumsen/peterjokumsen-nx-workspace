@@ -2,6 +2,7 @@ export * from './lib/authorization';
 export * from './lib/clock';
 export * from './lib/errors';
 export * from './lib/fixtures';
+export * from './lib/identity';
 export * from './lib/ids';
 export * from './lib/mock-repository';
 export * from './lib/models';

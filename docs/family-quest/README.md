@@ -8,6 +8,7 @@ credentials, changes workflows or authorizes paid services.
 - [ADR-001: Free-tier hosting, identity and API architecture](adr-001-free-tier-hosting-identity-api.md)
 - [R0 conditional cost model](r0-cost-model.md)
 - [Domain contracts, transitions, authorization and error contract](domain-contracts.md)
+- [Identity, authorization and invitation API](identity-api.md)
 
 Related work: epic
 [#239](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/239),

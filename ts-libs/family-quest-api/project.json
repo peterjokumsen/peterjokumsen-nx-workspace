@@ -1,0 +1,19 @@
+{
+  "name": "family-quest-api",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "ts-libs/family-quest-api/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/ts-libs/family-quest-api",
+        "main": "ts-libs/family-quest-api/src/index.ts",
+        "tsConfig": "ts-libs/family-quest-api/tsconfig.lib.json",
+        "assets": ["ts-libs/family-quest-api/*.md"]
+      }
+    }
+  }
+}

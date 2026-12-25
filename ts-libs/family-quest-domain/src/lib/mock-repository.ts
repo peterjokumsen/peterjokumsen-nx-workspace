@@ -5,6 +5,9 @@ import {
 } from './authorization';
 import { createDeterministicClock, type Clock } from './clock';
 import {
+  AuthenticationError,
+  AuthorizationError,
+  DomainValidationError,
   IdempotencyConflictError,
   NotFoundError,
   RevisionConflictError,
@@ -13,24 +16,34 @@ import {
   SYNTHETIC_ASSETS,
   SYNTHETIC_CHARACTERS,
   SYNTHETIC_FAMILY_QUESTS,
+  SYNTHETIC_IDENTITIES,
   SYNTHETIC_INVITATIONS,
   SYNTHETIC_MEMBERS,
   SYNTHETIC_PROGRESS_EVENTS,
   SYNTHETIC_QUEST_REVISIONS,
 } from './fixtures';
 import {
+  assertVerifiedIdentity,
+  verifiedIdentityKey,
+  type VerifiedIdentity,
+} from './identity';
+import {
   parseIdempotencyKey,
   parseInvitationId,
+  parseMemberId,
   parseProgressEventId,
   parseQuestId,
   parseRevisionId,
   type IdempotencyKey,
+  type MemberId,
   type QuestId,
 } from './ids';
 import {
   FAMILY_QUEST_SCHEMA_VERSION,
+  IDENTITY_PROVIDERS,
   MEMBER_ROLES,
   type Invitation,
+  type Member,
   type ProgressEvent,
   type ProgressEventType,
   type Quest,
@@ -39,9 +52,12 @@ import {
   type QuestTransitionRequest,
 } from './models';
 import type {
+  ClaimInvitationInput,
+  ClaimInvitationResult,
   CreateInvitationInput,
   FamilyQuestRepository,
   QuestMutationResult,
+  RevokeInvitationInput,
   TransitionQuestInput,
 } from './repository';
 import { applyQuestTransition } from './transitions';
@@ -51,6 +67,7 @@ import {
   assertSha256Hex,
   assertText,
   assertValidInvitation,
+  assertValidMember,
   assertValidProgressEvent,
   assertValidQuestRevision,
   assertValidQuestTransitionRequest,
@@ -150,6 +167,13 @@ function progressNote(action: QuestAction): string | undefined {
 export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
   private readonly clock: Clock;
   private quests: readonly Quest[] = [...SYNTHETIC_FAMILY_QUESTS];
+  private members: readonly Member[] = [...SYNTHETIC_MEMBERS];
+  private readonly identityBindings = new Map<string, MemberId>(
+    SYNTHETIC_IDENTITIES.map((entry) => [
+      `${entry.provider}:${entry.subject}`,
+      entry.memberId,
+    ]),
+  );
   private revisions = new Map<QuestId, readonly QuestRevision[]>(
     SYNTHETIC_FAMILY_QUESTS.map((quest) => [
       quest.id,
@@ -176,12 +200,12 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
   }
 
   async listQuests(actor: AuthenticatedActor): Promise<readonly Quest[]> {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    assertActiveMember(this.members, actor);
     return this.quests;
   }
 
   async getQuest(actor: AuthenticatedActor, questId: QuestId): Promise<Quest> {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    assertActiveMember(this.members, actor);
     return this.findQuest(parseQuestId(questId));
   }
 
@@ -189,7 +213,7 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
     actor: AuthenticatedActor,
     questId: QuestId,
   ): Promise<readonly QuestRevision[]> {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    assertActiveMember(this.members, actor);
     const id = parseQuestId(questId);
     this.findQuest(id);
     return this.revisions.get(id) as readonly QuestRevision[];
@@ -199,32 +223,32 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
     actor: AuthenticatedActor,
     questId: QuestId,
   ): Promise<readonly ProgressEvent[]> {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    assertActiveMember(this.members, actor);
     const id = parseQuestId(questId);
     this.findQuest(id);
     return this.progressEvents.get(id) as readonly ProgressEvent[];
   }
 
   async listMembers(actor: AuthenticatedActor) {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
-    return SYNTHETIC_MEMBERS;
+    assertActiveMember(this.members, actor);
+    return this.members;
   }
 
   async listCharacters(actor: AuthenticatedActor) {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    assertActiveMember(this.members, actor);
     return SYNTHETIC_CHARACTERS;
   }
 
   async listInvitations(
     actor: AuthenticatedActor,
   ): Promise<readonly Invitation[]> {
-    const member = assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    const member = assertActiveMember(this.members, actor);
     assertAdmin(member);
     return this.invitations;
   }
 
   async listAssets(actor: AuthenticatedActor) {
-    assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    assertActiveMember(this.members, actor);
     return SYNTHETIC_ASSETS;
   }
 
@@ -232,7 +256,7 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
     actor: AuthenticatedActor,
     input: CreateInvitationInput,
   ): Promise<Invitation> {
-    const member = assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    const member = assertActiveMember(this.members, actor);
     assertAdmin(member);
 
     const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
@@ -242,6 +266,17 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
       1,
       80,
     );
+    const recipientIdentityProvider = assertEnum(
+      input.recipientIdentityProvider,
+      IDENTITY_PROVIDERS,
+      'invitation.recipientIdentityProvider',
+    );
+    const recipientIdentitySubject = assertText(
+      input.recipientIdentitySubject,
+      'invitation.recipientIdentitySubject',
+      1,
+      160,
+    );
     const role = assertEnum(input.role, MEMBER_ROLES, 'invitation.role');
     const tokenHash = assertSha256Hex(input.tokenHash, 'invitation.tokenHash');
     const expiresAt = parseIsoDateTime(input.expiresAt, 'invitation.expiresAt');
@@ -249,6 +284,8 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
       operation: 'createInvitation',
       actorMemberId: member.id,
       recipientLabel,
+      recipientIdentityProvider,
+      recipientIdentitySubject,
       role,
       tokenHash,
       expiresAt,
@@ -261,6 +298,8 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
           `invitation-synthetic-${this.nextInvitationSequence}`,
         ),
         recipientLabel,
+        recipientIdentityProvider,
+        recipientIdentitySubject,
         role,
         tokenHash,
         issuedByMemberId: member.id,
@@ -274,11 +313,151 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
     });
   }
 
+  async revokeInvitation(
+    actor: AuthenticatedActor,
+    input: RevokeInvitationInput,
+  ): Promise<Invitation> {
+    const member = assertActiveMember(this.members, actor);
+    assertAdmin(member);
+    const invitationId = parseInvitationId(input.invitationId);
+    const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
+    const fingerprint = JSON.stringify({
+      operation: 'revokeInvitation',
+      actorMemberId: member.id,
+      invitationId,
+    });
+
+    return this.executeIdempotent(idempotencyKey, fingerprint, () => {
+      const index = this.invitations.findIndex(
+        (candidate) => candidate.id === invitationId,
+      );
+      if (index === -1) {
+        throw new NotFoundError('invitation', invitationId);
+      }
+      const invitation = this.invitations[index] as Invitation;
+      if (invitation.status !== 'pending') {
+        throw new AuthorizationError('Invitation is no longer pending.');
+      }
+      const revoked = assertValidInvitation({
+        ...invitation,
+        status: 'revoked',
+        revokedAt: this.clock.now(),
+      });
+      this.invitations = this.invitations.map((candidate, candidateIndex) =>
+        candidateIndex === index ? revoked : candidate,
+      );
+      return revoked;
+    });
+  }
+
+  async claimInvitation(
+    identity: VerifiedIdentity,
+    input: ClaimInvitationInput,
+  ): Promise<ClaimInvitationResult> {
+    const validatedIdentity = assertVerifiedIdentity(identity);
+    const invitationId = parseInvitationId(input.invitationId);
+    const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
+    const tokenHash = assertSha256Hex(input.tokenHash, 'invitation.tokenHash');
+    const memberId = parseMemberId(input.memberId);
+    const displayName = assertText(
+      input.displayName,
+      'member.displayName',
+      1,
+      80,
+    );
+    const fingerprint = JSON.stringify({
+      operation: 'claimInvitation',
+      identity: validatedIdentity,
+      invitationId,
+      tokenHash,
+      memberId,
+      displayName,
+    });
+
+    return this.executeIdempotent(idempotencyKey, fingerprint, () => {
+      const index = this.invitations.findIndex(
+        (candidate) => candidate.id === invitationId,
+      );
+      if (index === -1) {
+        throw new NotFoundError('invitation', invitationId);
+      }
+      const invitation = this.invitations[index] as Invitation;
+      if (invitation.status === 'revoked') {
+        throw new AuthorizationError('Invitation has been revoked.');
+      }
+      if (invitation.status === 'accepted') {
+        throw new AuthorizationError('Invitation has already been accepted.');
+      }
+      if (
+        invitation.recipientIdentityProvider !== validatedIdentity.provider ||
+        invitation.recipientIdentitySubject !== validatedIdentity.subject
+      ) {
+        throw new AuthorizationError(
+          'Invitation is bound to a different recipient.',
+        );
+      }
+      if (invitation.tokenHash !== tokenHash) {
+        throw new AuthenticationError('Invitation token is invalid.');
+      }
+      const acceptedAt = this.clock.now();
+      if (Date.parse(invitation.expiresAt) <= Date.parse(acceptedAt)) {
+        throw new AuthenticationError(
+          'Invitation token is invalid or expired.',
+        );
+      }
+      if (this.members.some((candidate) => candidate.id === memberId)) {
+        throw new DomainValidationError('memberId already exists.', {
+          field: 'memberId',
+        });
+      }
+      const bindingKey = verifiedIdentityKey(validatedIdentity);
+      if (this.identityBindings.has(bindingKey)) {
+        throw new AuthorizationError(
+          'A member is already bound to this identity.',
+        );
+      }
+      const member = assertValidMember({
+        id: memberId,
+        displayName,
+        role: invitation.role,
+        status: 'active',
+        createdAt: acceptedAt,
+      });
+      const accepted = assertValidInvitation({
+        ...invitation,
+        status: 'accepted',
+        acceptedByMemberId: memberId,
+      });
+      this.members = [...this.members, member];
+      this.identityBindings.set(bindingKey, memberId);
+      this.invitations = this.invitations.map((candidate, candidateIndex) =>
+        candidateIndex === index ? accepted : candidate,
+      );
+      return { invitation: accepted, member };
+    });
+  }
+
+  async resolveMemberByIdentity(
+    identity: VerifiedIdentity,
+  ): Promise<Member | null> {
+    const validatedIdentity = assertVerifiedIdentity(identity);
+    const memberId = this.identityBindings.get(
+      verifiedIdentityKey(validatedIdentity),
+    );
+    if (memberId === undefined) {
+      return null;
+    }
+    // Identity bindings only reference members created/present in this store.
+    return this.members.find(
+      (candidate) => candidate.id === memberId,
+    ) as Member;
+  }
+
   async transitionQuest(
     actor: AuthenticatedActor,
     input: TransitionQuestInput,
   ): Promise<QuestMutationResult> {
-    const member = assertActiveMember(SYNTHETIC_MEMBERS, actor);
+    const member = assertActiveMember(this.members, actor);
     const questId = parseQuestId(input.questId);
     const expectedRevision = assertPositiveInteger(
       input.expectedRevision,

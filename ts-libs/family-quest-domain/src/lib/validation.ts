@@ -12,6 +12,7 @@ import {
   ASSET_STORAGE_PROVIDERS,
   DISPUTE_RESOLUTION_OUTCOMES,
   FAMILY_QUEST_SCHEMA_VERSION,
+  IDENTITY_PROVIDERS,
   INVITATION_STATUSES,
   MEMBER_ROLES,
   MEMBER_STATUSES,
@@ -22,6 +23,7 @@ import {
   type AssetMetadata,
   type Character,
   type FamilyQuestSchemaVersion,
+  type IdentityProvider,
   type Invitation,
   type IsoDateTime,
   type Member,
@@ -109,6 +111,21 @@ export function assertSha256Hex(value: unknown, field: string): string {
     );
   }
   return value;
+}
+
+export function validateIdentity(value: unknown): {
+  readonly provider: IdentityProvider;
+  readonly subject: string;
+} {
+  const identity = assertRecord(value, 'identity');
+  return {
+    provider: assertEnum(
+      identity['provider'],
+      IDENTITY_PROVIDERS,
+      'identity.provider',
+    ),
+    subject: assertText(identity['subject'], 'identity.subject', 1, 160),
+  };
 }
 
 export function parseIsoDateTime(
@@ -410,6 +427,17 @@ export function assertValidInvitation(value: unknown): Invitation {
       'invitation.recipientLabel',
       1,
       80,
+    ),
+    recipientIdentityProvider: assertEnum(
+      invitation['recipientIdentityProvider'],
+      IDENTITY_PROVIDERS,
+      'invitation.recipientIdentityProvider',
+    ),
+    recipientIdentitySubject: assertText(
+      invitation['recipientIdentitySubject'],
+      'invitation.recipientIdentitySubject',
+      1,
+      160,
     ),
     role: assertEnum(invitation['role'], MEMBER_ROLES, 'invitation.role'),
     tokenHash: assertSha256Hex(invitation['tokenHash'], 'invitation.tokenHash'),

@@ -2,12 +2,15 @@ import {
   SYNTHETIC_ASSETS,
   SYNTHETIC_CHARACTERS,
   SYNTHETIC_FAMILY_QUESTS,
+  SYNTHETIC_IDENTITIES,
+  SYNTHETIC_IDENTITIES_BY_MEMBER,
   SYNTHETIC_INVITATIONS,
   SYNTHETIC_MEMBERS,
   SYNTHETIC_PREVIEW_ACTOR,
   SYNTHETIC_PROGRESS_EVENTS,
   SYNTHETIC_QUEST_REVISIONS,
 } from './fixtures';
+import { parseMemberId } from './ids';
 import {
   assertValidAssetMetadata,
   assertValidCharacter,
@@ -52,5 +55,12 @@ describe('synthetic domain fixtures', () => {
       ),
     ).toBe(true);
     expect(SYNTHETIC_PREVIEW_ACTOR.memberId).toBe('member-robin');
+    expect(SYNTHETIC_IDENTITIES).toHaveLength(SYNTHETIC_MEMBERS.length);
+    expect(
+      SYNTHETIC_IDENTITIES_BY_MEMBER[parseMemberId('member-robin')],
+    ).toEqual({
+      provider: 'github',
+      subject: 'synthetic-robin',
+    });
   });
 });

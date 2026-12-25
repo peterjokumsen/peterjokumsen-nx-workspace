@@ -31,6 +31,9 @@ export type MemberRole = (typeof MEMBER_ROLES)[number];
 export const MEMBER_STATUSES = ['active', 'revoked'] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
 
+export const IDENTITY_PROVIDERS = ['github', 'microsoft-entra'] as const;
+export type IdentityProvider = (typeof IDENTITY_PROVIDERS)[number];
+
 export const INVITATION_STATUSES = ['pending', 'accepted', 'revoked'] as const;
 export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
 
@@ -116,6 +119,8 @@ export interface ProgressEvent {
 export interface Invitation {
   readonly id: InvitationId;
   readonly recipientLabel: string;
+  readonly recipientIdentityProvider: IdentityProvider;
+  readonly recipientIdentitySubject: string;
   readonly role: MemberRole;
   readonly tokenHash: string;
   readonly issuedByMemberId: MemberId;

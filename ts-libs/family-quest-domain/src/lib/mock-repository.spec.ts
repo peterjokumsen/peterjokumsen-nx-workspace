@@ -18,7 +18,12 @@ import {
   SYNTHETIC_PROGRESS_EVENTS,
   SYNTHETIC_QUEST_REVISIONS,
 } from './fixtures';
-import { parseIdempotencyKey, parseMemberId, parseQuestId } from './ids';
+import {
+  parseIdempotencyKey,
+  parseInvitationId,
+  parseMemberId,
+  parseQuestId,
+} from './ids';
 import { SyntheticFamilyQuestRepository } from './mock-repository';
 import { parseIsoDateTime } from './validation';
 
@@ -366,6 +371,8 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     const input = {
       idempotencyKey: parseIdempotencyKey('invite-1'),
       recipientLabel: 'new-synthetic-member',
+      recipientIdentityProvider: 'github' as const,
+      recipientIdentitySubject: 'new-synthetic-member',
       role: 'member' as const,
       tokenHash: 'c'.repeat(64),
       expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
@@ -375,6 +382,8 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     expect(created).toEqual({
       id: 'invitation-synthetic-2',
       recipientLabel: 'new-synthetic-member',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'new-synthetic-member',
       role: 'member',
       tokenHash: 'c'.repeat(64),
       issuedByMemberId: 'member-sage',
@@ -424,6 +433,20 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     await expect(
       repository.createInvitation(adminRobin, {
         ...input,
+        idempotencyKey: parseIdempotencyKey('invite-6a'),
+        recipientIdentityProvider: 'other' as 'github',
+      }),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.createInvitation(adminRobin, {
+        ...input,
+        idempotencyKey: parseIdempotencyKey('invite-6b'),
+        recipientIdentitySubject: ' ',
+      }),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.createInvitation(adminRobin, {
+        ...input,
         idempotencyKey: parseIdempotencyKey('invite-7'),
         role: 'owner' as 'member',
       }),
@@ -464,6 +487,8 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
       repository.createInvitation(adminRobin, {
         idempotencyKey: sharedKey,
         recipientLabel: 'new-synthetic-member',
+        recipientIdentityProvider: 'github',
+        recipientIdentitySubject: 'new-synthetic-member',
         role: 'member',
         tokenHash: 'd'.repeat(64),
         expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
@@ -481,5 +506,315 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     });
     expect(result.quest.updatedAt).toBe('2026-05-01T00:00:00.000Z');
     expect(result.progressEvent.occurredAt).toBe('2026-05-01T00:00:00.000Z');
+  });
+
+  it('resolves bound synthetic identities and rejects revoked or unknown bindings', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+
+    await expect(
+      repository.resolveMemberByIdentity({
+        provider: 'github',
+        subject: 'synthetic-robin',
+      }),
+    ).resolves.toMatchObject({ id: 'member-robin', role: 'admin' });
+    await expect(
+      repository.resolveMemberByIdentity({
+        provider: 'microsoft-entra',
+        subject: 'synthetic-sage',
+      }),
+    ).resolves.toMatchObject({ id: 'member-sage', role: 'admin' });
+    await expect(
+      repository.resolveMemberByIdentity({
+        provider: 'github',
+        subject: 'unbound-synthetic',
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      repository.resolveMemberByIdentity({
+        provider: 'github',
+        subject: 'synthetic-casey',
+      }),
+    ).resolves.toMatchObject({ id: 'member-casey', status: 'revoked' });
+    await expect(
+      repository.resolveMemberByIdentity({
+        provider: 'other' as 'github',
+        subject: 'x',
+      }),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.resolveMemberByIdentity({
+        provider: 'github',
+        subject: '',
+      }),
+    ).rejects.toThrow(DomainValidationError);
+  });
+
+  it('claims recipient-bound invitations once and binds the verified identity', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    const identity = {
+      provider: 'github' as const,
+      subject: 'synthetic-new-member',
+    };
+    const tokenHash = 'e'.repeat(64);
+    const invitation = await repository.createInvitation(adminSage, {
+      idempotencyKey: parseIdempotencyKey('invite-claim-1'),
+      recipientLabel: 'New Member',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-new-member',
+      role: 'member',
+      tokenHash,
+      expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
+    });
+    const claimInput = {
+      invitationId: parseInvitationId(invitation.id),
+      idempotencyKey: parseIdempotencyKey('claim-1'),
+      tokenHash,
+      memberId: parseMemberId('member-new-synthetic'),
+      displayName: 'New Member',
+    };
+
+    const first = await repository.claimInvitation(identity, claimInput);
+    expect(first.member).toEqual({
+      id: 'member-new-synthetic',
+      displayName: 'New Member',
+      role: 'member',
+      status: 'active',
+      createdAt: '2026-01-10T00:01:00.000Z',
+    });
+    expect(first.invitation).toMatchObject({
+      id: invitation.id,
+      status: 'accepted',
+      acceptedByMemberId: 'member-new-synthetic',
+    });
+    expect(await repository.claimInvitation(identity, claimInput)).toBe(first);
+    await expect(
+      repository.claimInvitation(identity, {
+        ...claimInput,
+        invitationId: parseInvitationId('invitation-missing'),
+        idempotencyKey: parseIdempotencyKey('claim-missing'),
+      }),
+    ).rejects.toThrow(NotFoundError);
+    await expect(repository.resolveMemberByIdentity(identity)).resolves.toEqual(
+      first.member,
+    );
+    expect(await repository.listMembers(adminRobin)).toContainEqual(
+      first.member,
+    );
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-new-member' },
+        {
+          ...claimInput,
+          idempotencyKey: parseIdempotencyKey('claim-replay-new-key'),
+        },
+      ),
+    ).rejects.toThrow(AuthorizationError);
+  });
+
+  it('rejects invalid, expired, wrong-recipient, revoked and duplicate invitation claims', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    const baseInvitation = await repository.createInvitation(adminRobin, {
+      idempotencyKey: parseIdempotencyKey('invite-invalid-1'),
+      recipientLabel: 'Recipient',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-recipient',
+      role: 'member',
+      tokenHash: 'f'.repeat(64),
+      expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
+    });
+    const baseClaim = {
+      invitationId: parseInvitationId(baseInvitation.id),
+      idempotencyKey: parseIdempotencyKey('claim-invalid-1'),
+      tokenHash: 'f'.repeat(64),
+      memberId: parseMemberId('member-recipient'),
+      displayName: 'Recipient',
+    };
+
+    await expect(
+      repository.claimInvitation(
+        { provider: 'other' as 'github', subject: 'synthetic-recipient' },
+        baseClaim,
+      ),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-recipient' },
+        { ...baseClaim, tokenHash: 'short' },
+      ),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-recipient' },
+        { ...baseClaim, memberId: 'Bad' as typeof baseClaim.memberId },
+      ),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-recipient' },
+        { ...baseClaim, displayName: ' ' },
+      ),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'different-recipient' },
+        baseClaim,
+      ),
+    ).rejects.toThrow(AuthorizationError);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-recipient' },
+        { ...baseClaim, tokenHash: 'a'.repeat(64) },
+      ),
+    ).rejects.toThrow(AuthenticationError);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-recipient' },
+        { ...baseClaim, memberId: parseMemberId('member-robin') },
+      ),
+    ).rejects.toThrow(DomainValidationError);
+
+    const expiredRepository = new SyntheticFamilyQuestRepository({
+      clock: createDeterministicClock('2026-01-10T23:58:00.000Z', 120000),
+    });
+    const expired = await expiredRepository.createInvitation(adminRobin, {
+      idempotencyKey: parseIdempotencyKey('invite-expired'),
+      recipientLabel: 'Expired',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-expired',
+      role: 'member',
+      tokenHash: '1'.repeat(64),
+      expiresAt: parseIsoDateTime('2026-01-11T00:00:00.000Z', 'test'),
+    });
+    await expect(
+      expiredRepository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-expired' },
+        {
+          invitationId: parseInvitationId(expired.id),
+          idempotencyKey: parseIdempotencyKey('claim-expired'),
+          tokenHash: '1'.repeat(64),
+          memberId: parseMemberId('member-expired'),
+          displayName: 'Expired',
+        },
+      ),
+    ).rejects.toThrow(AuthenticationError);
+
+    const revoked = await repository.createInvitation(adminRobin, {
+      idempotencyKey: parseIdempotencyKey('invite-revoked'),
+      recipientLabel: 'Revoked',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-revoked',
+      role: 'member',
+      tokenHash: '2'.repeat(64),
+      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z', 'test'),
+    });
+    const revokedResult = await repository.revokeInvitation(adminRobin, {
+      invitationId: parseInvitationId(revoked.id),
+      idempotencyKey: parseIdempotencyKey('revoke-1'),
+    });
+    expect(revokedResult).toMatchObject({
+      status: 'revoked',
+      revokedAt: '2026-01-10T00:03:00.000Z',
+    });
+    await expect(
+      repository.revokeInvitation(adminRobin, {
+        invitationId: parseInvitationId(revoked.id),
+        idempotencyKey: parseIdempotencyKey('revoke-1'),
+      }),
+    ).resolves.toBe(revokedResult);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-revoked' },
+        {
+          invitationId: parseInvitationId(revoked.id),
+          idempotencyKey: parseIdempotencyKey('claim-revoked'),
+          tokenHash: '2'.repeat(64),
+          memberId: parseMemberId('member-revoked-new'),
+          displayName: 'Revoked',
+        },
+      ),
+    ).rejects.toThrow(AuthorizationError);
+  });
+
+  it('authorizes invitation revocation and claim-bind conflicts', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    await expect(
+      repository.revokeInvitation(memberRowan, {
+        invitationId: parseInvitationId('invitation-synthetic-1'),
+        idempotencyKey: parseIdempotencyKey('revoke-denied'),
+      }),
+    ).rejects.toThrow(AuthorizationError);
+    await expect(
+      repository.revokeInvitation(adminRobin, {
+        invitationId: parseInvitationId('invitation-missing'),
+        idempotencyKey: parseIdempotencyKey('revoke-missing'),
+      }),
+    ).rejects.toThrow(NotFoundError);
+    await expect(
+      repository.revokeInvitation(adminRobin, {
+        invitationId: 'Bad' as ReturnType<typeof parseInvitationId>,
+        idempotencyKey: parseIdempotencyKey('revoke-bad-id'),
+      }),
+    ).rejects.toThrow(DomainValidationError);
+
+    // A pending invitation bound to an already-bound identity cannot be claimed.
+    const boundInvitation = await repository.createInvitation(adminRobin, {
+      idempotencyKey: parseIdempotencyKey('invite-bound'),
+      recipientLabel: 'Bound identity',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-rowan',
+      role: 'member',
+      tokenHash: '3'.repeat(64),
+      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z', 'test'),
+    });
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-rowan' },
+        {
+          invitationId: parseInvitationId(boundInvitation.id),
+          idempotencyKey: parseIdempotencyKey('claim-bound'),
+          tokenHash: '3'.repeat(64),
+          memberId: parseMemberId('member-rowan-new'),
+          displayName: 'Rowan New',
+        },
+      ),
+    ).rejects.toThrow(AuthorizationError);
+
+    const acceptedInvitation = await repository.createInvitation(adminRobin, {
+      idempotencyKey: parseIdempotencyKey('invite-accepted'),
+      recipientLabel: 'Accepted',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-accepted',
+      role: 'member',
+      tokenHash: '4'.repeat(64),
+      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z', 'test'),
+    });
+    await repository.claimInvitation(
+      { provider: 'github', subject: 'synthetic-accepted' },
+      {
+        invitationId: parseInvitationId(acceptedInvitation.id),
+        idempotencyKey: parseIdempotencyKey('claim-accepted'),
+        tokenHash: '4'.repeat(64),
+        memberId: parseMemberId('member-accepted'),
+        displayName: 'Accepted',
+      },
+    );
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-accepted' },
+        {
+          invitationId: parseInvitationId(acceptedInvitation.id),
+          idempotencyKey: parseIdempotencyKey('claim-accepted-2'),
+          tokenHash: '4'.repeat(64),
+          memberId: parseMemberId('member-accepted-2'),
+          displayName: 'Accepted 2',
+        },
+      ),
+    ).rejects.toThrow(AuthorizationError);
+    await expect(
+      repository.revokeInvitation(adminRobin, {
+        invitationId: parseInvitationId(acceptedInvitation.id),
+        idempotencyKey: parseIdempotencyKey('revoke-accepted'),
+      }),
+    ).rejects.toThrow(AuthorizationError);
   });
 });
