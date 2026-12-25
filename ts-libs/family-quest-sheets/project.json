@@ -1,0 +1,19 @@
+{
+  "name": "family-quest-sheets",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "ts-libs/family-quest-sheets/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/ts-libs/family-quest-sheets",
+        "main": "ts-libs/family-quest-sheets/src/index.ts",
+        "tsConfig": "ts-libs/family-quest-sheets/tsconfig.lib.json",
+        "assets": ["ts-libs/family-quest-sheets/*.md"]
+      }
+    }
+  }
+}
