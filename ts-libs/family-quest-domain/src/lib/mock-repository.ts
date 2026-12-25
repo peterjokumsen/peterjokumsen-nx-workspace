@@ -328,13 +328,7 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
     });
 
     return this.executeIdempotent(idempotencyKey, fingerprint, () => {
-      const index = this.invitations.findIndex(
-        (candidate) => candidate.id === invitationId,
-      );
-      if (index === -1) {
-        throw new NotFoundError('invitation', invitationId);
-      }
-      const invitation = this.invitations[index] as Invitation;
+      const { index, invitation } = this.findInvitation(invitationId);
       if (invitation.status !== 'pending') {
         throw new AuthorizationError('Invitation is no longer pending.');
       }
@@ -375,13 +369,7 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
     });
 
     return this.executeIdempotent(idempotencyKey, fingerprint, () => {
-      const index = this.invitations.findIndex(
-        (candidate) => candidate.id === invitationId,
-      );
-      if (index === -1) {
-        throw new NotFoundError('invitation', invitationId);
-      }
-      const invitation = this.invitations[index] as Invitation;
+      const { index, invitation } = this.findInvitation(invitationId);
       if (invitation.status === 'revoked') {
         throw new AuthorizationError('Invitation has been revoked.');
       }
@@ -526,6 +514,19 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
 
       return { quest: nextQuest, revision, progressEvent };
     });
+  }
+
+  private findInvitation(invitationId: Invitation['id']): {
+    readonly index: number;
+    readonly invitation: Invitation;
+  } {
+    const index = this.invitations.findIndex(
+      (candidate) => candidate.id === invitationId,
+    );
+    if (index === -1) {
+      throw new NotFoundError('invitation', invitationId);
+    }
+    return { index, invitation: this.invitations[index] as Invitation };
   }
 
   private findQuest(questId: QuestId): Quest {
