@@ -1,0 +1,80 @@
+import { DomainValidationError } from './errors';
+
+declare const stableIdBrand: unique symbol;
+
+export type BrandedId<TName extends string> = string & {
+  readonly [stableIdBrand]: TName;
+};
+
+export type MemberId = BrandedId<'MemberId'>;
+export type CharacterId = BrandedId<'CharacterId'>;
+export type QuestId = BrandedId<'QuestId'>;
+export type ProgressEventId = BrandedId<'ProgressEventId'>;
+export type InvitationId = BrandedId<'InvitationId'>;
+export type RevisionId = BrandedId<'RevisionId'>;
+export type AssetId = BrandedId<'AssetId'>;
+export type IdempotencyKey = BrandedId<'IdempotencyKey'>;
+
+const STABLE_ID_MAX_LENGTH = 80;
+export const STABLE_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const IDEMPOTENCY_KEY_MIN_LENGTH = 3;
+const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
+export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+function parseStableId<T extends string>(field: string, value: unknown): T {
+  if (typeof value !== 'string') {
+    throw new DomainValidationError(`${field} must be a string.`, { field });
+  }
+  if (value.length === 0 || value.length > STABLE_ID_MAX_LENGTH) {
+    throw new DomainValidationError(
+      `${field} must be between 1 and ${STABLE_ID_MAX_LENGTH} characters.`,
+      { field },
+    );
+  }
+  if (!STABLE_ID_PATTERN.test(value)) {
+    throw new DomainValidationError(
+      `${field} must be a stable lowercase identifier.`,
+      { field },
+    );
+  }
+  return value as T;
+}
+
+export const parseMemberId = (value: unknown): MemberId =>
+  parseStableId('memberId', value);
+export const parseCharacterId = (value: unknown): CharacterId =>
+  parseStableId('characterId', value);
+export const parseQuestId = (value: unknown): QuestId =>
+  parseStableId('questId', value);
+export const parseProgressEventId = (value: unknown): ProgressEventId =>
+  parseStableId('progressEventId', value);
+export const parseInvitationId = (value: unknown): InvitationId =>
+  parseStableId('invitationId', value);
+export const parseRevisionId = (value: unknown): RevisionId =>
+  parseStableId('revisionId', value);
+export const parseAssetId = (value: unknown): AssetId =>
+  parseStableId('assetId', value);
+
+export function parseIdempotencyKey(value: unknown): IdempotencyKey {
+  if (typeof value !== 'string') {
+    throw new DomainValidationError('idempotencyKey must be a string.', {
+      field: 'idempotencyKey',
+    });
+  }
+  if (
+    value.length < IDEMPOTENCY_KEY_MIN_LENGTH ||
+    value.length > IDEMPOTENCY_KEY_MAX_LENGTH
+  ) {
+    throw new DomainValidationError(
+      `idempotencyKey must be between ${IDEMPOTENCY_KEY_MIN_LENGTH} and ${IDEMPOTENCY_KEY_MAX_LENGTH} characters.`,
+      { field: 'idempotencyKey' },
+    );
+  }
+  if (!IDEMPOTENCY_KEY_PATTERN.test(value)) {
+    throw new DomainValidationError(
+      'idempotencyKey contains unsupported characters.',
+      { field: 'idempotencyKey' },
+    );
+  }
+  return value as IdempotencyKey;
+}

@@ -194,7 +194,8 @@
         "ng-libs/family-quest/**/*",
         "ts-libs/md-parser/**/*",
         "ts-libs/ts-md-models/**/*",
-        "ts-libs/ts-utils/**/*"
+        "ts-libs/ts-utils/**/*",
+        "ts-libs/family-quest-domain/**/*"
       ]
     }
   ],
