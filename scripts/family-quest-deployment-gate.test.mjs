@@ -64,140 +64,61 @@ test('cleanup gate preserves existing apps and blocks unauthorized Family Quest 
 });
 
 test('preview capacity allows updates and caps concurrent Family Quest previews at three', () => {
-  assert.equal(
-    evaluatePreviewCapacity({
-      app: 'blog',
-      eventName: 'pull_request',
-      prNumber: '1',
-      environments: '2\n3\n4',
-    }).allowed,
-    true,
-  );
-  assert.equal(
-    evaluatePreviewCapacity({
-      app: 'family-quest',
-      eventName: 'push',
-      prNumber: '',
-      environments: '2\n3\n4',
-    }).allowed,
-    true,
-  );
-  assert.equal(
-    evaluatePreviewCapacity({
-      app: 'family-quest',
-      eventName: 'pull_request',
-      prNumber: '',
-      environments: '',
-    }).allowed,
-    false,
-  );
-  assert.equal(
-    evaluatePreviewCapacity({
-      app: 'family-quest',
-      eventName: 'pull_request',
-      prNumber: '10',
-      environments: '11\n12',
-    }).allowed,
-    true,
-  );
-  assert.equal(
-    evaluatePreviewCapacity({
-      app: 'family-quest',
-      eventName: 'pull_request',
-      prNumber: '10',
-      environments: '10\n11\n12\n13',
-    }).allowed,
-    true,
-  );
-  assert.equal(
-    evaluatePreviewCapacity({
-      app: 'family-quest',
-      eventName: 'pull_request',
-      prNumber: '14',
-      environments: '10\n11\n12',
-    }).allowed,
-    false,
-  );
+  const scenarios = [
+    'blog|pull_request|1|2 3 4|true',
+    'family-quest|push||2 3 4|true',
+    'family-quest|pull_request|||false',
+    'family-quest|pull_request|10|11 12|true',
+    'family-quest|pull_request|10|10 11 12 13|true',
+    'family-quest|pull_request|14|10 11 12|false',
+  ];
+  for (const scenario of scenarios) {
+    const [app, eventName, prNumber, environments, expected] =
+      scenario.split('|');
+    assert.equal(
+      evaluatePreviewCapacity({
+        app,
+        eventName,
+        prNumber,
+        environments,
+      }).allowed,
+      expected === 'true',
+    );
+  }
 });
 
 test('deployment readiness models missing resources and unapproved gates', () => {
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'blog',
-      affected: 'No',
-      gateAllowed: 'Yes',
-      resourceExists: '',
-      capacityAllowed: '',
-      eventName: 'pull_request',
-    }).ready,
-    false,
-  );
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'blog',
-      affected: 'Yes',
-      gateAllowed: 'No',
-      resourceExists: '',
-      capacityAllowed: '',
-      eventName: 'pull_request',
-    }).ready,
-    false,
-  );
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'blog',
-      affected: 'Yes',
-      gateAllowed: 'Yes',
-      resourceExists: '',
-      capacityAllowed: '',
-      eventName: 'pull_request',
-    }).ready,
-    true,
-  );
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'family-quest',
-      affected: 'Yes',
-      gateAllowed: 'Yes',
-      resourceExists: 'No',
-      capacityAllowed: '',
-      eventName: 'push',
-    }).ready,
-    false,
-  );
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'family-quest',
-      affected: 'Yes',
-      gateAllowed: 'Yes',
-      resourceExists: 'Yes',
-      capacityAllowed: 'No',
-      eventName: 'pull_request',
-    }).ready,
-    false,
-  );
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'family-quest',
-      affected: 'Yes',
-      gateAllowed: 'Yes',
-      resourceExists: 'Yes',
-      capacityAllowed: '',
-      eventName: 'push',
-    }).ready,
-    true,
-  );
-  assert.equal(
-    evaluateDeploymentReadiness({
-      app: 'family-quest',
-      affected: 'Yes',
-      gateAllowed: 'Yes',
-      resourceExists: 'Yes',
-      capacityAllowed: 'Yes',
-      eventName: 'pull_request',
-    }).ready,
-    true,
-  );
+  const scenarios = [
+    'blog|No|Yes|||pull_request|false',
+    'blog|Yes|No|||pull_request|false',
+    'blog|Yes|Yes|||pull_request|true',
+    'family-quest|Yes|Yes|No||push|false',
+    'family-quest|Yes|Yes|Yes|No|pull_request|false',
+    'family-quest|Yes|Yes|Yes||push|true',
+    'family-quest|Yes|Yes|Yes|Yes|pull_request|true',
+  ];
+  for (const scenario of scenarios) {
+    const [
+      app,
+      affected,
+      gateAllowed,
+      resourceExists,
+      capacityAllowed,
+      eventName,
+      expected,
+    ] = scenario.split('|');
+    assert.equal(
+      evaluateDeploymentReadiness({
+        app,
+        affected,
+        gateAllowed,
+        resourceExists,
+        capacityAllowed,
+        eventName,
+      }).ready,
+      expected === 'true',
+    );
+  }
 });
 
 function runCli(args) {
