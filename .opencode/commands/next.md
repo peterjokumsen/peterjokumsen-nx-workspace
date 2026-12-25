@@ -3,6 +3,8 @@ description: Rank eligible unblocked issues and recommend parallel work groups, 
 argument-hint: '[--implement]'
 ---
 
+# Next Command
+
 Follow the canonical playbook at `.agents/workflows/next.md` with these
 arguments:
 

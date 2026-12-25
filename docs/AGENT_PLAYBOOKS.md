@@ -62,7 +62,7 @@ unverified for other agents until tested in their environment.
   remediating an old candidate; current head/base SHAs are recorded.
 - **CI and attempts:** required checks on `main` are `Test & lint 🧪` and
   `MegaLinter`; SonarCloud is not configured here. Existing PR workflows target
-  `main`, so child stack PRs may have no remote checks until retargeted—this is
+  `main`, so child stack PRs may have no remote checks until they target `main`—this is
   reported honestly. Remediation is capped at three attempts per PR across
   commits and sessions, recorded in issue/PR handover comments; no gate
   weakening or extra secrets/workflows.

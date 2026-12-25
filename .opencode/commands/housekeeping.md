@@ -3,6 +3,8 @@ description: Reconcile issue/PR states, checklists, dependencies and stale hando
 argument-hint: '[epic/issues] [--apply]'
 ---
 
+# Housekeeping Command
+
 Follow the canonical playbook at `.agents/workflows/housekeeping.md` with these
 arguments:
 
