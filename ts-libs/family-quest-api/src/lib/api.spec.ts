@@ -58,6 +58,8 @@ function setup(
     (() => `synthetic-token-${String(++sequence).padStart(4, '0')}`);
   const api = createFamilyQuestApi({
     repository,
+    trustedIngress: true,
+    allowSyntheticIdentities: true,
     ...options,
     invitationTokenGenerator: tokenGenerator,
   });
@@ -150,6 +152,51 @@ describe('Family Quest API composition root', () => {
       request('GET', '/api/me', robin, undefined, 'X-MS-Client-Principal'),
     );
     expect(caseInsensitiveHeader.status).toBe(200);
+  });
+
+  it('denies forged known-admin claims without trusted ingress', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    const untrusted = createFamilyQuestApi({
+      repository,
+      trustedIngress: false,
+      allowSyntheticIdentities: true,
+    });
+    const forgedRobin = request('GET', '/api/invitations', {
+      provider: 'github',
+      subject: 'synthetic-robin',
+    });
+    const response = await untrusted.handle(forgedRobin);
+    expect(response.status).toBe(401);
+    expect(errorCode(response)).toBe('unauthenticated');
+  });
+
+  it('rejects synthetic identities when trusted ingress does not allow them', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    const productionLike = createFamilyQuestApi({
+      repository,
+      trustedIngress: true,
+    });
+    const response = await productionLike.handle(
+      request('GET', '/api/me', {
+        provider: 'github',
+        subject: 'synthetic-robin',
+      }),
+    );
+    expect(response.status).toBe(401);
+    expect(errorCode(response)).toBe('unauthenticated');
+  });
+
+  it('defaults both ingress flags to false when they are omitted', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    const api = createFamilyQuestApi({ repository });
+    const response = await api.handle(
+      request('GET', '/api/me', {
+        provider: 'github',
+        subject: 'synthetic-robin',
+      }),
+    );
+    expect(response.status).toBe(401);
+    expect(errorCode(response)).toBe('unauthenticated');
   });
 
   it('serves guild, quest and member reads to active members with safe views', async () => {
@@ -303,6 +350,8 @@ describe('Family Quest API composition root', () => {
 
     const shortTokenApi = createFamilyQuestApi({
       repository,
+      trustedIngress: true,
+      allowSyntheticIdentities: true,
       invitationTokenGenerator: () => 'short',
     });
     const shortToken = await shortTokenApi.handle(
@@ -320,10 +369,16 @@ describe('Family Quest API composition root', () => {
     const repository = new SyntheticFamilyQuestRepository();
     const custom = createFamilyQuestApi({
       repository,
+      trustedIngress: true,
+      allowSyntheticIdentities: true,
       allowedInvitationRoles: ['member', 'admin'],
       logoutUrl: '/custom-auth/logout',
     });
-    const defaultTokens = createFamilyQuestApi({ repository });
+    const defaultTokens = createFamilyQuestApi({
+      repository,
+      trustedIngress: true,
+      allowSyntheticIdentities: true,
+    });
 
     const adminInvitation = await custom.handle(
       request(
@@ -540,6 +595,50 @@ describe('Family Quest API composition root', () => {
       }),
     );
     expect(duplicateBinding.status).toBe(403);
+  });
+
+  it('reconciles lost invitation responses without minting a second invitation', async () => {
+    const { api, repository } = setup();
+    const createdResponse = await api.handle(
+      request('POST', '/api/invitations', robin, createInvitationBody()),
+    );
+    expect(createdResponse.status).toBe(201);
+    const created = createdResponse.body as {
+      invitation: { id: string; tokenHash?: string };
+      token: string;
+    };
+    const retryResponse = await api.handle(
+      request('POST', '/api/invitations', robin, createInvitationBody()),
+    );
+    expect(retryResponse.status).toBe(200);
+    expect(retryResponse.body).toMatchObject({
+      invitation: { id: created.invitation.id },
+      token: null,
+      alreadyIssued: true,
+    });
+    const invitations = await repository.listInvitations({
+      memberId: 'member-robin' as Member['id'],
+    });
+    expect(invitations).toHaveLength(2);
+    expect(
+      invitations.filter(
+        (invitation) => invitation.id === created.invitation.id,
+      ),
+    ).toHaveLength(1);
+
+    const conflicting = await api.handle(
+      request(
+        'POST',
+        '/api/invitations',
+        robin,
+        createInvitationBody({
+          recipientLabel: 'Different Recipient',
+          idempotencyKey: 'invite-key-1',
+        }),
+      ),
+    );
+    expect(conflicting.status).toBe(409);
+    expect(errorCode(conflicting)).toBe('idempotency-conflict');
   });
 
   it('rejects expired invitation claims through the API', async () => {

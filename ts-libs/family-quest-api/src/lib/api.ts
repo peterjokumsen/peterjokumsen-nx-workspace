@@ -36,6 +36,8 @@ const REVOKE_INVITATION_PATH = /^\/api\/invitations\/([^/]+)\/revoke$/;
 
 export interface FamilyQuestApiOptions {
   readonly repository: FamilyQuestRepository;
+  readonly trustedIngress?: boolean;
+  readonly allowSyntheticIdentities?: boolean;
   readonly allowedInvitationRoles?: readonly MemberRole[];
   readonly invitationTokenGenerator?: InvitationTokenGenerator;
   readonly logoutUrl?: string;
@@ -102,6 +104,8 @@ export function createFamilyQuestApi(
   options: FamilyQuestApiOptions,
 ): FamilyQuestApi {
   const repository = options.repository;
+  const trustedIngress = options.trustedIngress ?? false;
+  const allowSyntheticIdentities = options.allowSyntheticIdentities ?? false;
   const allowedInvitationRoles = options.allowedInvitationRoles ?? ['member'];
   const tokenGenerator =
     options.invitationTokenGenerator ?? defaultInvitationTokenGenerator;
@@ -164,6 +168,7 @@ export function createFamilyQuestApi(
       'invitation.expiresAt',
     );
     const token = assertText(tokenGenerator(), 'invitation.token', 16, 256);
+    const tokenHash = hashInvitationToken(token);
     const invitation = await repository.createInvitation(
       { memberId: actor.id },
       {
@@ -172,13 +177,23 @@ export function createFamilyQuestApi(
         recipientIdentityProvider,
         recipientIdentitySubject,
         role,
-        tokenHash: hashInvitationToken(token),
+        tokenHash,
         expiresAt,
       },
     );
+    if (invitation.tokenHash === tokenHash) {
+      return {
+        status: 201,
+        body: { invitation: toInvitationView(invitation), token },
+      };
+    }
     return {
-      status: 201,
-      body: { invitation: toInvitationView(invitation), token },
+      status: 200,
+      body: {
+        invitation: toInvitationView(invitation),
+        token: null,
+        alreadyIssued: true,
+      },
     };
   }
 
@@ -298,9 +313,22 @@ export function createFamilyQuestApi(
   return {
     async handle(request: ApiRequest): Promise<ApiResponse> {
       try {
+        if (!trustedIngress) {
+          throw new AuthenticationError(
+            'Trusted platform ingress is required for Family Quest APIs.',
+          );
+        }
         const principal = parseSwaClientPrincipal(
           getHeader(request.headers, SWA_CLIENT_PRINCIPAL_HEADER),
         );
+        if (
+          !allowSyntheticIdentities &&
+          principal.subject.startsWith('synthetic-')
+        ) {
+          throw new AuthenticationError(
+            'Synthetic test identities are not enabled for this deployment.',
+          );
+        }
         return await dispatch(request, principal);
       } catch (error) {
         const apiError = toApiError(error);
