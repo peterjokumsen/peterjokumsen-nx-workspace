@@ -32,6 +32,16 @@ function normalizePath(filePath) {
   return filePath.split(sep).join('/');
 }
 
+function compareArtifactPaths(left, right) {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
 function listArtifactFiles(root) {
   const files = [];
   const walk = (current) => {
@@ -50,9 +60,7 @@ function listArtifactFiles(root) {
     }
   };
   walk(root);
-  return files.sort((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
+  return files.sort(compareArtifactPaths);
 }
 
 function assertSafeArtifactFile(file, { forbidApiPath }) {
