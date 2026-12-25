@@ -2,7 +2,7 @@
 # Read-only contract verification for canonical agent playbooks and adapters.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+root=$(realpath "$(dirname -- "$0")/../..")
 fail=0
 
 check_contains() {
