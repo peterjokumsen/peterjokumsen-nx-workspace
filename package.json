@@ -5,12 +5,12 @@
   "scripts": {
     "prepare": "husky || true",
     "update-peer-dependencies": "node update-peer-dependencies.js",
-    "lint:repo": "shellcheck --version > /dev/null && concurrently --names markdown,spell,copy-paste,editorconfig,shell,actions,yaml,secrets \"pnpm run lint:markdown\" \"pnpm run lint:spell\" \"pnpm run lint:copy-paste\" \"pnpm run lint:editorconfig\" \"pnpm run lint:shell\" \"pnpm run lint:actions\" \"pnpm run lint:yaml\" \"pnpm run lint:secrets\"",
+    "lint:repo": "concurrently --names markdown,spell,copy-paste,editorconfig,shell,actions,yaml,secrets \"pnpm run lint:markdown\" \"pnpm run lint:spell\" \"pnpm run lint:copy-paste\" \"pnpm run lint:editorconfig\" \"pnpm run lint:shell\" \"pnpm run lint:actions\" \"pnpm run lint:yaml\" \"pnpm run lint:secrets\"",
     "lint:markdown": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#dist\" \"#coverage\" \"#.nx\" \"#.angular\" \"#ts-libs/md-parser/test-mds\"",
     "lint:spell": "cspell lint --no-progress --show-context --show-suggestions --no-must-find-files -c .cspell.json .",
     "lint:copy-paste": "jscpd --gitignore --reporters console -c .jscpd.json .",
     "lint:editorconfig": "editorconfig-checker -no-color -exclude LICENSE",
-    "lint:shell": "shellcheck --color=auto --external-sources $(git ls-files --cached --others --exclude-standard '*.sh' '*.bash') && node scripts/run-optional-tool.mjs shfmt -d $(git ls-files --cached --others --exclude-standard '*.sh' '*.bash')",
+    "lint:shell": "node scripts/run-optional-tool.mjs shellcheck --color=auto --external-sources $(git ls-files --cached --others --exclude-standard '*.sh' '*.bash') && node scripts/run-optional-tool.mjs shfmt -d $(git ls-files --cached --others --exclude-standard '*.sh' '*.bash')",
     "lint:actions": "node scripts/run-optional-tool.mjs actionlint $(git ls-files --cached --others --exclude-standard '.github/workflows/*.yml' '.github/workflows/*.yaml')",
     "lint:yaml": "node scripts/run-optional-tool.mjs yamllint --format standard -c .yamllint.yml $(git ls-files --cached --others --exclude-standard '*.yml' '*.yaml' | grep -v '^pnpm-lock.yaml$')",
     "lint:secrets": "node scripts/run-optional-tool.mjs gitleaks detect --redact --verbose --source .",
@@ -126,7 +126,6 @@
     "prettier-plugin-import-sort": "^0.0.7",
     "prettier-plugin-organize-imports": "^4.1.0",
     "sharp": "^0.34.1",
-    "shellcheck": "4.1.0",
     "ts-jest": "29.4.5",
     "ts-node": "10.9.2",
     "typescript": "5.9.3"
