@@ -11,7 +11,7 @@ This workflow guides you through discovering, modifying, and creating GitHub Act
 Before making changes, understand the current structure:
 
 - **Workflows**: Located in `.github/workflows/`.
-  - Shared/modular jobs often start with an underscore (e.g., `_workflow.jobs.cd.yml`) and use `workflow_call`.
+  - Shared/modular jobs may start with an underscore and use `workflow_call`.
 - **Custom Actions**: Located in `.github/actions/`.
   - Use these for reusable steps (e.g., `install-deps`) to keep workflows DRY.
 
@@ -30,11 +30,12 @@ Adhere to these rules for consistency and security:
 
 Always validate your YAML changes before pushing:
 
-- **Local Linting**: Run MegaLinter locally if possible, or ensure it passes in CI.
-  // turbo
+- **Local Linting**: Run the repository lint checks locally and ensure they pass in CI.
+
   ```bash
-  pnpm run mega-lint
+  pnpm lint:repo
   ```
+
 - **Syntax Check**: Ensure the YAML is well-formed. Use VS Code's built-in GitHub Actions support if available.
 
 ## 4. Testing Strategies
@@ -44,14 +45,16 @@ Testing GitHub Actions can be challenging. Use these methods:
 - **Feature Branch**: Always work on a branch and trigger workflows there.
 - **`workflow_dispatch`**: If testing a new workflow, add a `workflow_dispatch` trigger to run it manually from the Actions tab.
 - **Local Testing (Experimental)**: If you have [act](https://github.com/nektos/act) installed, you can attempt to run workflows locally:
+
   ```bash
   act pull_request
   ```
+
 - **Temporary Workflows**: Create a small, temporary `.github/workflows/test-logic.yml` to verify specific logic (e.g., shell scripts or step outputs) before integrating into main workflows.
 
 ## 5. Deployment & OIDC
 
 For Azure deployments:
 
-- Use **OIDC** for authentication (e.g., `azure/login@v2` with `client-id`, `tenant-id`, and `subscription-id`).
+- Use **OIDC** for authentication (e.g., `azure/login@v3` with `client-id`, `tenant-id`, and `subscription-id`).
 - Ensure `id-token: write` permission is granted.

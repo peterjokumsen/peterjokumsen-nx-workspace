@@ -4,6 +4,14 @@ export default {
   preset: '../../jest.preset.js',
   setupFilesAfterEnv: ['<rootDir>/src/test-setup.ts'],
   coverageDirectory: '../../coverage/ng-libs/md-renderer',
+  coverageThreshold: {
+    global: {
+      branches: 69,
+      functions: 87,
+      lines: 93,
+      statements: 92,
+    },
+  },
   transform: {
     '^.+\\.(ts|mjs|js|html)$': [
       'jest-preset-angular',

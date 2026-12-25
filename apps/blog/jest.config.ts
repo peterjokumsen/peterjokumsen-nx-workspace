@@ -4,6 +4,14 @@ export default {
   preset: '../../jest.preset.js',
   setupFilesAfterEnv: ['<rootDir>/src/test-setup.ts'],
   coverageDirectory: '../../coverage/apps/blog',
+  coverageThreshold: {
+    global: {
+      branches: 73,
+      functions: 64,
+      lines: 94,
+      statements: 90,
+    },
+  },
   transform: {
     '^.+\\.(ts|mjs|js|html)$': [
       'jest-preset-angular',

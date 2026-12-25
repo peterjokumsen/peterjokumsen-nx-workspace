@@ -13,7 +13,7 @@
       "!{projectRoot}/src/test-setup.[jt]s",
       "!{projectRoot}/test-setup.[jt]s"
     ],
-    "sharedGlobals": [],
+    "sharedGlobals": ["{workspaceRoot}/.biceps/**/*"],
     "ci": ["{workspaceRoot}/.github/workflows/*.yml"],
     "codecov": ["{workspaceRoot}/.codecov.yml"]
   },

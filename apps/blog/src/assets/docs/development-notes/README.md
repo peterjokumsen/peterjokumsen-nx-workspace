@@ -64,7 +64,7 @@ To really play around with theming, would like to great a simple standalone proj
 
 Created [ng-playground repository](https://github.com/peterjokumsen/ng-playground). Thinking that I will try and do most of my changes in separate branches. Hopefully next update will be more details on using Angular Material.
 
-## Week 1 - 2/3 - Squirrel!
+## Week 1 - 2/3 - Squirrel
 
 I haven't been able to do anything related to learning about Angular Material theming 🤦🏻😅
 

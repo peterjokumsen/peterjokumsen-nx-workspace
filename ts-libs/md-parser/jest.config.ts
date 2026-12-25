@@ -8,4 +8,12 @@ export default {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/ts-libs/md-parser',
+  coverageThreshold: {
+    global: {
+      branches: 91,
+      functions: 100,
+      lines: 96,
+      statements: 96,
+    },
+  },
 };

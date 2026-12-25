@@ -48,10 +48,10 @@ isDraft,baseRefName,baseRefOid,headRefName,headRefOid,author,commits,files,statu
 - Look for correctness bugs, regressions, missing edge cases/tests,
   security/privacy issues, generated-artifact edits, unrelated lockfile
   changes, gate weakening and documentation drift.
-- Treat existing required checks (`Test & lint 🧪`, `MegaLinter`) as
-  evidence only when observed on the current candidate; SonarCloud is not
-  configured here. Flag missing/unverified evidence rather than assuming
-  green.
+- Treat existing required checks (`Test & lint 🧪`, `Lint 🔎`) as evidence
+  only when observed on the current candidate; SonarCloud automatic analysis is
+  configured but not a required check. Flag missing/unverified evidence rather
+  than assuming green.
 
 ### 3. Report
 

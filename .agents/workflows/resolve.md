@@ -31,9 +31,9 @@ automation workflows to work around access limits.
 ## Rules
 
 - Preserve existing required checks: on `main` they are `Test & lint 🧪` and
-  `MegaLinter`; SonarCloud is not configured here (if an owner-configured Sonar
-  check appears, it is authoritative). Missing/empty/skipped checks are never
-  success.
+  `Lint 🔎`; SonarCloud automatic analysis is configured but not a required
+  check (if an owner-configured Sonar check appears, it is authoritative).
+  Missing/empty/skipped checks are never success.
 - Workspace has no Nx Cloud configuration; do not rely on Cloud-only
   observation. Do not wait for human merges between stack layers.
 - Fix root causes only. Never suppress lint rules, exclude files, reduce

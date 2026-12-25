@@ -169,8 +169,7 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
   `pnpm run build:all`
 - **E2E:** `pnpm run e2e:blog:local` / `pnpm run e2e:bu-jo:local`
   (see project configs for CI variants)
-- **Linting docs/other files:** `pnpm run mega-lint` (MegaLinter) where
-  available
+- **Linting docs/other files:** `pnpm run lint:repo`
 - **Bicep:** `az bicep build --file .biceps/main.bicep` and
   `az bicep lint --file .biceps/main.bicep` when infrastructure files change
 - **Dev servers:** `pnpm run serve:blog`, `pnpm run serve:bb-score`,
@@ -184,8 +183,8 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
 - **Angular conventions:** Follow existing app/library patterns. Use OnPush
   and standalone components. Do not edit generated build output.
 - **Do not edit/commit:** generated/build artifacts (`dist/`, `coverage/`,
-  `.angular/`, `.nx/`), `node_modules/`, `mega-linter-reports/`, `.env` or
-  secrets, or lockfile changes unrelated to a dependency change.
+  `.angular/`, `.nx/`), `node_modules/`, `.env` or secrets, or lockfile changes
+  unrelated to a dependency change.
 - **Dependencies:** Install packages with the package manager (`pnpm add`,
   `pnpm add -D`, `pnpm exec nx add <plugin>`) and commit `package.json` with the
   resulting `pnpm-lock.yaml` change in the same PR. Never hand-edit lock files.
@@ -205,10 +204,10 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
 - **Commits:** Conventional Commits, imperative, max 72 chars.
 - **PR validation & CI:** The implementing agent remains responsible for its
   PR until the required checks on the latest candidate head/base succeed.
-  This repository's current required checks on `main` are `Test & lint 🧪`
-  (`.github/workflows/ci-all.yml`) and `MegaLinter`
-  (`.github/workflows/mega-linter.yml`). SonarCloud is not configured in this
-  repository; if an owner-configured Sonar check appears on a PR, treat it as
+  This repository's current required checks on `main` are `Test & lint 🧪` and
+  `Lint 🔎` (both in `.github/workflows/ci-all.yml`). SonarCloud automatic
+  analysis is configured for this repository but is not currently a required
+  ruleset check; if an owner-configured Sonar check appears on a PR, treat it as
   authoritative and never bypass it. Keep `.github/workflows/` unchanged unless
   the task explicitly asks for workflow changes.
   For a planned stack, implement and locally validate each layer before
