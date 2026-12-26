@@ -1,4 +1,5 @@
 import type { AuthenticatedActor } from './authorization';
+import type { VerifiedIdentity } from './identity';
 import {
   parseAssetId,
   parseCharacterId,
@@ -7,11 +8,13 @@ import {
   parseProgressEventId,
   parseQuestId,
   parseRevisionId,
+  type MemberId,
 } from './ids';
 import {
   FAMILY_QUEST_SCHEMA_VERSION,
   type AssetMetadata,
   type Character,
+  type IdentityProvider,
   type Invitation,
   type Member,
   type ProgressEvent,
@@ -190,6 +193,8 @@ export const SYNTHETIC_INVITATIONS: readonly Invitation[] = [
   {
     id: parseInvitationId('invitation-synthetic-1'),
     recipientLabel: 'new-synthetic-member',
+    recipientIdentityProvider: 'github',
+    recipientIdentitySubject: 'synthetic-new-member',
     role: 'member',
     tokenHash: 'a'.repeat(64),
     issuedByMemberId: memberRobinId,
@@ -198,6 +203,45 @@ export const SYNTHETIC_INVITATIONS: readonly Invitation[] = [
     status: 'pending',
   },
 ];
+
+export const SYNTHETIC_IDENTITIES: readonly {
+  readonly memberId: MemberId;
+  readonly provider: IdentityProvider;
+  readonly subject: string;
+}[] = [
+  {
+    memberId: memberRobinId,
+    provider: 'github',
+    subject: 'synthetic-robin',
+  },
+  {
+    memberId: memberSageId,
+    provider: 'microsoft-entra',
+    subject: 'synthetic-sage',
+  },
+  {
+    memberId: memberRowanId,
+    provider: 'github',
+    subject: 'synthetic-rowan',
+  },
+  {
+    memberId: memberCaseyId,
+    provider: 'github',
+    subject: 'synthetic-casey',
+  },
+];
+
+export const SYNTHETIC_IDENTITIES_BY_MEMBER: Readonly<
+  Record<MemberId, VerifiedIdentity>
+> = {
+  [memberRobinId]: { provider: 'github', subject: 'synthetic-robin' },
+  [memberSageId]: {
+    provider: 'microsoft-entra',
+    subject: 'synthetic-sage',
+  },
+  [memberRowanId]: { provider: 'github', subject: 'synthetic-rowan' },
+  [memberCaseyId]: { provider: 'github', subject: 'synthetic-casey' },
+};
 
 export const SYNTHETIC_ASSETS: readonly AssetMetadata[] = [
   {

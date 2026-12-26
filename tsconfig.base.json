@@ -38,6 +38,9 @@
       ],
       "@peterjokumsen/family-quest/domain": [
         "ts-libs/family-quest-domain/src/index.ts"
+      ],
+      "@peterjokumsen/family-quest/api": [
+        "ts-libs/family-quest-api/src/index.ts"
       ]
     },
     "strict": false,

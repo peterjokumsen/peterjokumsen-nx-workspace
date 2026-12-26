@@ -52,10 +52,12 @@ silently enabled.
   (`started | completed | disputed | dispute-resolved | reopened`), actor,
   occurredAt and optional note/reason. **QuestRevision:** immutable full quest
   snapshot for each revision, actor, recordedAt, action and schema version.
-- **Invitation metadata:** recipient label, role, SHA-256 token hash (never a
-  raw token), issuer, issue/expiry timestamps and status
-  (`pending | accepted | revoked`), optional acceptor/revocation timestamp.
-  Invitation token exchange and claim flow belong to #249.
+- **Invitation metadata:** recipient label, recipient identity provider/subject
+  binding, role, SHA-256 token hash (never a raw token), issuer, issue/expiry
+  timestamps and status (`pending | accepted | revoked`), optional
+  acceptor/revocation timestamp. Invitation token exchange, claim and revocation
+  lifecycle live in #249 (`ts-libs/family-quest-api`); see
+  [identity-api.md](identity-api.md).
 - **Asset metadata:** private visibility only, owner, optional quest, kind
   (`image`), media type, positive byte size, SHA-256 checksum, provider-neutral
   `storageProvider` (`google-drive | synthetic`) and opaque `storageKey`.
@@ -142,7 +144,9 @@ Typed errors serialize through `toApiError()` / `toApiError(error)`:
 (three quests spanning open/in-progress/completed, two equal admins, active
 members, synthetic characters/invitation/asset, initial revisions and progress
 events). It implements the provider-neutral `FamilyQuestRepository` reads,
-`transitionQuest` and admin-only `createInvitation`. Contract tests exercise
+`transitionQuest`, admin-only `createInvitation`/`revokeInvitation`,
+identity binding resolution and idempotent recipient-bound `claimInvitation`.
+Contract tests exercise
 real transition rules, invalid transitions, stale revisions, retry idempotency
 and authorization without claiming provider transaction semantics. No live
 Google credentials, private family data or network calls are present.

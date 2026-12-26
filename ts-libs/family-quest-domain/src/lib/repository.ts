@@ -1,8 +1,10 @@
 import type { AuthenticatedActor } from './authorization';
-import type { IdempotencyKey, QuestId } from './ids';
+import type { VerifiedIdentity } from './identity';
+import type { IdempotencyKey, InvitationId, MemberId, QuestId } from './ids';
 import type {
   AssetMetadata,
   Character,
+  IdentityProvider,
   Invitation,
   IsoDateTime,
   Member,
@@ -29,9 +31,29 @@ export interface QuestMutationResult {
 export interface CreateInvitationInput {
   readonly idempotencyKey: IdempotencyKey;
   readonly recipientLabel: string;
+  readonly recipientIdentityProvider: IdentityProvider;
+  readonly recipientIdentitySubject: string;
   readonly role: MemberRole;
   readonly tokenHash: string;
   readonly expiresAt: IsoDateTime;
+}
+
+export interface RevokeInvitationInput {
+  readonly invitationId: InvitationId;
+  readonly idempotencyKey: IdempotencyKey;
+}
+
+export interface ClaimInvitationInput {
+  readonly invitationId: InvitationId;
+  readonly idempotencyKey: IdempotencyKey;
+  readonly tokenHash: string;
+  readonly memberId: MemberId;
+  readonly displayName: string;
+}
+
+export interface ClaimInvitationResult {
+  readonly invitation: Invitation;
+  readonly member: Member;
 }
 
 export interface FamilyQuestRepository {
@@ -52,6 +74,15 @@ export interface FamilyQuestRepository {
     actor: AuthenticatedActor,
     input: CreateInvitationInput,
   ): Promise<Invitation>;
+  revokeInvitation(
+    actor: AuthenticatedActor,
+    input: RevokeInvitationInput,
+  ): Promise<Invitation>;
+  claimInvitation(
+    identity: VerifiedIdentity,
+    input: ClaimInvitationInput,
+  ): Promise<ClaimInvitationResult>;
+  resolveMemberByIdentity(identity: VerifiedIdentity): Promise<Member | null>;
   listAssets(actor: AuthenticatedActor): Promise<readonly AssetMetadata[]>;
   transitionQuest(
     actor: AuthenticatedActor,

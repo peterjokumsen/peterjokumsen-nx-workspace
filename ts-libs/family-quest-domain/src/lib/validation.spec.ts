@@ -28,6 +28,7 @@ import {
   assertValidQuestRevision,
   assertValidQuestTransitionRequest,
   parseIsoDateTime,
+  validateIdentity,
 } from './validation';
 
 const T4 = parseIsoDateTime('2026-01-05T00:00:00.000Z', 'test');
@@ -531,6 +532,18 @@ describe('model validation', () => {
       }),
     );
     expectInvalid(() =>
+      assertValidInvitation({
+        ...SYNTHETIC_INVITATIONS[0],
+        recipientIdentityProvider: 'other',
+      }),
+    );
+    expectInvalid(() =>
+      assertValidInvitation({
+        ...SYNTHETIC_INVITATIONS[0],
+        recipientIdentitySubject: '',
+      }),
+    );
+    expectInvalid(() =>
       assertValidInvitation({ ...SYNTHETIC_INVITATIONS[0], role: 'owner' }),
     );
     expectInvalid(() =>
@@ -770,6 +783,29 @@ describe('model validation', () => {
         reason: 'resolved',
         outcome: 'invalid',
       }),
+    );
+  });
+
+  it('validates verified identity provider and subject', () => {
+    expect(
+      validateIdentity({ provider: 'github', subject: 'synthetic-user' }),
+    ).toEqual({ provider: 'github', subject: 'synthetic-user' });
+    expect(
+      validateIdentity({
+        provider: 'microsoft-entra',
+        subject: 'synthetic-entra-user',
+      }),
+    ).toEqual({
+      provider: 'microsoft-entra',
+      subject: 'synthetic-entra-user',
+    });
+    expectInvalid(() => validateIdentity(null));
+    expectInvalid(() =>
+      validateIdentity({ provider: 'google', subject: 'synthetic-user' }),
+    );
+    expectInvalid(() => validateIdentity({ provider: 'github', subject: ' ' }));
+    expectInvalid(() =>
+      validateIdentity({ provider: 'github', subject: 'a'.repeat(161) }),
     );
   });
 });
