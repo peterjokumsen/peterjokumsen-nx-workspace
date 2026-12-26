@@ -14,6 +14,8 @@ param appInsightsInstrumentationKey string
 @description('Application Insights connection string')
 @secure()
 param appInsightsConnectionString string
+@description('Whether Azure Static Web Apps built-in staging environments are enabled. Disable for production Family Quest resources.')
+param stagingEnvironmentPolicy string = 'Enabled'
 
 var tagsWithHiddenLinks = union({
   'hidden-link: /app-insights-resource-id': appInsightsId
@@ -33,7 +35,7 @@ resource staticWebApp 'Microsoft.Web/staticSites@2022-09-01' = {
     repositoryUrl: 'https://github.com/peterjokumsen/peterjokumsen-nx-workspace'
     branch: branch
     provider: 'GitHub'
-    stagingEnvironmentPolicy: 'Enabled'
+    stagingEnvironmentPolicy: stagingEnvironmentPolicy
     allowConfigFileUpdates: true
     buildProperties: {
       skipGithubActionWorkflowGeneration: true
