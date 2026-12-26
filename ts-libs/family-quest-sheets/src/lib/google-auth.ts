@@ -46,7 +46,8 @@ export function resolveGoogleServiceAccountJson(
   return {
     clientEmail,
     privateKey,
-    projectId: typeof obj['project_id'] === 'string' ? obj['project_id'] : undefined,
+    projectId:
+      typeof obj['project_id'] === 'string' ? obj['project_id'] : undefined,
   };
 }
 
@@ -68,7 +69,9 @@ export function signServiceAccountJwt(
   audience = 'https://oauth2.googleapis.com/token',
 ): string {
   const now = Math.floor(Date.now() / 1000);
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const header = Buffer.from(
+    JSON.stringify({ alg: 'RS256', typ: 'JWT' }),
+  ).toString('base64url');
   const claims = Buffer.from(
     JSON.stringify({
       iss: account.clientEmail,
