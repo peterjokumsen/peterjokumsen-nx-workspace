@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { appendFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { parseFlags, runCliMain } from './ci/cli-args.mjs';
 
 export const FAMILY_QUEST_APP = 'family-quest';
 // Retained as documented Free-plan headroom; live previews remain disabled by
@@ -101,26 +101,6 @@ export function evaluateDeploymentReadiness({
   };
 }
 
-function parseArguments(argv) {
-  const [mode, ...rest] = argv;
-  if (!mode) {
-    throw new Error('A mode is required.');
-  }
-  const options = { mode };
-  for (let index = 0; index < rest.length; index += 2) {
-    const flag = rest[index];
-    const value = rest[index + 1];
-    if (!flag?.startsWith('--') || value === undefined) {
-      throw new Error(`Invalid or incomplete argument: ${flag ?? '(missing)'}`);
-    }
-    const key = flag
-      .slice(2)
-      .replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
-    options[key] = value;
-  }
-  return options;
-}
-
 function yesNo(value) {
   return value ? 'Yes' : 'No';
 }
@@ -136,7 +116,11 @@ function writeGithubOutput(outputPath, entries) {
 }
 
 function runCli(argv) {
-  const options = parseArguments(argv);
+  const [mode, ...rest] = argv;
+  if (!mode) {
+    throw new Error('A mode is required.');
+  }
+  const options = { ...parseFlags(rest), mode };
   let result;
   let entries;
   switch (options.mode) {
@@ -186,11 +170,4 @@ function runCli(argv) {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try {
-    runCli(process.argv.slice(2));
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
-}
+runCliMain(import.meta.url, runCli);

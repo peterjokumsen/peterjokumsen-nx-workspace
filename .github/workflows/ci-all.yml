@@ -1,5 +1,6 @@
 name: '[🧪] all'
-# Workflow to test, lint, and check coverage for applications and libraries
+# Workflow to test, lint, check coverage and publish the versioned CI manifest.
+# CD consumes the manifest from a successful run of this workflow.
 on:
   push:
     branches:
@@ -17,7 +18,7 @@ permissions:
   contents: read
 
 jobs:
-  # repo-wide lint checks
+  # repo-wide lint checks (seven independent checks)
   lint:
     runs-on: ubuntu-latest
     name: 'Repository checks 🔎'
@@ -29,14 +30,17 @@ jobs:
       GITLEAKS_VERSION: '8.30.1'
     steps:
       - name: 'Checkout 📥'
+        id: checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
       - name: 'Install dependencies 📦'
+        id: install_deps
         uses: ./.github/actions/install-deps
 
       - name: 'Install lint tools 🧰'
+        id: install_tools
         shell: bash
         run: |
           set -euo pipefail
@@ -93,13 +97,15 @@ jobs:
         run: pnpm run lint:secrets
 
       - name: 'Aggregate repository check results 📊'
-        if: always()
+        if: always() && !cancelled()
         shell: bash
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          INSTALL_DEPS: ${{ steps.install_deps.outcome }}
+          INSTALL_TOOLS: ${{ steps.install_tools.outcome }}
           MARKDOWN: ${{ steps.markdown.outcome }}
           SPELL: ${{ steps.spell.outcome }}
           COPY_PASTE: ${{ steps.copy_paste.outcome }}
-
           SHELL: ${{ steps.shell.outcome }}
           ACTIONS: ${{ steps.actions.outcome }}
           YAML: ${{ steps.yaml.outcome }}
@@ -107,40 +113,132 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          for pair in "checkout:$CHECKOUT" "install_deps:$INSTALL_DEPS" "install_tools:$INSTALL_TOOLS"; do
+            name="${pair%%:*}"
+            outcome="${pair#*:}"
+            if [ "$outcome" != "success" ]; then
+              failed=1
+              echo "::error title=Repository check setup failed::${name} ended with ${outcome}."
+            fi
+          done
+
+          {
+            echo "### Repository checks 🔎"
+            echo ""
+            echo "No secret-scan details are copied into this summary; inspect the step log for redacted diagnostics."
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           for pair in "markdown:$MARKDOWN" "spell:$SPELL" "copy-paste:$COPY_PASTE" "shell:$SHELL" "actions:$ACTIONS" "yaml:$YAML" "secrets:$SECRETS"; do
             name="${pair%%:*}"
             outcome="${pair#*:}"
+            echo "| ${name} | ${outcome} |" >> "$GITHUB_STEP_SUMMARY"
             echo "::notice::${name}=${outcome}"
             if [ "$outcome" != "success" ]; then
               failed=1
-              echo "::error::Repository check '${name}' failed (${outcome})."
+              echo "::error title=Repository check failed::${name} ended with ${outcome}. Inspect the '${name}' step log for file/line diagnostics."
             fi
           done
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
 
-  # lint and test all affected
-  test_and_lint:
-    if: github.event.action != 'closed'
+  # Calculate the affected project scope exactly once for checks, E2E and manifest.
+  prepare_affected:
     runs-on: ubuntu-latest
-    name: 'Nx project checks 🧪'
+    name: 'Compute affected scope 🧭'
+    permissions:
+      contents: read
+    outputs:
+      affected_projects: ${{ steps.resolve.outputs.affected_projects }}
+      deployable_candidates: ${{ steps.resolve.outputs.deployable_candidates }}
+      ci_e2e_projects: ${{ steps.resolve.outputs.ci_e2e_projects }}
+      infrastructure_changed: ${{ steps.resolve.outputs.infrastructure_changed }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
     steps:
       - name: 'Checkout 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
-      - name: 'Fetch main branch 🌿'
-        run: |
-          git rev-parse --verify main || (git remote set-branches origin main && git fetch --depth 1 origin main && git branch main origin/main)
-
       - name: 'Install dependencies 📦'
         uses: ./.github/actions/install-deps
 
-      - name: 'Set SHAs 📝'
-        id: set_base
-        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
+      - name: 'Resolve exact base and head SHAs 📝'
+        id: shas
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CHECKOUT_SHA: ${{ github.sha }}
+          CHECKOUT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+            ref="refs/pull/${PR_NUMBER}/merge"
+            branch="$PR_HEAD_REF"
+          else
+            base="$PUSH_BEFORE"
+            head="$CHECKOUT_SHA"
+            ref="$CHECKOUT_REF"
+            branch="main"
+          fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null && [ "$EVENT_NAME" = "push" ]; then
+            base=$(git rev-parse "${head}^")
+          fi
+          git cat-file -e "${base}^{commit}"
+          git cat-file -e "${head}^{commit}"
+          {
+            echo "base_sha=$base"
+            echo "head_sha=$head"
+            echo "ref=$ref"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 'Discover affected projects once 🧭'
+        id: resolve
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.shas.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.shas.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          # Discovery errors must fail closed; never redirect stderr or add `|| true`.
+          pnpm exec nx show projects --affected --base="$BASE_SHA" --head="$HEAD_SHA" > "$RUNNER_TEMP/affected.txt"
+          pnpm exec nx show projects --with-target ci-e2e > "$RUNNER_TEMP/ci-e2e-targets.txt"
+          node scripts/ci/affected-manifest.mjs prepare \
+            --affected-file "$RUNNER_TEMP/affected.txt" \
+            --ci-e2e-file "$RUNNER_TEMP/ci-e2e-targets.txt" \
+            --workspace-root "$GITHUB_WORKSPACE" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
+  # lint and test affected
+  test_and_lint:
+    needs: prepare_affected
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    name: 'Nx project checks 🧪'
+    env:
+      NX_OUTPUT_STYLE: static
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
 
       - name: 'Check formatting 📐'
         run: pnpm exec nx format:check
@@ -148,15 +246,27 @@ jobs:
       - name: 'Lint, Test affected 🧪'
         if: github.event_name != 'push'
         shell: bash
-        run: |
-          echo "::group::nx affected -t lint test --configuration=ci"
-          NX_OUTPUT_STYLE=static pnpm exec nx affected -t lint test --configuration=ci
-          echo "::endgroup::"
         env:
+          AFFECTED_PROJECTS: ${{ needs.prepare_affected.outputs.affected_projects }}
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          projects=$(node -e 'for (const p of JSON.parse(process.env.AFFECTED_PROJECTS)) console.log(p)' | paste -sd, -)
+          {
+            echo "### Nx project checks 🧪"
+            echo ""
+            echo "- Affected projects: ${projects:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$projects" ]; then
+            echo "No affected Nx projects; skipping affected lint/test."
+            exit 0
+          fi
+          echo "::group::nx run-many -t lint test --projects=$projects --configuration=ci"
+          pnpm exec nx run-many -t lint test --projects="$projects" --configuration=ci --parallel=5
+          echo "::endgroup::"
 
       - name: 'Lint, Test all 🧪'
-        run: NX_OUTPUT_STYLE=static pnpm exec nx run-many -t lint test --configuration=ci
+        run: pnpm exec nx run-many -t lint test --configuration=ci
         if: github.event_name == 'push'
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
@@ -164,18 +274,24 @@ jobs:
       - name: 'E2E affected (opt-in) 🎭'
         if: github.event_name != 'push'
         shell: bash
+        env:
+          CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects }}
+          NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          e2e_projects=$(pnpm exec nx show projects --affected -t e2e 2>/dev/null || true)
-          if [ -z "$e2e_projects" ]; then
-            echo "No affected E2E projects."
+          # Only projects explicitly opting in via a ci-e2e target run in CI.
+          node -e 'for (const p of JSON.parse(process.env.CI_E2E_PROJECTS)) console.log(p)' > "$RUNNER_TEMP/ci-e2e.txt"
+          mapfile -t e2e_projects < "$RUNNER_TEMP/ci-e2e.txt"
+          if [ "${#e2e_projects[@]}" -eq 0 ]; then
+            echo "No affected CI opt-in E2E projects." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          for p in $e2e_projects; do
-            NX_OUTPUT_STYLE=static pnpm exec nx run "$p:e2e" || exit 1
+          echo "- CI opt-in E2E projects: ${e2e_projects[*]}" >> "$GITHUB_STEP_SUMMARY"
+          for p in "${e2e_projects[@]}"; do
+            echo "::group::nx run $p:ci-e2e"
+            pnpm exec nx run "$p:ci-e2e"
+            echo "::endgroup::"
           done
-        env:
-          NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
       - name: 'Publish coverage 📊'
         if: github.event_name == 'push'
@@ -184,3 +300,70 @@ jobs:
           directory: coverage
           verbose: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  # Publish only after every required check succeeded, tied to this exact run.
+  publish_manifest:
+    needs: [lint, test_and_lint, prepare_affected]
+    if: success()
+    runs-on: ubuntu-latest
+    name: 'Publish CI manifest 📦'
+    permissions:
+      contents: read
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 'Create versioned manifest 📝'
+        shell: bash
+        env:
+          BASE_SHA: ${{ needs.prepare_affected.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.prepare_affected.outputs.head_sha }}
+          AFFECTED_PROJECTS: ${{ needs.prepare_affected.outputs.affected_projects }}
+          DEPLOYABLE_PROJECTS: ${{ needs.prepare_affected.outputs.deployable_candidates }}
+          INFRASTRUCTURE_CHANGED: ${{ needs.prepare_affected.outputs.infrastructure_changed }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || 'main' }}
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            extra_args=(--pr-number "$PR_NUMBER" --pr-base-ref "$PR_BASE_REF" --pr-head-ref "$PR_HEAD_REF")
+          fi
+          node scripts/ci/affected-manifest.mjs create \
+            --output "$RUNNER_TEMP/ci-affected-manifest.json" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --branch "$BRANCH" \
+            --affected-projects "$AFFECTED_PROJECTS" \
+            --deployable-projects "$DEPLOYABLE_PROJECTS" \
+            --infrastructure-changed "$INFRASTRUCTURE_CHANGED" \
+            "${extra_args[@]}"
+
+      - name: 'Upload CI manifest 📤'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-affected-manifest
+          path: ${{ runner.temp }}/ci-affected-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: 'Summarize manifest 📊'
+        shell: bash
+        env:
+          AFFECTED_PROJECTS: ${{ needs.prepare_affected.outputs.affected_projects }}
+          DEPLOYABLE_PROJECTS: ${{ needs.prepare_affected.outputs.deployable_candidates }}
+        run: |
+          {
+            echo "### CI manifest published 📦"
+            echo ""
+            echo "- Run: ${{ github.run_id }} / attempt ${{ github.run_attempt }}"
+            echo "- Commit: ${{ github.sha }}"
+            echo "- Affected projects: ${AFFECTED_PROJECTS}"
+            echo "- Deployable candidates: ${DEPLOYABLE_PROJECTS}"
+          } >> "$GITHUB_STEP_SUMMARY"

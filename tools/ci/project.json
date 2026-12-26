@@ -1,0 +1,26 @@
+{
+  "name": "ci-contracts",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "root": "tools/ci",
+  "sourceRoot": "tools/ci",
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/**/*",
+        "{workspaceRoot}/scripts/**/*",
+        "{workspaceRoot}/.biceps/**/*",
+        "{workspaceRoot}/.github/workflows/**/*",
+        "{workspaceRoot}/apps/*/project.json",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/nx.json"
+      ],
+      "options": {
+        "cwd": "{workspaceRoot}",
+        "command": "pnpm run test:ci-contracts"
+      }
+    }
+  }
+}
