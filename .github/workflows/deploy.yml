@@ -285,10 +285,20 @@ jobs:
           if [ "${APP}" = "family-quest" ]; then
             deploy_path="dist/swa/family-quest"
           fi
-          pnpm exec swa deploy "./${deploy_path}" \
-            --deployment-token "${{ steps.swa_token.outputs.api_key }}" \
-            --env "$deploy_env" \
-            --swa-config-location "./${deploy_path}"
+          # Retry swa deploy to absorb transient ETXTBSY/Ultracache (401) failures
+          # observed on runner images (see docs/deployment/swa-deployment.md).
+          for attempt in 1 2 3; do
+            if pnpm exec swa deploy "./${deploy_path}" \
+              --deployment-token "${{ steps.swa_token.outputs.api_key }}" \
+              --env "$deploy_env" \
+              --swa-config-location "./${deploy_path}"; then
+              exit 0
+            fi
+            echo "swa deploy attempt $attempt failed; retrying after 10s" >&2
+            sleep 10
+          done
+          echo "swa deploy failed after 3 attempts" >&2
+          exit 1
 
       - name: 'Get deployment URL & wait 🌐'
         id: deployment_url
@@ -309,6 +319,10 @@ jobs:
               --resource-group "${app}-swa-rg" \
               --environment-name "${{ github.event.pull_request.number }}" \
               --query "properties.hostname || hostname" \
+              --output tsv 2>/dev/null || az staticwebapp show \
+              --name "${app}-static-web-app" \
+              --resource-group "${app}-swa-rg" \
+              --query "properties.defaultHostname || defaultHostname" \
               --output tsv)
           fi
           url="https://${hostname}"
