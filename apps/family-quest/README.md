@@ -36,19 +36,28 @@ pnpm run test:family-quest-deploy
 
 - `apps/family-quest` — standalone Angular application shell, lazy routes,
   Material theme and service-worker registration.
-- `ng-libs/family-quest/feature-shell` — responsive Material toolbar/navigation
-  shell and local home view.
+- `ng-libs/family-quest/feature-shell` — responsive Material shell/navigation,
+  Home overview, Guild roster with validated synthetic profile editing,
+  Settings with accessible light/dark/system themes and independent RPG/
+  cartoon/pixel artwork-style preferences. Display preferences persist only
+  non-sensitive theme/style choices in browser localStorage with bundled
+  neutral fallbacks; private family data is never stored client-side.
 - `ng-libs/family-quest/data-access` — provider-neutral
   `FAMILY_QUEST_REPOSITORY` injection-token seam and deterministic
   `SyntheticQuestRepository` (synthetic data only).
 - `ng-libs/family-quest/feature-quests` — lazy-loaded sample quests view
   consuming the data-access seam.
-- `e2e/` + `playwright.config.mts` — Playwright mobile smoke journey configured
-  as the `e2e` target of the `family-quest` project.
+- `e2e/` + `playwright.config.mts` — Playwright mobile journey covering
+  Home/Quests/Guild/Settings navigation, profile editing, independent theme and
+  artwork-style options, persistence across reload, focus/touch-target
+  accessibility checks and no dead Journal route; configured as the `e2e`
+  target of the `family-quest` project.
 
 Future domain contracts, authentication and real persistence replace only the
 repository implementation behind the injection token; UI tests and the local
-vertical slice continue to use deterministic synthetic fixtures.
+vertical slice continue to use deterministic synthetic fixtures. Guild profile
+updates validate the actor, payload, revision/conflict and idempotency through
+the focused data-access port without mutating fixtures directly.
 
 ## Deployment and CI
 

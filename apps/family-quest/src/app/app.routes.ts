@@ -27,6 +27,20 @@ export const appRoutes: Route[] = [
             (m) => m.FamilyQuestQuestsComponent,
           ),
       },
+      {
+        path: 'guild',
+        loadComponent: () =>
+          import('@peterjokumsen/family-quest/feature-shell').then(
+            (m) => m.FamilyQuestGuildComponent,
+          ),
+      },
+      {
+        path: 'settings',
+        loadComponent: () =>
+          import('@peterjokumsen/family-quest/feature-shell').then(
+            (m) => m.FamilyQuestSettingsComponent,
+          ),
+      },
     ],
   },
   {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test('mobile smoke: navigates between home and synthetic quests', async ({
+test('mobile journey: responsive navigation, guild profile edit and accessible preferences', async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -13,10 +13,25 @@ test('mobile smoke: navigates between home and synthetic quests', async ({
   await expect(
     page.getByRole('heading', { name: 'Cozy adventures for the whole guild' }),
   ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Active quests' }),
+  ).toBeVisible();
 
-  await page.getByRole('link', { name: 'Quests', exact: true }).click();
+  const primaryNav = page.getByRole('navigation', { name: 'Primary' });
+  for (const label of ['Home', 'Quests', 'Guild', 'Settings']) {
+    await expect(
+      primaryNav.getByRole('link', { name: label, exact: true }),
+    ).toBeVisible();
+  }
+  await expect(page.getByRole('link', { name: /journal/i })).toHaveCount(0);
+
+  // Mobile touch targets meet the 44px minimum.
+  const navLink = primaryNav.getByRole('link', { name: 'Quests', exact: true });
+  const navBox = await navLink.boundingBox();
+  expect(navBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+  await navLink.click();
   await expect(page).toHaveURL(/\/quests$/);
-
   // Direct route reload exercises SPA fallback for the deployed static shell.
   await page.reload();
   await expect(page).toHaveURL(/\/quests$/);
@@ -28,9 +43,89 @@ test('mobile smoke: navigates between home and synthetic quests', async ({
   ).toBeVisible();
   await expect(page.getByText('Open', { exact: true })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await primaryNav.getByRole('link', { name: 'Guild', exact: true }).click();
+  await expect(page).toHaveURL(/\/guild$/);
+  await expect(
+    page.getByRole('heading', { name: 'Guild', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Robin' })).toBeVisible();
+  await expect(
+    page.getByText('Character: Luna (Lantern Keeper)'),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit profile' }).click();
+  await page.getByLabel('Display name').fill('Robin E2E');
+  await page.getByLabel('Guild title').fill('Story Guide');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByRole('status')).toContainText('Profile saved.');
+  await expect(page.getByRole('heading', { name: 'Robin E2E' })).toBeVisible();
+  await expect(page.getByText('Story Guide')).toBeVisible();
+
+  await primaryNav.getByRole('link', { name: 'Settings', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(
+    page.getByRole('heading', { name: 'Settings', exact: true }),
+  ).toBeVisible();
+
+  const themeRadios = page.getByRole('radio', { name: 'Dark' });
+  await page.getByRole('radio', { name: 'Dark', exact: true }).check();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('radio', { name: 'Light', exact: true }).check();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  // Artwork style changes independently from the selected theme.
+  for (const [label, value] of [
+    ['RPG', 'rpg'],
+    ['Cartoon', 'cartoon'],
+    ['Pixel', 'pixel'],
+  ] as const) {
+    await page.getByRole('radio', { name: new RegExp(label) }).check();
+    await expect(page.locator('html')).toHaveAttribute('data-art-style', value);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  }
+  expect(themeRadios).toBeDefined();
+
+  // Preferences persist locally across reloads; no private data involved.
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-art-style', 'pixel');
+  await expect(
+    page.getByRole('radio', { name: 'Light', exact: true }),
+  ).toBeChecked();
+  await expect(page.getByRole('radio', { name: /Pixel/ })).toBeChecked();
+
+  // No dead Journal route: unknown paths resolve back to the home view.
+  await page.goto('/journal');
+  await expect(page).toHaveURL(/\/home$/);
   await expect(
     page.getByRole('heading', { name: 'Cozy adventures for the whole guild' }),
   ).toBeVisible();
+
   expect(pageErrors).toEqual([]);
+});
+
+test.describe('desktop responsiveness', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('desktop layout keeps navigation and views within the viewport', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    for (const [path, heading] of [
+      ['/home', 'Cozy adventures for the whole guild'],
+      ['/quests', 'Sample quests'],
+      ['/guild', 'Guild'],
+      ['/settings', 'Settings'],
+    ] as const) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+      const viewportFits = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      );
+      expect(viewportFits).toBe(true);
+    }
+    expect(pageErrors).toEqual([]);
+  });
 });

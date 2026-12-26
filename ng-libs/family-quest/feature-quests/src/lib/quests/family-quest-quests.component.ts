@@ -55,6 +55,16 @@ import {
     }
 
     h1,
+    h2 {
+      font-family: var(--fq-font-display, inherit);
+      letter-spacing: var(--fq-title-spacing, normal);
+    }
+
+    mat-card {
+      border-radius: var(--fq-radius, 12px);
+    }
+
+    h1,
     h2,
     p {
       margin-top: 0;
