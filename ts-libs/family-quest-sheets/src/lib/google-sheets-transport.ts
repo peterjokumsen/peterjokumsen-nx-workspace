@@ -42,14 +42,15 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
 
   private async request(path: string, init?: RequestInit): Promise<Response> {
     const token = await this.accessTokenFactory();
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    if (init?.headers) {
+      Object.assign(headers, init.headers);
+    }
     const response = await this.fetchImpl(
       `https://sheets.googleapis.com/v4/spreadsheets${path}`,
       {
         ...init,
-        headers: {
-          ...(init?.headers ?? {}),
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
       },
     );
     if (!response.ok) {

@@ -26,7 +26,7 @@ export class GoogleDriveHttpTransport implements GoogleDriveTransport {
         throw new Error('Google Drive access token factory not configured');
       };
     }
-    void options.environment;
+    // environment retained for future account resolution
   }
 
   private async request(path: string): Promise<Response> {

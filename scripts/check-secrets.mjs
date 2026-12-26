@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 const patterns = [
   /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/,
@@ -8,7 +8,7 @@ const patterns = [
 
 let staged = '';
 try {
-  staged = execSync('git diff --cached --name-only', { encoding: 'utf8' });
+  staged = execFileSync('git', ['diff', '--cached', '--name-only'], { encoding: 'utf8' });
 } catch {
   process.exit(0);
 }
