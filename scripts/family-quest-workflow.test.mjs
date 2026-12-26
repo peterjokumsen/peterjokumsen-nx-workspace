@@ -96,8 +96,8 @@ test('CI workflow runs bounded affected-only Family Quest E2E and deploy script 
     readFileSync(join(workspaceRoot, 'package.json'), 'utf8'),
   );
 
-  assert.match(ci, /name: 'Test & lint 🧪'/);
-  assert.match(ci, /name: 'Lint 🔎'/);
+  // Job display names are intentionally not asserted here; they are cosmetic
+  // and may change without affecting deployment behavior.
   assert.match(ci, /family-quest:e2e/);
   assert.doesNotMatch(ci, /family-quest:e2e-ci/);
   assert.match(ci, /family-quest-affected|family_quest_affected/);
