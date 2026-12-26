@@ -27,12 +27,11 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
       this.accessTokenFactory = options.accessTokenFactory;
     } else {
       const account = readGoogleServiceAccountFromEnv(options.environment);
+      const fetchImpl = this.fetchImpl;
       this.accessTokenFactory = async () => {
-        // Minimal JWT exchange is intentionally not implemented offline; real
-        // token exchange requires a crypto/JWT dependency. Tests inject a
-        // factory. Production wiring must provide one.
-        void account;
-        throw new SheetsTransportError('Google access token factory not configured', 500);
+        const { signServiceAccountJwt, exchangeServiceAccountToken } = await import('./google-auth');
+        const jwt = signServiceAccountJwt(account, 'https://www.googleapis.com/auth/spreadsheets');
+        return exchangeServiceAccountToken(jwt, fetchImpl);
       };
     }
   }
