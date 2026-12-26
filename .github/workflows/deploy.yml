@@ -319,6 +319,10 @@ jobs:
               --resource-group "${app}-swa-rg" \
               --environment-name "${{ github.event.pull_request.number }}" \
               --query "properties.hostname || hostname" \
+              --output tsv 2>/dev/null || az staticwebapp show \
+              --name "${app}-static-web-app" \
+              --resource-group "${app}-swa-rg" \
+              --query "properties.defaultHostname || defaultHostname" \
               --output tsv)
           fi
           url="https://${hostname}"
