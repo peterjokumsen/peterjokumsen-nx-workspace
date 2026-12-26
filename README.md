@@ -1,7 +1,6 @@
 # PeterJokumsen `Nx` Workspace
 
 [![[🧪] all](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml)
-[![codecov](https://codecov.io/gh/peterjokumsen/peterjokumsen-nx-workspace/graph/badge.svg?token=0QX0KNI1R4)](https://codecov.io/gh/peterjokumsen/peterjokumsen-nx-workspace)
 [![[🚀] deploy](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml)
 
 This repository is meant as a playground of sorts, that I've created as a collection of applications and libraries, to play around with theories.
@@ -189,11 +188,5 @@ pnpm run swa:blog
 ```bash
 pnpm run swa:bu-jo
 ```
-
-## Code coverage
-
-Sunburst graph of code coverage for the workspace:
-
-![codecov coverage graph](https://codecov.io/gh/peterjokumsen/peterjokumsen-nx-workspace/graphs/sunburst.svg?token=0QX0KNI1R4)
 
 <a href="https://nx.dev" target="_blank" rel="noreferrer"><img alt="Nx logo" src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a> ✨ **This workspace has been generated using [Nx, Smart Monorepos · Fast CI.](https://nx.dev)** ✨

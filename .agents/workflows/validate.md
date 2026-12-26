@@ -77,5 +77,5 @@ argument instead of running a misleading partial check.
 - List checks not run and why (missing dependencies/tools, out-of-scope
   E2E, etc.).
 - Explicitly state that local checks do not verify remote required checks
-  (`Test & lint 🧪`, `Lint 🔎` on the latest PR candidate) or authorize
+  (`Nx project checks 🧪`, `Repository checks 🔎` on the latest PR candidate) or authorize
   merge.

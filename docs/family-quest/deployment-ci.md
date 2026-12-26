@@ -14,10 +14,10 @@ not live readiness evidence.
 
 ## Workflow integration and fail-closed boundary
 
-- Existing `.github/workflows/deploy.yml` retains its automatic build/preview/
-  deploy and preview-cleanup matrices for `blog`, `bb-score` and
-  `bullet-journal` only. Required check names remain `Test & lint 🧪` and
-  `Lint 🔎`.
+- Existing `.github/workflows/deploy.yml` now runs CD only after a successful
+  CI run and consumes the versioned affected-project manifest. Preview cleanup
+  remains independently triggered on pull request close. Required check names
+  are `Nx project checks 🧪` and `Repository checks 🔎`.
 - **Family Quest static artifact validation:** `validate_family_quest` has
   `contents: read` only, no `id-token: write`, no Azure login and no secrets.
   It builds `staging` on pull requests or `production` on `main` pushes and
@@ -108,7 +108,8 @@ not live readiness evidence.
 
 ## CI integration
 
-- `ci-all.yml` keeps `Lint 🔎` and `Test & lint 🧪` names. `test_and_lint` runs
+- `ci-all.yml` keeps `Repository checks 🔎` and `Nx project checks 🧪` names.
+  `test_and_lint` runs
   `pnpm run test:family-quest-deploy` and, only when `family-quest` is affected,
   verifies the preinstalled system Chrome (`google-chrome --version`) and runs
   `pnpm exec nx run family-quest:e2e`.

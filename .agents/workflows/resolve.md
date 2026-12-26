@@ -30,8 +30,8 @@ automation workflows to work around access limits.
 
 ## Rules
 
-- Preserve existing required checks: on `main` they are `Test & lint 🧪` and
-  `Lint 🔎`; SonarCloud automatic analysis is configured but not a required
+- Preserve existing required checks: on `main` they are `Nx project checks 🧪`
+  and `Repository checks 🔎`; SonarCloud automatic analysis is configured but not a required
   check (if an owner-configured Sonar check appears, it is authoritative).
   Missing/empty/skipped checks are never success.
 - Workspace has no Nx Cloud configuration; do not rely on Cloud-only
