@@ -69,27 +69,27 @@ Application, located in [`apps/bb-score`](./apps/bb-score). This is an applicati
 Use Nx migrate to update the workspace to the latest version of Nx.
 
 ```bash
-npx nx migrate latest
+pnpm exec nx migrate latest
 ```
 
 #### Installing updated dependencies
 
-If `migrate` updated `package.json`, I've found that need to remove `package-lock.json` and `node_modules` before running `npm install` to avoid issues with `npm` and `yarn` dependencies.
+If `migrate` updated `package.json`, run `pnpm install` to update the dependencies and `pnpm-lock.yaml`. Review and commit the lockfile with the dependency changes; do not delete it or generate a lockfile for another package manager.
 
 After installing dependencies, buildable libraries with `peerDependencies` may need to be updated. Node script `update-peer-dependencies.js` can be run to update the `peerDependencies` in the `package.json` files.
 
 ```bash
-npm run update-peer-dependencies
+pnpm run update-peer-dependencies
 ```
 
-If lint fails due to `@nx/dependency-checks` rule, try to run `npx nx reset` to reset `Nx` daemon and cache.
+If lint fails due to `@nx/dependency-checks` rule, try to run `pnpm exec nx reset` to reset `Nx` daemon and cache.
 
 #### Running migrations
 
 If `migrations.json` file has been created, run the migrations to update the workspace.
 
 ```bash
-npx nx migrate --run-migrations
+pnpm exec nx migrate --run-migrations
 ```
 
 ### Angular
@@ -171,6 +171,9 @@ act -w <path-to-workflow>
 
 ## Local development
 
+Use pnpm for workspace commands. See [AGENTS.md](AGENTS.md) for the required
+`prep-commit` and `prep-push` checks before committing or pushing changes.
+
 This repo currently has `swa:{application}` scripts, to run application as a SWA. But it is not really kept in play at this time, as no backend necessary yet.
 
 When running `swa:{application}`, open `http://localhost:4280` in browser to view application via SWA.
@@ -178,13 +181,13 @@ When running `swa:{application}`, open `http://localhost:4280` in browser to vie
 ### Running `blog` locally
 
 ```bash
-npm run swa:blog
+pnpm run swa:blog
 ```
 
-### Running `tasks-to-do` locally
+### Running `bullet-journal` locally
 
 ```bash
-npm run swa:tasks-to-do
+pnpm run swa:bu-jo
 ```
 
 ## Code coverage

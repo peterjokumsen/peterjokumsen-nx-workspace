@@ -57,7 +57,7 @@ instructions.
 ### 3. Verify Before Finishing
 
 - Run the applicable formatting, lint, test and build checks for the changed
-  scope, plus `pnpm run prep-commit` where appropriate.
+  scope. Follow the required commit and push checks below.
 - Fix failures at the root cause. Never weaken gates, add suppressions or
   reduce coverage/tests to obtain a pass.
 
@@ -126,9 +126,9 @@ its conversation history.
 
 ## Stack & Layout
 
-- **Stack:** Nx 22.6 monorepo, pnpm 10.33, Node 24 in CI, Angular 21
-  (TypeScript/SCSS), Jest unit tests, Playwright E2E, Azure Static Web Apps
-  deployed with Bicep under `.biceps/`.
+- **Stack:** Nx monorepo, pnpm, Node 24 in CI, Angular (TypeScript/SCSS),
+  Jest unit tests, Playwright E2E, Azure Static Web Apps deployed with Bicep
+  under `.biceps/`. Use the versions pinned in `package.json` and `pnpm-lock.yaml`.
 - **Applications:** `apps/blog` (blog with SSR/prerender and Markdown pages),
   `apps/bb-score` (baseball scoring), `apps/bullet-journal` (task tracking) and
   their `apps/*-e2e` Playwright projects.
@@ -155,16 +155,17 @@ its conversation history.
 
 Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
 
-- **Install:** `pnpm install`
+- **Install:** `pnpm install --frozen-lockfile` for an existing checkout.
+- **Discover projects:** `pnpm exec nx show projects`; use
+  `pnpm exec nx show project <name>` to inspect its targets.
+- **Run targets:** `pnpm exec nx run <project>:<target>`; use
+  `pnpm exec nx affected -t <target> --base=origin/main` for affected work.
 - **Format:** `pnpm run format` (writes Prettier changes);
   `pnpm run format:check` (non-mutating verification)
 - **Affected lint/test:** `pnpm exec nx affected -t lint test --base=origin/main --parallel=5`
   (CI uses `--configuration=ci`); uncommitted checks:
   `pnpm run lint:uncommitted`, `pnpm run test:uncommitted`
 - **Affected build:** `pnpm exec nx affected -t build --base=origin/main --parallel=5`
-- **Combined local checks:** `pnpm run prep-commit` (format write + affected
-  uncommitted lint/test) and `pnpm run prep-push` (format check + affected
-  lint/test/build against `origin/main`, skipping cache)
 - **Workspace-wide:** `pnpm run lint:all`, `pnpm run test:all`,
   `pnpm run build:all`
 - **E2E:** `pnpm run e2e:blog:local` / `pnpm run e2e:bu-jo:local`
@@ -174,6 +175,21 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
   `az bicep lint --file .biceps/main.bicep` when infrastructure files change
 - **Dev servers:** `pnpm run serve:blog`, `pnpm run serve:bb-score`,
   `pnpm run serve:bu-jo`, and `pnpm run swa:<app>` for local SWA runs
+
+## Required Checks Before Commit and Push
+
+- **Before every commit:** run `pnpm run prep-commit` (format write and
+  affected uncommitted lint/test). Include new files in the intended staged
+  change, then review the formatter's changes and stage only the intended diff.
+- **Before every push:** fetch the latest base (`git fetch origin main`) and
+  run `pnpm run prep-push` (format check, affected lint/test against
+  `origin/main` without cache, and affected build against `origin/main`).
+  Review the committed diff against the intended base before pushing.
+- Run any other applicable scope-specific checks as described in the
+  [validation playbook](.agents/workflows/validate.md). These scripts do not
+  replace required CI checks. Fix failures before proceeding. If a check
+  cannot run, report the blocker; do not bypass it without explicit owner
+  authorization.
 
 ## Guardrails & Safety
 
@@ -192,9 +208,10 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
   ask; never silently work around it.
 - **Branching & PRs:** Never commit to `main`. Fetch the latest base branch and
   create `feat/<n>-<slug>` or `fix/<n>-<slug>` from the latest `origin/main`
-  for independent work, or from the parent branch head for a genuine stack
-  dependency. Use the `gh stack` extension to create, link, restack and push
-  stacks (`gh stack init --base main`, `add`, `submit`/`link`, `sync`/`rebase`,
+  for independent work (e.g. `git switch -c fix/123-example origin/main`),
+  or from the parent branch head for a genuine stack dependency. Never use
+  a potentially stale local `main` as the starting point. Use the `gh stack`
+  extension to create, link, restack and push stacks (`gh stack init --base main`, `add`, `submit`/`link`, `sync`/`rebase`,
   `push`); never plain `git push --force` or `gh stack merge`. Record
   dependency/stack position, base/head SHA and verification evidence in the PR
   description. Intermediate stack PRs use `Refs #<n>`; closing references
