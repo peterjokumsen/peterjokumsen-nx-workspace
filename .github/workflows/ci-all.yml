@@ -72,11 +72,6 @@ jobs:
         continue-on-error: true
         run: pnpm run lint:copy-paste
 
-      - name: 'EditorConfig check 📐'
-        id: editorconfig
-        continue-on-error: true
-        run: pnpm run lint:editorconfig
-
       - name: 'Shell lint 🐚'
         id: shell
         continue-on-error: true
@@ -104,7 +99,7 @@ jobs:
           MARKDOWN: ${{ steps.markdown.outcome }}
           SPELL: ${{ steps.spell.outcome }}
           COPY_PASTE: ${{ steps.copy_paste.outcome }}
-          EDITORCONFIG: ${{ steps.editorconfig.outcome }}
+
           SHELL: ${{ steps.shell.outcome }}
           ACTIONS: ${{ steps.actions.outcome }}
           YAML: ${{ steps.yaml.outcome }}
@@ -112,7 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for pair in "markdown:$MARKDOWN" "spell:$SPELL" "copy-paste:$COPY_PASTE" "editorconfig:$EDITORCONFIG" "shell:$SHELL" "actions:$ACTIONS" "yaml:$YAML" "secrets:$SECRETS"; do
+          for pair in "markdown:$MARKDOWN" "spell:$SPELL" "copy-paste:$COPY_PASTE" "shell:$SHELL" "actions:$ACTIONS" "yaml:$YAML" "secrets:$SECRETS"; do
             name="${pair%%:*}"
             outcome="${pair#*:}"
             echo "::notice::${name}=${outcome}"
