@@ -73,7 +73,7 @@ export function parseNxProjectList(output) {
     assert(!projects.includes(line), `Duplicate Nx project: ${line}`);
     projects.push(line);
   }
-  return projects.sort();
+  return projects.sort((left, right) => left.localeCompare(right));
 }
 
 function assertValidProjectName(name, message) {
@@ -102,12 +102,14 @@ export function parseJsonProjectList(raw) {
       'Project list contains an invalid project name.',
     );
   }
-  return [...new Set(parsed)].sort();
+  return [...new Set(parsed)].sort((left, right) => left.localeCompare(right));
 }
 
 export function intersectProjects(left, right) {
   const rightSet = new Set(right);
-  return left.filter((project) => rightSet.has(project)).sort();
+  return left
+    .filter((project) => rightSet.has(project))
+    .sort((leftItem, rightItem) => leftItem.localeCompare(rightItem));
 }
 
 export function listApplicationProjects(workspaceRoot = process.cwd()) {
@@ -137,28 +139,22 @@ export function listApplicationProjects(workspaceRoot = process.cwd()) {
       names.push(project.name ?? entry.name);
     }
   }
-  return [...new Set(names)].sort();
+  return [...new Set(names)].sort((left, right) => left.localeCompare(right));
 }
 
-export function createCiManifest(input) {
-  assert(isRecord(input), 'Manifest input must be an object.');
-  const {
-    repository = EXPECTED_REPOSITORY,
-    workflowPath = CI_WORKFLOW_PATH,
-    runId,
-    runAttempt,
-    event,
-    sha,
-    baseSha,
-    headSha,
-    ref,
-    branch,
-    pr,
-    affectedProjects,
-    deployableProjects,
-    infrastructureChanged,
-  } = input;
-
+function assertManifestScalars({
+  repository,
+  workflowPath,
+  runId,
+  runAttempt,
+  event,
+  sha,
+  baseSha,
+  headSha,
+  ref,
+  branch,
+  infrastructureChanged,
+}) {
   assert(repository === EXPECTED_REPOSITORY, 'Unexpected manifest repository.');
   assert(
     workflowPath === CI_WORKFLOW_PATH,
@@ -195,7 +191,9 @@ export function createCiManifest(input) {
     typeof infrastructureChanged === 'boolean',
     'Manifest requires an infrastructureChanged boolean.',
   );
+}
 
+function assertManifestProjects(affectedProjects, deployableProjects) {
   assert(Array.isArray(affectedProjects), 'affectedProjects must be an array.');
   assert(
     Array.isArray(deployableProjects),
@@ -209,6 +207,45 @@ export function createCiManifest(input) {
       `Deployable project '${project}' is not affected.`,
     );
   }
+  return { affected, deployable };
+}
+
+export function createCiManifest(input) {
+  assert(isRecord(input), 'Manifest input must be an object.');
+  const {
+    repository = EXPECTED_REPOSITORY,
+    workflowPath = CI_WORKFLOW_PATH,
+    runId,
+    runAttempt,
+    event,
+    sha,
+    baseSha,
+    headSha,
+    ref,
+    branch,
+    pr,
+    affectedProjects,
+    deployableProjects,
+    infrastructureChanged,
+  } = input;
+
+  assertManifestScalars({
+    repository,
+    workflowPath,
+    runId,
+    runAttempt,
+    event,
+    sha,
+    baseSha,
+    headSha,
+    ref,
+    branch,
+    infrastructureChanged,
+  });
+  const { affected, deployable } = assertManifestProjects(
+    affectedProjects,
+    deployableProjects,
+  );
 
   let normalizedPr;
   if (event === 'pull_request') {
@@ -337,7 +374,13 @@ function runCli(argv) {
       const diff = spawnSync(
         'git',
         ['diff', '--name-only', `${options.baseSha}...${options.headSha}`],
-        { encoding: 'utf8' },
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: '/usr/local/bin:/usr/bin:/bin',
+          },
+        },
       );
       if (diff.status !== 0) {
         throw new Error(`Failed to inspect changed paths: ${diff.stderr}`);
