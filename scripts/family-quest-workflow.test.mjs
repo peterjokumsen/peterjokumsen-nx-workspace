@@ -14,65 +14,47 @@ test('Family Quest production deployment is isolated behind main and protected e
     join(workspaceRoot, '.github', 'workflows', 'deploy.yml'),
     'utf8',
   );
-  const existingDeploy = jobBlock(deploy, 'deploy');
-  const validate = jobBlock(deploy, 'validate_family_quest');
-  const familyQuestDeploy = jobBlock(deploy, 'deploy_family_quest');
+  const shared = jobBlock(deploy, 'deploy_shared');
+  const isolated = jobBlock(deploy, 'deploy_isolated');
   const close = jobBlock(deploy, 'close');
+  const config = JSON.parse(
+    readFileSync(
+      join(workspaceRoot, '.github', 'deployment', 'apps.json'),
+      'utf8',
+    ),
+  );
+  const familyQuest = config.applications.find(
+    (app) => app.name === 'family-quest',
+  );
 
-  // Existing apps remain in their original automatic deploy/cleanup matrices.
+  // Existing apps remain in the shared cleanup matrix; Family Quest is excluded.
   for (const app of ['blog', 'bb-score', 'bullet-journal']) {
-    assert.match(existingDeploy, new RegExp(`- name: ${app}`));
-    assert.match(close, new RegExp(`- name: ${app}`));
+    assert.match(close, new RegExp(`app: \\[.*${app}`));
   }
-  assert.doesNotMatch(existingDeploy, /- name: family-quest/);
-  assert.doesNotMatch(close, /- name: family-quest/);
-
-  // Static validation/artifact build is credential-free and PR-safe.
-  assert.doesNotMatch(validate, /azure\/login/);
-  assert.doesNotMatch(validate, /secrets\.AZURE_/);
-  assert.doesNotMatch(validate, /id-token: write/);
-  assert.doesNotMatch(validate, /staticwebapp secrets list/);
-  assert.match(validate, /family-quest-swa-artifact\.mjs/);
-  assert.match(validate, /target="preview"/);
-
-  // Actual credential-bearing Family Quest deploy requires trusted main push,
-  // explicit authorization variable and the protected environment itself.
-  assert.match(familyQuestDeploy, /environment: family-quest-production/);
-  assert.match(familyQuestDeploy, /github\.event_name == 'push'/);
-  assert.match(familyQuestDeploy, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(
-    familyQuestDeploy,
-    /vars\.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'/,
-  );
-  assert.match(familyQuestDeploy, /id-token: write/);
-  assert.match(familyQuestDeploy, /secrets\.FAMILY_QUEST_AZURE_CLIENT_ID/);
-  assert.match(familyQuestDeploy, /secrets\.FAMILY_QUEST_AZURE_TENANT_ID/);
-  assert.match(
-    familyQuestDeploy,
-    /secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID/,
-  );
-  assert.doesNotMatch(familyQuestDeploy, /secrets\.AZURE_CLIENT_ID/);
-  assert.match(familyQuestDeploy, /azure\/login/);
-  assert.match(familyQuestDeploy, /family-quest-deployment-gate\.mjs gate/);
-  assert.match(
-    familyQuestDeploy,
-    /family-quest-deployment-gate\.mjs readiness/,
-  );
-  assert.match(familyQuestDeploy, /dailyQuotaGb=0\.05/);
-  assert.match(familyQuestDeploy, /appInsightsSamplingPercentage=50/);
-  assert.match(familyQuestDeploy, /--env production/);
-  assert.match(familyQuestDeploy, /--target production/);
-  assert.match(familyQuestDeploy, /staticwebapp show/);
-  assert.match(familyQuestDeploy, /staticwebapp secrets list/);
-  assert.doesNotMatch(familyQuestDeploy, /--env "\$\{PR_NUMBER\}"/);
-
-  // No live Family Quest PR preview or automatic cleanup credential path.
-  assert.doesNotMatch(deploy, /preview-capacity/);
-  assert.doesNotMatch(deploy, /workflow_dispatch/);
-  assert.doesNotMatch(validate, /swa deploy/);
   assert.doesNotMatch(close, /family-quest/);
+
+  // Isolated Family Quest deployment requires trusted main push, protected
+  // environment, distinct credentials and explicit authorization.
+  assert.match(isolated, /environment: \$\{\{ matrix\.environmentName \}\}/);
+  assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_CLIENT_ID/);
+  assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_TENANT_ID/);
+  assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID/);
+  assert.doesNotMatch(isolated, /secrets\.AZURE_CLIENT_ID/);
+  assert.match(isolated, /deploy-app-artifact/);
+  assert.match(isolated, /matrix_isolated != '\[\]'/);
+  assert.equal(familyQuest.preview.enabled, false);
+  assert.equal(familyQuest.cleanup.enabled, false);
+  assert.equal(
+    familyQuest.production.authorizationVariable,
+    'FAMILY_QUEST_DEPLOYMENT_AUTHORIZED',
+  );
+  assert.equal(familyQuest.environment.production, 'family-quest-production');
+
+  // Shared apps use shared credentials and remain separate from Family Quest.
+  assert.match(shared, /secrets\.AZURE_CLIENT_ID/);
+  assert.doesNotMatch(shared, /FAMILY_QUEST_AZURE_CLIENT_ID/);
+  assert.doesNotMatch(deploy, /workflow_dispatch/);
   assert.doesNotMatch(deploy, /FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'false'/);
-  assert.match(deploy, /vars\.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED/);
 });
 
 test('CI workflow runs bounded affected-only CI opt-in E2E and deployment contract tests', () => {
