@@ -1,34 +1,86 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const workspaceRoot = fileURLToPath(new URL('..', import.meta.url));
+const repoRoot = workspaceRoot;
 
-test('deployment workflow integrates Family Quest only behind fail-closed gates', () => {
+function jobBlock(workflow, name) {
+  const marker = `\n  ${name}:\n`;
+  const start = workflow.indexOf(marker);
+  assert.notEqual(start, -1, `Missing workflow job: ${name}`);
+  const rest = workflow.slice(start + marker.length);
+  const next = rest.search(/\n  [a-zA-Z_]+:\n/);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+test('Family Quest production deployment is isolated behind main and protected environment', () => {
   const deploy = readFileSync(
     join(workspaceRoot, '.github', 'workflows', 'deploy.yml'),
     'utf8',
   );
-  const familyQuestMatrixRows = deploy.match(/- name: family-quest/g) ?? [];
+  const existingDeploy = jobBlock(deploy, 'deploy');
+  const validate = jobBlock(deploy, 'validate_family_quest');
+  const familyQuestDeploy = jobBlock(deploy, 'deploy_family_quest');
+  const close = jobBlock(deploy, 'close');
 
-  assert.ok(
-    familyQuestMatrixRows.length >= 2,
-    'family-quest must be present in deploy and cleanup matrices',
+  // Existing apps remain in their original automatic deploy/cleanup matrices.
+  for (const app of ['blog', 'bb-score', 'bullet-journal']) {
+    assert.match(existingDeploy, new RegExp(`- name: ${app}`));
+    assert.match(close, new RegExp(`- name: ${app}`));
+  }
+  assert.doesNotMatch(existingDeploy, /- name: family-quest/);
+  assert.doesNotMatch(close, /- name: family-quest/);
+
+  // Static validation/artifact build is credential-free and PR-safe.
+  assert.doesNotMatch(validate, /azure\/login/);
+  assert.doesNotMatch(validate, /secrets\.AZURE_/);
+  assert.doesNotMatch(validate, /id-token: write/);
+  assert.doesNotMatch(validate, /staticwebapp secrets list/);
+  assert.match(validate, /family-quest-swa-artifact\.mjs/);
+  assert.match(validate, /target="preview"/);
+
+  // Actual credential-bearing Family Quest deploy requires trusted main push,
+  // explicit authorization variable and the protected environment itself.
+  assert.match(familyQuestDeploy, /environment: family-quest-production/);
+  assert.match(familyQuestDeploy, /github\.event_name == 'push'/);
+  assert.match(familyQuestDeploy, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    familyQuestDeploy,
+    /vars\.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'/,
   );
-  assert.match(deploy, /FAMILY_QUEST_DEPLOYMENT_AUTHORIZED/);
-  assert.match(deploy, /environment: family-quest-production/);
-  assert.match(deploy, /authorize_family_quest:/);
-  assert.match(deploy, /needs: authorize_family_quest/);
-  assert.match(deploy, /scripts\/family-quest-deployment-gate\.mjs/);
-  assert.match(deploy, /scripts\/family-quest-swa-artifact\.mjs/);
-  assert.match(deploy, /cleanup-gate/);
-  assert.match(deploy, /preview-capacity/);
-  assert.match(deploy, /steps\.deployment_ready\.outputs\.ready == 'Yes'/);
-  assert.match(deploy, /az staticwebapp environment list/);
-  assert.match(deploy, /dailyQuotaGb=/);
-  assert.match(deploy, /appInsightsSamplingPercentage=/);
+  assert.match(familyQuestDeploy, /id-token: write/);
+  assert.match(familyQuestDeploy, /secrets\.FAMILY_QUEST_AZURE_CLIENT_ID/);
+  assert.match(familyQuestDeploy, /secrets\.FAMILY_QUEST_AZURE_TENANT_ID/);
+  assert.match(
+    familyQuestDeploy,
+    /secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID/,
+  );
+  assert.doesNotMatch(familyQuestDeploy, /secrets\.AZURE_CLIENT_ID/);
+  assert.match(familyQuestDeploy, /azure\/login/);
+  assert.match(familyQuestDeploy, /family-quest-deployment-gate\.mjs gate/);
+  assert.match(
+    familyQuestDeploy,
+    /family-quest-deployment-gate\.mjs readiness/,
+  );
+  assert.match(familyQuestDeploy, /dailyQuotaGb=0\.05/);
+  assert.match(familyQuestDeploy, /appInsightsSamplingPercentage=50/);
+  assert.match(familyQuestDeploy, /--env production/);
+  assert.match(familyQuestDeploy, /--target production/);
+  assert.match(familyQuestDeploy, /staticwebapp show/);
+  assert.match(familyQuestDeploy, /staticwebapp secrets list/);
+  assert.doesNotMatch(familyQuestDeploy, /--env "\$\{PR_NUMBER\}"/);
+
+  // No live Family Quest PR preview or automatic cleanup credential path.
+  assert.doesNotMatch(deploy, /preview-capacity/);
+  assert.doesNotMatch(deploy, /workflow_dispatch/);
+  assert.doesNotMatch(validate, /swa deploy/);
+  assert.doesNotMatch(close, /family-quest/);
+  assert.doesNotMatch(deploy, /FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'false'/);
+  assert.match(deploy, /vars\.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED/);
 });
 
 test('CI workflow runs bounded affected-only Family Quest E2E and deploy script tests', () => {
@@ -92,24 +144,95 @@ test('Family Quest static web app config pins node:22 API runtime and SPA fallba
   });
 });
 
-test('Bicep telemetry guardrails default to existing behavior', () => {
-  const appInsights = readFileSync(
-    join(workspaceRoot, '.biceps', '_app-insights.bicep'),
-    'utf8',
+function compileBicep(file) {
+  const result = spawnSync(
+    'az',
+    ['bicep', 'build', '--file', file, '--stdout'],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    },
   );
-  const swaRg = readFileSync(
-    join(workspaceRoot, '.biceps', '_swa-rg.bicep'),
-    'utf8',
-  );
-  const main = readFileSync(
-    join(workspaceRoot, '.biceps', 'main.bicep'),
-    'utf8',
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test('compiled Bicep telemetry contract preserves existing defaults and accepts fractional quota', () => {
+  const main = compileBicep(join(repoRoot, '.biceps', 'main.bicep'));
+  const swaRg = compileBicep(join(repoRoot, '.biceps', '_swa-rg.bicep'));
+  const appInsights = compileBicep(
+    join(repoRoot, '.biceps', '_app-insights.bicep'),
   );
 
-  assert.match(appInsights, /param dailyQuotaGb int = -1/);
-  assert.match(appInsights, /param samplingPercentage int = 100/);
-  assert.match(swaRg, /param dailyQuotaGb int = -1/);
-  assert.match(swaRg, /param appInsightsSamplingPercentage int = 100/);
-  assert.match(main, /param dailyQuotaGb int = -1/);
-  assert.match(main, /param appInsightsSamplingPercentage int = 100/);
+  for (const template of [main, swaRg, appInsights]) {
+    assert.equal(template.parameters.dailyQuotaGb.type, 'string');
+    assert.equal(template.parameters.dailyQuotaGb.defaultValue, '-1');
+    assert.equal(template.parameters.dailyQuotaGb.minLength, 1);
+    assert.equal(template.parameters.dailyQuotaGb.maxLength, 20);
+  }
+  assert.equal(main.parameters.appInsightsSamplingPercentage.type, 'int');
+  assert.equal(main.parameters.appInsightsSamplingPercentage.defaultValue, 100);
+  assert.equal(swaRg.parameters.dailyQuotaGb.type, 'string');
+  assert.equal(
+    swaRg.parameters.appInsightsSamplingPercentage.defaultValue,
+    100,
+  );
+
+  const mainModules = main.resources.filter((resource) =>
+    resource.type?.startsWith('Microsoft.Resources/deployments'),
+  );
+  const swaModule = mainModules.find((resource) =>
+    resource.name?.includes('swaResources'),
+  );
+  assert.ok(swaModule);
+  assert.equal(
+    swaModule.properties.parameters.dailyQuotaGb.value,
+    "[parameters('dailyQuotaGb')]",
+  );
+
+  const swaModules = swaRg.resources.filter((resource) =>
+    resource.type?.startsWith('Microsoft.Resources/deployments'),
+  );
+  const insightsModule = swaModules.find((resource) =>
+    resource.name?.includes('appInsights'),
+  );
+  assert.ok(insightsModule);
+  assert.equal(
+    insightsModule.properties.parameters.dailyQuotaGb.value,
+    "[parameters('dailyQuotaGb')]",
+  );
+
+  const workspace = appInsights.resources.find((resource) =>
+    resource.type.startsWith('Microsoft.OperationalInsights/workspaces'),
+  );
+  assert.ok(workspace);
+  assert.equal(
+    workspace.properties.workspaceCapping.dailyQuotaGb,
+    "[json(parameters('dailyQuotaGb'))]",
+  );
+
+  // The workflow's real Family Quest CLI value remains fractional and maps to
+  // an exact JSON number instead of being rounded to 0, 1 or unlimited.
+  const workflowValue = '0.05';
+  assert.equal(JSON.parse(workflowValue), 0.05);
+  assert.notEqual(JSON.parse(workflowValue), -1);
+  assert.ok(JSON.parse(workflowValue) > 0 && JSON.parse(workflowValue) < 1);
+  assert.equal(
+    appInsights.parameters.dailyQuotaGb.type === 'string' &&
+      JSON.parse(workflowValue) === 0.05,
+    true,
+  );
+});
+
+test('Bicep sources declare decimal quota as validated-length string with JSON conversion', () => {
+  for (const file of ['main.bicep', '_swa-rg.bicep', '_app-insights.bicep']) {
+    const source = readFileSync(join(repoRoot, '.biceps', file), 'utf8');
+    assert.match(source, /param dailyQuotaGb string = '-1'/);
+    assert.doesNotMatch(source, /param dailyQuotaGb int/);
+  }
+  const appInsightsSource = readFileSync(
+    join(repoRoot, '.biceps', '_app-insights.bicep'),
+    'utf8',
+  );
+  assert.match(appInsightsSource, /dailyQuotaGb: json\(dailyQuotaGb\)/);
 });

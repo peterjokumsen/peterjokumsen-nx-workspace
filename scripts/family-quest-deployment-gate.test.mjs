@@ -48,7 +48,7 @@ test('deployment gate keeps existing apps automatic and Family Quest fail-closed
   );
 });
 
-test('cleanup gate preserves existing apps and blocks unauthorized Family Quest cleanup', () => {
+test('cleanup gate preserves existing apps and blocks Family Quest cleanup', () => {
   assert.equal(
     evaluateCleanupGate({ app: 'bb-score', authorized: '' }).allowed,
     true,
@@ -58,23 +58,24 @@ test('cleanup gate preserves existing apps and blocks unauthorized Family Quest 
     false,
   );
   assert.equal(
+    evaluateCleanupGate({ app: 'family-quest', authorized: 'false' }).allowed,
+    false,
+  );
+  assert.equal(
     evaluateCleanupGate({ app: 'family-quest', authorized: 'true' }).allowed,
-    true,
+    false,
   );
 });
 
-test('preview capacity allows updates and caps concurrent Family Quest previews at three', () => {
-  const scenarios = [
-    'blog|pull_request|1|2 3 4|true',
-    'family-quest|push||2 3 4|true',
-    'family-quest|pull_request|||false',
-    'family-quest|pull_request|10|11 12|true',
-    'family-quest|pull_request|10|10 11 12 13|true',
-    'family-quest|pull_request|14|10 11 12|false',
-  ];
-  for (const scenario of scenarios) {
-    const [app, eventName, prNumber, environments, expected] =
-      scenario.split('|');
+test('Family Quest live previews are disabled fail-closed even under capacity', () => {
+  for (const scenario of [
+    'blog|pull_request|1|2 3 4',
+    'family-quest|push||',
+    'family-quest|pull_request||',
+    'family-quest|pull_request|10|10 11',
+    'family-quest|pull_request|14|10 11 12',
+  ]) {
+    const [app, eventName, prNumber, environments] = scenario.split('|');
     assert.equal(
       evaluatePreviewCapacity({
         app,
@@ -82,38 +83,32 @@ test('preview capacity allows updates and caps concurrent Family Quest previews 
         prNumber,
         environments,
       }).allowed,
-      expected === 'true',
+      app !== 'family-quest',
     );
   }
 });
 
-test('deployment readiness models missing resources and unapproved gates', () => {
+test('deployment readiness models missing resources, closed gates and disabled previews', () => {
   const scenarios = [
-    'blog|No|Yes|||pull_request|false',
-    'blog|Yes|No|||pull_request|false',
-    'blog|Yes|Yes|||pull_request|true',
-    'family-quest|Yes|Yes|No||push|false',
-    'family-quest|Yes|Yes|Yes|No|pull_request|false',
-    'family-quest|Yes|Yes|Yes||push|true',
-    'family-quest|Yes|Yes|Yes|Yes|pull_request|true',
+    'blog|No|Yes||pull_request|false',
+    'blog|Yes|No||pull_request|false',
+    'blog|Yes|Yes||pull_request|true',
+    'family-quest|No|Yes|Yes|push|false',
+    'family-quest|Yes|No|Yes|push|false',
+    'family-quest|Yes|Yes|No|push|false',
+    'family-quest|Yes|Yes|Yes|pull_request|false',
+    'family-quest|Yes|Yes|Yes|push|true',
   ];
   for (const scenario of scenarios) {
-    const [
-      app,
-      affected,
-      gateAllowed,
-      resourceExists,
-      capacityAllowed,
-      eventName,
-      expected,
-    ] = scenario.split('|');
+    const [app, affected, gateAllowed, resourceExists, eventName, expected] =
+      scenario.split('|');
     assert.equal(
       evaluateDeploymentReadiness({
         app,
         affected,
         gateAllowed,
         resourceExists,
-        capacityAllowed,
+        capacityAllowed: 'No',
         eventName,
       }).ready,
       expected === 'true',

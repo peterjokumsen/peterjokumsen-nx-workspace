@@ -215,8 +215,11 @@ marked unverified.
 - Track actual usage in #257/#258 and treat any non-zero recurring cost as a
   blocker requiring explicit owner approval.
 - Deployment integration (#247) adds optional Bicep parameters
-  `dailyQuotaGb` (default `-1`) and `appInsightsSamplingPercentage` (default
-  `100`) that preserve existing apps; authorized Family Quest deployment passes
-  `0.05` GB/day and `50%` sampling. No resources were provisioned; owner
-  billing/quota verification and protected-environment authorization remain
-  required before #258.
+  `dailyQuotaGb` (validated string decimal mapped with `json()`, default
+  `'-1'`) and `appInsightsSamplingPercentage` (integer, default `100`) that
+  preserve existing apps; authorized Family Quest deployment passes
+  `dailyQuotaGb=0.05` (0.05 GB/day, not rounded) and `50%` sampling. Live PR
+  previews/cleanup remain disabled, and only a trusted `main` push in the
+  protected `family-quest-production` environment can reach Azure credentials.
+  No resources were provisioned; owner billing/quota verification and
+  protected-environment authorization remain required before #258.
