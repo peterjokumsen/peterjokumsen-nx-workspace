@@ -61,7 +61,10 @@ describe('FakeGoogleSheetsTransport', () => {
         values: [['id', 'name']],
       },
     ]);
-    expect(transport.readSheet('Members')).toEqual([['id', 'name']]);
+    expect(transport.readSheet('Members')).toEqual([
+      ['id', 'name'],
+      ['member-a', 'A'],
+    ]);
 
     transport.setSheetValues('Empty', []);
     const emptyRead = await transport.batchGetValues(sheetId, ['Empty!A1:Z']);
@@ -111,6 +114,30 @@ describe('FakeGoogleSheetsTransport', () => {
       ]),
     ).rejects.toThrow(/already exists/);
     expect(() => transport.readSheet('Missing')).toThrow(SheetsTransportError);
+    await expect(
+      transport.batchUpdateValues(sheetId, [
+        { range: 'Members!1A', values: [['x']] },
+      ]),
+    ).rejects.toThrow(/Invalid Google Sheets range/);
+    await transport.batchUpdateValues(sheetId, [
+      { range: 'Members', values: [['range-without-row']] },
+    ]);
+    expect(transport.readSheet('Members')).toEqual([['range-without-row']]);
+    await transport.batchUpdateValues(sheetId, [
+      { range: 'Members!A', values: [['no-row-number']] },
+    ]);
+    expect(transport.readSheet('Members')).toEqual([['no-row-number']]);
+    transport.setSheetValues('Sparse', [['id', 'name']]);
+    await transport.batchUpdateValues(sheetId, [
+      {
+        range: 'Sparse!A2',
+        values: [['sparse', undefined]] as unknown as string[][],
+      },
+    ]);
+    expect(transport.readSheet('Sparse')).toEqual([
+      ['id', 'name'],
+      ['sparse', ''],
+    ]);
     const error = new SheetsTransportError('custom');
     expect(error.status).toBe(500);
   });

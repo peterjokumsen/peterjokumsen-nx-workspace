@@ -91,6 +91,47 @@ function rangeSheetName(range: string): string {
   return range.split('!')[0] as string;
 }
 
+function columnToIndex(column: string): number {
+  let index = 0;
+  for (const character of column.toUpperCase()) {
+    index = index * 26 + (character.charCodeAt(0) - 64);
+  }
+  return index - 1;
+}
+
+function parseRangeStart(range: string): {
+  readonly row: number;
+  readonly column: number;
+} {
+  const cellPart = range.includes('!')
+    ? (range.split('!')[1] as string)
+    : 'A1';
+  const match = cellPart.match(/^([A-Za-z]+)(\d+)?/);
+  if (match === null) {
+    throw new SheetsTransportError(
+      `Invalid Google Sheets range: ${range}`,
+      400,
+    );
+  }
+  const row = match[2] === undefined ? 0 : Number.parseInt(match[2], 10) - 1;
+  return { row, column: columnToIndex(match[1]) };
+}
+
+function trimSheetValues(values: string[][]): string[][] {
+  const trimmedRows = values.map((row) => {
+    let end = row.length;
+    while (end > 0 && row[end - 1] === '') {
+      end -= 1;
+    }
+    return row.slice(0, end);
+  });
+  let lastRow = trimmedRows.length;
+  while (lastRow > 0 && trimmedRows[lastRow - 1].every((cell) => cell === '')) {
+    lastRow -= 1;
+  }
+  return trimmedRows.slice(0, lastRow);
+}
+
 /**
  * Deterministic fake Google Sheets provider used to exercise realistic API
  * request/response shapes without network or credentials. Writes accept whole
@@ -150,12 +191,13 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
     const spreadsheet = this.requireSpreadsheet(spreadsheetId);
     return ranges.map((range) => {
       const sheet = this.requireSheet(spreadsheet, rangeSheetName(range));
-      return sheet.values.length === 0
+      const trimmed = trimSheetValues(sheet.values);
+      return trimmed.length === 0
         ? { range, majorDimension: 'ROWS' }
         : {
             range,
             majorDimension: 'ROWS',
-            values: cloneValues(sheet.values),
+            values: cloneValues(trimmed),
           };
     });
   }
@@ -186,7 +228,41 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
         spreadsheet,
         rangeSheetName(update.range),
       );
-      sheet.values = cloneValues(update.values);
+      const { row: startRow, column: startColumn } = parseRangeStart(
+        update.range,
+      );
+      const values = update.values;
+      let maxRow = sheet.values.length;
+      for (let rowIndex = 0; rowIndex < values.length; rowIndex += 1) {
+        const sourceRow = values[rowIndex] as readonly string[];
+        const targetRowIndex = startRow + rowIndex;
+        while (sheet.values.length <= targetRowIndex) {
+          sheet.values.push([]);
+        }
+        const targetRow = sheet.values[targetRowIndex] as string[];
+        let maxColumn = targetRow.length;
+        for (
+          let columnIndex = 0;
+          columnIndex < sourceRow.length;
+          columnIndex += 1
+        ) {
+          maxColumn = Math.max(maxColumn, startColumn + columnIndex + 1);
+        }
+        while (targetRow.length < maxColumn) {
+          targetRow.push('');
+        }
+        for (
+          let columnIndex = 0;
+          columnIndex < sourceRow.length;
+          columnIndex += 1
+        ) {
+          const value = sourceRow[columnIndex];
+          if (value !== undefined) {
+            targetRow[startColumn + columnIndex] = value;
+          }
+        }
+        maxRow = Math.max(maxRow, targetRowIndex + 1);
+      }
     }
     if (
       selectedFailure?.mode === 'partial' ||
