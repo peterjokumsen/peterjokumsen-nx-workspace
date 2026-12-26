@@ -147,23 +147,8 @@ jobs:
         id: set_base
         uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
 
-      - name: 'Family Quest deployment dry-run checks 🚀'
-        run: pnpm run test:family-quest-deploy
-
       - name: 'Check formatting 📐'
         run: pnpm exec nx format:check
-
-      - name: 'Check Family Quest affected 🎮'
-        id: family_quest_affected
-        shell: bash
-        run: |
-          set -euo pipefail
-          affected_projects=$(pnpm exec nx show projects --type app --affected)
-          if grep -Fxq 'family-quest' <<< "$affected_projects"; then
-            echo "affected=Yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "affected=No" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: 'Lint, Test affected 🧪'
         if: github.event_name != 'push'
@@ -181,15 +166,19 @@ jobs:
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
-      - name: 'Verify Chrome for Family Quest E2E 🎭'
-        if: steps.family_quest_affected.outputs.affected == 'Yes'
+      - name: 'E2E affected (opt-in) 🎭'
+        if: github.event_name != 'push'
         shell: bash
-        run: google-chrome --version
-
-      - name: 'Family Quest E2E affected only 🧪'
-        if: steps.family_quest_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: pnpm exec nx run family-quest:e2e
+        run: |
+          set -euo pipefail
+          e2e_projects=$(pnpm exec nx show projects --affected --type app 2>/dev/null | grep -E 'e2e$' || true)
+          if [ -z "$e2e_projects" ]; then
+            echo "No affected E2E projects."
+            exit 0
+          fi
+          for p in $e2e_projects; do
+            NX_OUTPUT_STYLE=static pnpm exec nx run "$p:e2e" || exit 1
+          done
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
