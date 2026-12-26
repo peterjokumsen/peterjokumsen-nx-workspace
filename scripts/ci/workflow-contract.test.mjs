@@ -91,7 +91,10 @@ test('only the family-quest project opts in to CI E2E', () => {
 
 test('CI publishes a versioned manifest only after successful checks', () => {
   const publish = jobBlock(ci, 'publish_manifest');
-  assert.match(publish, /needs: \[lint, test_and_lint, prepare_affected\]/);
+  assert.match(
+    publish,
+    /needs: \[lint, test_and_lint, prepare_affected, build_artifacts\]/,
+  );
   assert.match(publish, /if: success\(\)/);
   assert.match(publish, /scripts\/ci\/affected-manifest\.mjs create/);
   assert.match(

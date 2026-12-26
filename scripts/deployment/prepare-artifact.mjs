@@ -19,14 +19,18 @@ function runCli(argv) {
   const buildConfiguration = getBuildConfiguration(app, event);
 
   const build = spawnSync(
-    'pnpm',
-    ['exec', 'nx', 'run', `${app.project}:build:${buildConfiguration}`],
+    process.execPath,
+    [
+      'node_modules/nx/dist/bin/nx.js',
+      'run',
+      `${app.project}:build:${buildConfiguration}`,
+    ],
     {
       cwd: workspaceRoot,
       stdio: 'inherit',
       env: {
         ...process.env,
-        PATH: '/usr/local/bin:/usr/bin:/bin',
+        PATH: '/usr/bin:/bin',
       },
     },
   );

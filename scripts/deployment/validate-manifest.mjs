@@ -134,7 +134,7 @@ function resolvePullRequestState(run, manifest, options) {
   const prState = options.prStateFile
     ? JSON.parse(readFileSync(options.prStateFile, 'utf8'))
     : null;
-  if (!prState || prState.state !== 'OPEN') {
+  if (!prState || String(prState.state).toUpperCase() !== 'OPEN') {
     return { reason: 'Pull request is not open; deployment refused.' };
   }
   const baseRef = prState?.base?.ref ?? prState?.base_ref ?? prState?.baseRef;
