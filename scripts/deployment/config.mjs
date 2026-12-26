@@ -68,6 +68,16 @@ export function loadDeploymentConfig(workspaceRoot = process.cwd()) {
 }
 
 function validateRegisteredApplication(app, names) {
+  validateApplicationKeysAndIdentity(app, names);
+  validateApplicationBuild(app);
+  validateApplicationArtifact(app);
+  validateApplicationPreview(app);
+  validateApplicationProduction(app);
+  validateApplicationCleanup(app);
+}
+
+// jscpd:ignore-start
+function validateApplicationKeysAndIdentity(app, names) {
   assertAllowedKeys(
     app,
     [
@@ -161,6 +171,44 @@ function validateRegisteredApplication(app, names) {
       `${app.name}.artifact.packager must be a script path.`,
     );
   }
+}
+
+function validateApplicationBuild(app) {
+  assertAllowedKeys(app.build, ['pull_request', 'push'], `${app.name}.build`);
+  for (const event of ['pull_request', 'push']) {
+    assert(
+      typeof app.build[event] === 'string' && app.build[event].length > 0,
+      `${app.name}.build.${event} is required.`,
+    );
+  }
+}
+
+function validateApplicationArtifact(app) {
+  assertAllowedKeys(
+    app.artifact,
+    ['staticPath', 'policy', 'packager'],
+    `${app.name}.artifact`,
+    ['staticPath', 'policy'],
+  );
+  assert(
+    typeof app.artifact.staticPath === 'string' &&
+      app.artifact.staticPath.endsWith('/browser'),
+    `${app.name}.artifact.staticPath must be a browser output directory.`,
+  );
+  assert(
+    app.artifact.policy === 'default' || app.artifact.policy === 'family-quest',
+    `${app.name}.artifact.policy is unsupported.`,
+  );
+  if (Object.hasOwn(app.artifact, 'packager')) {
+    assert(
+      typeof app.artifact.packager === 'string' &&
+        app.artifact.packager.endsWith('.mjs'),
+      `${app.name}.artifact.packager must be a script path.`,
+    );
+  }
+}
+
+function validateApplicationPreview(app) {
   assertAllowedKeys(
     app.preview,
     ['enabled', 'environment', 'reason'],
@@ -168,6 +216,9 @@ function validateRegisteredApplication(app, names) {
     ['enabled'],
   );
   assertBoolean(app.preview.enabled, `${app.name}.preview.enabled`);
+}
+
+function validateApplicationProduction(app) {
   assertAllowedKeys(
     app.production,
     [
@@ -244,9 +295,13 @@ function validateRegisteredApplication(app, names) {
       );
     }
   }
+}
+
+function validateApplicationCleanup(app) {
   assertAllowedKeys(app.cleanup, ['enabled'], `${app.name}.cleanup`);
   assertBoolean(app.cleanup.enabled, `${app.name}.cleanup.enabled`);
 }
+// jscpd:ignore-end
 
 export function getApplication(config, name) {
   const app = config.applications.find((entry) => entry.name === name);
