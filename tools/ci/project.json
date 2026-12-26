@@ -13,6 +13,8 @@
         "{workspaceRoot}/scripts/**/*",
         "{workspaceRoot}/.biceps/**/*",
         "{workspaceRoot}/.github/workflows/**/*",
+        "{workspaceRoot}/.github/deployment/**/*",
+        "{workspaceRoot}/.github/actions/**/*",
         "{workspaceRoot}/apps/*/project.json",
         "{workspaceRoot}/package.json",
         "{workspaceRoot}/nx.json"
