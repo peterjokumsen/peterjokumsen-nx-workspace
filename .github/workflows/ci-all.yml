@@ -171,7 +171,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          e2e_projects=$(pnpm exec nx show projects --affected --type app 2>/dev/null | grep -E 'e2e$' || true)
+          e2e_projects=$(pnpm exec nx show projects --affected -t e2e 2>/dev/null || true)
           if [ -z "$e2e_projects" ]; then
             echo "No affected E2E projects."
             exit 0
