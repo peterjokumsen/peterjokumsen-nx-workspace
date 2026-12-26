@@ -42,7 +42,9 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
 
   private async request(path: string, init?: RequestInit): Promise<Response> {
     const token = await this.accessTokenFactory();
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+    };
     if (init?.headers) {
       Object.assign(headers, init.headers);
     }
