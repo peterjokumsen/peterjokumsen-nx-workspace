@@ -21,7 +21,14 @@ function runCli(argv) {
   const build = spawnSync(
     'pnpm',
     ['exec', 'nx', 'run', `${app.project}:build:${buildConfiguration}`],
-    { cwd: workspaceRoot, stdio: 'inherit' },
+    {
+      cwd: workspaceRoot,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        PATH: '/usr/local/bin:/usr/bin:/bin',
+      },
+    },
   );
   if (build.status !== 0) {
     throw new Error(`Build failed for ${app.project}:${buildConfiguration}.`);
