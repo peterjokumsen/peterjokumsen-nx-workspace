@@ -1,12 +1,12 @@
+import { readGoogleServiceAccountFromEnv } from './google-auth';
 import type {
   BatchUpdateSpreadsheetRequest,
   GoogleSheetsTransport,
-  SpreadsheetMetadata,
-  SheetsTransportValueRange,
   SheetsTransportDataUpdate,
+  SheetsTransportValueRange,
+  SpreadsheetMetadata,
 } from './transport';
 import { SheetsTransportError } from './transport';
-import { readGoogleServiceAccountFromEnv } from './google-auth';
 
 export interface GoogleSheetsTransportOptions {
   readonly spreadsheetId: string;
@@ -29,8 +29,12 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
       const account = readGoogleServiceAccountFromEnv(options.environment);
       const fetchImpl = this.fetchImpl;
       this.accessTokenFactory = async () => {
-        const { signServiceAccountJwt, exchangeServiceAccountToken } = await import('./google-auth');
-        const jwt = signServiceAccountJwt(account, 'https://www.googleapis.com/auth/spreadsheets');
+        const { signServiceAccountJwt, exchangeServiceAccountToken } =
+          await import('./google-auth');
+        const jwt = signServiceAccountJwt(
+          account,
+          'https://www.googleapis.com/auth/spreadsheets',
+        );
         return exchangeServiceAccountToken(jwt, fetchImpl);
       };
     }
@@ -38,21 +42,29 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
 
   private async request(path: string, init?: RequestInit): Promise<Response> {
     const token = await this.accessTokenFactory();
-    const response = await this.fetchImpl(`https://sheets.googleapis.com/v4/spreadsheets${path}`, {
-      ...init,
-      headers: {
-        ...(init?.headers ?? {}),
-        Authorization: `Bearer ${token}`,
+    const response = await this.fetchImpl(
+      `https://sheets.googleapis.com/v4/spreadsheets${path}`,
+      {
+        ...init,
+        headers: {
+          ...(init?.headers ?? {}),
+          Authorization: `Bearer ${token}`,
+        },
       },
-    });
+    );
     if (!response.ok) {
-      throw new SheetsTransportError(`Google Sheets request failed: ${response.status}`, 500);
+      throw new SheetsTransportError(
+        `Google Sheets request failed: ${response.status}`,
+        500,
+      );
     }
     return response;
   }
 
   async getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata> {
-    const response = await this.request(`/${spreadsheetId}?fields=spreadsheetId,properties.title,sheets.properties`);
+    const response = await this.request(
+      `/${spreadsheetId}?fields=spreadsheetId,properties.title,sheets.properties`,
+    );
     return (await response.json()) as SpreadsheetMetadata;
   }
 
@@ -61,8 +73,12 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
     ranges: readonly string[],
   ): Promise<readonly SheetsTransportValueRange[]> {
     const params = new URLSearchParams({ ranges: ranges.join(',') });
-    const response = await this.request(`/${spreadsheetId}/values:batchGet?${params.toString()}`);
-    const body = (await response.json()) as { valueRanges?: SheetsTransportValueRange[] };
+    const response = await this.request(
+      `/${spreadsheetId}/values:batchGet?${params.toString()}`,
+    );
+    const body = (await response.json()) as {
+      valueRanges?: SheetsTransportValueRange[];
+    };
     return body.valueRanges ?? [];
   }
 
