@@ -55,6 +55,56 @@ export const parseRevisionId = (value: unknown): RevisionId =>
 export const parseAssetId = (value: unknown): AssetId =>
   parseStableId('assetId', value);
 
+function stableIdSuffix(seed: string): string {
+  let first = 0xdeadbeef ^ seed.length;
+  let second = 0x41c6ce57 ^ seed.length;
+  for (const character of seed) {
+    const code = character.codePointAt(0) as number;
+    first = Math.imul(first ^ code, 2654435761);
+    second = Math.imul(second ^ code, 1597334677);
+  }
+  first =
+    Math.imul(first ^ (first >>> 16), 2246822507) ^
+    Math.imul(second ^ (second >>> 13), 3266489909);
+  second =
+    Math.imul(second ^ (second >>> 16), 2246822507) ^
+    Math.imul(first ^ (first >>> 13), 3266489909);
+  return (
+    (second >>> 0).toString(16).padStart(8, '0') +
+    (first >>> 0).toString(16).padStart(8, '0')
+  );
+}
+
+function buildBoundedStableId(
+  prefix: string,
+  baseId: string,
+  revision: number,
+): string {
+  const candidate = `${prefix}-${baseId}-${revision}`;
+  if (candidate.length <= STABLE_ID_MAX_LENGTH) {
+    return candidate;
+  }
+  const suffix = stableIdSuffix(`${baseId}:${revision}`);
+  const available = STABLE_ID_MAX_LENGTH - prefix.length - suffix.length - 2;
+  return `${prefix}-${baseId.slice(0, available)}-${suffix}`;
+}
+
+export const buildProgressEventId = (
+  questId: QuestId,
+  revision: number,
+): ProgressEventId =>
+  parseProgressEventId(
+    buildBoundedStableId('progress', parseQuestId(questId), revision),
+  );
+
+export const buildRevisionId = (
+  questId: QuestId,
+  revision: number,
+): RevisionId =>
+  parseRevisionId(
+    buildBoundedStableId('revision', parseQuestId(questId), revision),
+  );
+
 export function parseIdempotencyKey(value: unknown): IdempotencyKey {
   if (typeof value !== 'string') {
     throw new DomainValidationError('idempotencyKey must be a string.', {

@@ -9,6 +9,7 @@ credentials, changes workflows or authorizes paid services.
 - [R0 conditional cost model](r0-cost-model.md)
 - [Domain contracts, transitions, authorization and error contract](domain-contracts.md)
 - [Identity, authorization and invitation API](identity-api.md)
+- [Google Sheets repository adapter and recovery design](sheets-repository.md)
 
 Related work: epic
 [#239](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/239),

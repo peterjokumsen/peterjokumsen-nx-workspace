@@ -55,9 +55,3 @@ Thumbs.db
 .nx/migrate-runs
 .nx/polygraph
 .nx/self-healing
-
-# Google service account credentials (never commit)
-*service-account*.json
-*-service-account-key.json
-google-credentials*.json
-*.pem

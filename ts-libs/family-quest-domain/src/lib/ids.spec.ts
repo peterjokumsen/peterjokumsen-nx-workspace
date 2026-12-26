@@ -1,5 +1,7 @@
 import { DomainValidationError } from './errors';
 import {
+  buildProgressEventId,
+  buildRevisionId,
   parseAssetId,
   parseCharacterId,
   parseIdempotencyKey,
@@ -8,6 +10,7 @@ import {
   parseProgressEventId,
   parseQuestId,
   parseRevisionId,
+  STABLE_ID_PATTERN,
 } from './ids';
 
 describe('stable IDs', () => {
@@ -43,5 +46,24 @@ describe('stable IDs', () => {
     ['unsupported characters', 'retry key!'],
   ])('rejects invalid idempotency key: %s', (_name, value) => {
     expect(() => parseIdempotencyKey(value)).toThrow(DomainValidationError);
+  });
+
+  it('builds bounded stable progress and revision IDs for maximum-length quest IDs', () => {
+    const maxQuestId = parseQuestId('q'.repeat(80));
+    const progressId = buildProgressEventId(maxQuestId, 12);
+    const revisionId = buildRevisionId(maxQuestId, 12);
+    expect(progressId.length).toBeLessThanOrEqual(80);
+    expect(revisionId.length).toBeLessThanOrEqual(80);
+    expect(progressId).toMatch(STABLE_ID_PATTERN);
+    expect(revisionId).toMatch(STABLE_ID_PATTERN);
+    expect(progressId).not.toBe(
+      buildProgressEventId(parseQuestId('q'.repeat(79) + 'r'), 12),
+    );
+    expect(buildProgressEventId(parseQuestId('quest-short'), 2)).toBe(
+      'progress-quest-short-2',
+    );
+    expect(buildRevisionId(parseQuestId('quest-short'), 2)).toBe(
+      'revision-quest-short-2',
+    );
   });
 });
