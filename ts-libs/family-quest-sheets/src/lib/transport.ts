@@ -94,7 +94,7 @@ function rangeSheetName(range: string): string {
 function columnToIndex(column: string): number {
   let index = 0;
   for (const character of column.toUpperCase()) {
-    index = index * 26 + (character.charCodeAt(0) - 64);
+    index = index * 26 + ((character.codePointAt(0) as number) - 64);
   }
   return index - 1;
 }
@@ -103,10 +103,8 @@ function parseRangeStart(range: string): {
   readonly row: number;
   readonly column: number;
 } {
-  const cellPart = range.includes('!')
-    ? (range.split('!')[1] as string)
-    : 'A1';
-  const match = cellPart.match(/^([A-Za-z]+)(\d+)?/);
+  const cellPart = range.includes('!') ? (range.split('!')[1] as string) : 'A1';
+  const match = /^([A-Za-z]+)(\d+)?/.exec(cellPart);
   if (match === null) {
     throw new SheetsTransportError(
       `Invalid Google Sheets range: ${range}`,
@@ -224,45 +222,7 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
         ? data.slice(0, selectedFailure.applyCount)
         : data;
     for (const update of updates) {
-      const sheet = this.requireSheet(
-        spreadsheet,
-        rangeSheetName(update.range),
-      );
-      const { row: startRow, column: startColumn } = parseRangeStart(
-        update.range,
-      );
-      const values = update.values;
-      let maxRow = sheet.values.length;
-      for (let rowIndex = 0; rowIndex < values.length; rowIndex += 1) {
-        const sourceRow = values[rowIndex] as readonly string[];
-        const targetRowIndex = startRow + rowIndex;
-        while (sheet.values.length <= targetRowIndex) {
-          sheet.values.push([]);
-        }
-        const targetRow = sheet.values[targetRowIndex] as string[];
-        let maxColumn = targetRow.length;
-        for (
-          let columnIndex = 0;
-          columnIndex < sourceRow.length;
-          columnIndex += 1
-        ) {
-          maxColumn = Math.max(maxColumn, startColumn + columnIndex + 1);
-        }
-        while (targetRow.length < maxColumn) {
-          targetRow.push('');
-        }
-        for (
-          let columnIndex = 0;
-          columnIndex < sourceRow.length;
-          columnIndex += 1
-        ) {
-          const value = sourceRow[columnIndex];
-          if (value !== undefined) {
-            targetRow[startColumn + columnIndex] = value;
-          }
-        }
-        maxRow = Math.max(maxRow, targetRowIndex + 1);
-      }
+      this.applyRangeUpdate(spreadsheet, update);
     }
     if (
       selectedFailure?.mode === 'partial' ||
@@ -331,6 +291,48 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
   /** Test helper: remove a sheet to model missing schema/migration states. */
   deleteSheet(title: string): void {
     this.requireSpreadsheet(this.spreadsheetId).sheets.delete(title);
+  }
+
+  private applyRangeUpdate(
+    spreadsheet: FakeSpreadsheet,
+    update: SheetsTransportDataUpdate,
+  ): void {
+    const sheet = this.requireSheet(spreadsheet, rangeSheetName(update.range));
+    const { row: startRow, column: startColumn } = parseRangeStart(
+      update.range,
+    );
+    const values = update.values;
+    let maxRow = sheet.values.length;
+    for (let rowIndex = 0; rowIndex < values.length; rowIndex += 1) {
+      const sourceRow = values[rowIndex] as readonly string[];
+      const targetRowIndex = startRow + rowIndex;
+      while (sheet.values.length <= targetRowIndex) {
+        sheet.values.push([]);
+      }
+      const targetRow = sheet.values[targetRowIndex] as string[];
+      let maxColumn = targetRow.length;
+      for (
+        let columnIndex = 0;
+        columnIndex < sourceRow.length;
+        columnIndex += 1
+      ) {
+        maxColumn = Math.max(maxColumn, startColumn + columnIndex + 1);
+      }
+      while (targetRow.length < maxColumn) {
+        targetRow.push('');
+      }
+      for (
+        let columnIndex = 0;
+        columnIndex < sourceRow.length;
+        columnIndex += 1
+      ) {
+        const value = sourceRow[columnIndex];
+        if (value !== undefined) {
+          targetRow[startColumn + columnIndex] = value;
+        }
+      }
+      maxRow = Math.max(maxRow, targetRowIndex + 1);
+    }
   }
 
   private requireSpreadsheet(spreadsheetId: string): FakeSpreadsheet {
