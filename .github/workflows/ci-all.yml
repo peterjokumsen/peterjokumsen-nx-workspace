@@ -20,7 +20,7 @@ jobs:
   # repo-wide lint checks
   lint:
     runs-on: ubuntu-latest
-    name: 'Lint 🔎'
+    name: 'Repository checks 🔎'
     permissions:
       contents: read
     env:
@@ -57,14 +57,79 @@ jobs:
             | tar -xz -C "$install_dir" gitleaks
           chmod +x "$install_dir/gitleaks"
 
-      - name: 'Run repo lint 🔎'
-        run: pnpm lint:repo
+      - name: 'Markdown lint 📝'
+        id: markdown
+        continue-on-error: true
+        run: pnpm run lint:markdown
+
+      - name: 'Spell check 🔤'
+        id: spell
+        continue-on-error: true
+        run: pnpm run lint:spell
+
+      - name: 'Copy-paste detection 📋'
+        id: copy_paste
+        continue-on-error: true
+        run: pnpm run lint:copy-paste
+
+      - name: 'EditorConfig check 📐'
+        id: editorconfig
+        continue-on-error: true
+        run: pnpm run lint:editorconfig
+
+      - name: 'Shell lint 🐚'
+        id: shell
+        continue-on-error: true
+        run: pnpm run lint:shell
+
+      - name: 'GitHub Actions lint ⚙️'
+        id: actions
+        continue-on-error: true
+        run: pnpm run lint:actions
+
+      - name: 'YAML lint 📄'
+        id: yaml
+        continue-on-error: true
+        run: pnpm run lint:yaml
+
+      - name: 'Secrets scan 🔐'
+        id: secrets
+        continue-on-error: true
+        run: pnpm run lint:secrets
+
+      - name: 'Aggregate repository check results 📊'
+        if: always()
+        shell: bash
+        env:
+          MARKDOWN: ${{ steps.markdown.outcome }}
+          SPELL: ${{ steps.spell.outcome }}
+          COPY_PASTE: ${{ steps.copy_paste.outcome }}
+          EDITORCONFIG: ${{ steps.editorconfig.outcome }}
+          SHELL: ${{ steps.shell.outcome }}
+          ACTIONS: ${{ steps.actions.outcome }}
+          YAML: ${{ steps.yaml.outcome }}
+          SECRETS: ${{ steps.secrets.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in "markdown:$MARKDOWN" "spell:$SPELL" "copy-paste:$COPY_PASTE" "editorconfig:$EDITORCONFIG" "shell:$SHELL" "actions:$ACTIONS" "yaml:$YAML" "secrets:$SECRETS"; do
+            name="${pair%%:*}"
+            outcome="${pair#*:}"
+            echo "::notice::${name}=${outcome}"
+            if [ "$outcome" != "success" ]; then
+              failed=1
+              echo "::error::Repository check '${name}' failed (${outcome})."
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
 
   # lint and test all affected
   test_and_lint:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    name: 'Test & lint 🧪'
+    name: 'Nx project checks 🧪'
     steps:
       - name: 'Checkout 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -105,13 +170,13 @@ jobs:
         shell: bash
         run: |
           echo "::group::nx affected -t lint test --configuration=ci"
-          pnpm exec nx affected -t lint test --configuration=ci
+          NX_OUTPUT_STYLE=static pnpm exec nx affected -t lint test --configuration=ci
           echo "::endgroup::"
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
       - name: 'Lint, Test all 🧪'
-        run: pnpm exec nx run-many -t lint test --configuration=ci
+        run: NX_OUTPUT_STYLE=static pnpm exec nx run-many -t lint test --configuration=ci
         if: github.event_name == 'push'
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
