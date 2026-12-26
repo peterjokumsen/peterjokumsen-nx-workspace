@@ -80,12 +80,12 @@ npx nx migrate latest
 
 #### Installing updated dependencies
 
-If `migrate` updated `package.json`, I've found that need to remove `package-lock.json` and `node_modules` before running `npm install` to avoid issues with `npm` and `yarn` dependencies.
+If `migrate` updated `package.json`, remove `pnpm-lock.yaml` and `node_modules` before running `pnpm install` to avoid issues with mixed dependency managers.
 
 After installing dependencies, buildable libraries with `peerDependencies` may need to be updated. Node script `update-peer-dependencies.js` can be run to update the `peerDependencies` in the `package.json` files.
 
 ```bash
-npm run update-peer-dependencies
+pnpm run update-peer-dependencies
 ```
 
 If lint fails due to `@nx/dependency-checks` rule, try to run `npx nx reset` to reset `Nx` daemon and cache.
@@ -184,13 +184,13 @@ When running `swa:{application}`, open `http://localhost:4280` in browser to vie
 ### Running `blog` locally
 
 ```bash
-npm run swa:blog
+pnpm run swa:blog
 ```
 
 ### Running `tasks-to-do` locally
 
 ```bash
-npm run swa:tasks-to-do
+pnpm run swa:tasks-to-do
 ```
 
 ## Code coverage
