@@ -73,6 +73,7 @@
     "prerender",
     "qodana",
     "readback",
+    "redeployments",
     "sarif",
     "securestring",
     "shellcheck",
