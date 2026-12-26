@@ -6,6 +6,7 @@ export * from './lib/identity';
 export * from './lib/ids';
 export * from './lib/mock-repository';
 export * from './lib/models';
+export * from './lib/mutation';
 export * from './lib/repository';
 export * from './lib/transitions';
 export * from './lib/validation';

@@ -1,8 +1,17 @@
 import {
   createDeterministicClock,
+  createSystemClock,
   DEFAULT_DETERMINISTIC_CLOCK_START,
 } from './clock';
 import { DomainValidationError } from './errors';
+
+describe('createSystemClock', () => {
+  it('returns a wall-clock UTC timestamp', () => {
+    const clock = createSystemClock();
+    const timestamp = clock.now();
+    expect(timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+});
 
 describe('createDeterministicClock', () => {
   it('returns deterministic sequential timestamps from the default start', () => {

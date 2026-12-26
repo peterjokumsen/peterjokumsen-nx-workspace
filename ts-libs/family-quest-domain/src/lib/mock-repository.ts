@@ -10,7 +10,6 @@ import {
   DomainValidationError,
   IdempotencyConflictError,
   NotFoundError,
-  RevisionConflictError,
 } from './errors';
 import {
   SYNTHETIC_ASSETS,
@@ -31,26 +30,24 @@ import {
   parseIdempotencyKey,
   parseInvitationId,
   parseMemberId,
-  parseProgressEventId,
   parseQuestId,
-  parseRevisionId,
   type IdempotencyKey,
   type MemberId,
   type QuestId,
 } from './ids';
 import {
-  FAMILY_QUEST_SCHEMA_VERSION,
   IDENTITY_PROVIDERS,
   MEMBER_ROLES,
   type Invitation,
   type Member,
   type ProgressEvent,
-  type ProgressEventType,
   type Quest,
-  type QuestAction,
   type QuestRevision,
-  type QuestTransitionRequest,
 } from './models';
+import {
+  applyQuestTransitionMutation,
+  normalizeQuestTransitionRequest,
+} from './mutation';
 import type {
   ClaimInvitationInput,
   ClaimInvitationResult,
@@ -60,7 +57,6 @@ import type {
   RevokeInvitationInput,
   TransitionQuestInput,
 } from './repository';
-import { applyQuestTransition } from './transitions';
 import {
   assertEnum,
   assertPositiveInteger,
@@ -68,8 +64,6 @@ import {
   assertText,
   assertValidInvitation,
   assertValidMember,
-  assertValidProgressEvent,
-  assertValidQuestRevision,
   assertValidQuestTransitionRequest,
   parseIsoDateTime,
 } from './validation';
@@ -81,87 +75,6 @@ export interface SyntheticFamilyQuestRepositoryOptions {
 interface IdempotencyRecord {
   readonly fingerprint: string;
   readonly result: unknown;
-}
-
-function normalizeTransition(
-  transition: QuestTransitionRequest,
-): Record<string, unknown> {
-  switch (transition.type) {
-    case 'start':
-      return { type: 'start' };
-    case 'complete':
-      return { type: 'complete', note: transition.note ?? null };
-    case 'dispute':
-      return { type: 'dispute', reason: transition.reason };
-    case 'resolve-dispute':
-      return {
-        type: 'resolve-dispute',
-        reason: transition.reason,
-        outcome: transition.outcome,
-      };
-  }
-}
-
-function toQuestAction(
-  transition: QuestTransitionRequest,
-  actorMemberId: QuestAction['actorMemberId'],
-  occurredAt: QuestAction['occurredAt'],
-): QuestAction {
-  switch (transition.type) {
-    case 'start':
-      return { type: 'start', actorMemberId, occurredAt };
-    case 'complete':
-      return transition.note === undefined
-        ? { type: 'complete', actorMemberId, occurredAt }
-        : {
-            type: 'complete',
-            actorMemberId,
-            occurredAt,
-            note: transition.note,
-          };
-    case 'dispute':
-      return {
-        type: 'dispute',
-        actorMemberId,
-        occurredAt,
-        reason: transition.reason,
-      };
-    case 'resolve-dispute':
-      return {
-        type: 'resolve-dispute',
-        actorMemberId,
-        occurredAt,
-        reason: transition.reason,
-        outcome: transition.outcome,
-      };
-  }
-}
-
-function toProgressEventType(action: QuestAction): ProgressEventType {
-  switch (action.type) {
-    case 'start':
-      return 'started';
-    case 'complete':
-      return 'completed';
-    case 'dispute':
-      return 'disputed';
-    case 'resolve-dispute':
-      return action.outcome === 'upheld-completion'
-        ? 'dispute-resolved'
-        : 'reopened';
-  }
-}
-
-function progressNote(action: QuestAction): string | undefined {
-  switch (action.type) {
-    case 'complete':
-      return action.note?.trim();
-    case 'dispute':
-    case 'resolve-dispute':
-      return action.reason.trim();
-    case 'start':
-      return undefined;
-  }
 }
 
 export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
@@ -457,61 +370,33 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
       actorMemberId: member.id,
       questId,
       expectedRevision,
-      transition: normalizeTransition(transition),
+      transition: normalizeQuestTransitionRequest(transition),
     });
 
     return this.executeIdempotent(idempotencyKey, fingerprint, () => {
       const quest = this.findQuest(questId);
-      if (quest.revision !== expectedRevision) {
-        throw new RevisionConflictError(
-          quest.id,
-          expectedRevision,
-          quest.revision,
-        );
-      }
-
       const occurredAt = this.clock.now();
-      const action = toQuestAction(transition, member.id, occurredAt);
-      const nextQuest = applyQuestTransition(quest, expectedRevision, action);
-      const eventType = toProgressEventType(action);
-      const note = progressNote(action);
-      const eventBase = {
-        id: parseProgressEventId(
-          `progress-${nextQuest.id}-${nextQuest.revision}`,
-        ),
-        questId,
-        revision: nextQuest.revision,
-        type: eventType,
+      const mutation = applyQuestTransitionMutation({
+        quest,
+        expectedRevision,
         actorMemberId: member.id,
         occurredAt,
-      };
-      const progressEvent = assertValidProgressEvent(
-        note === undefined ? eventBase : { ...eventBase, note },
-      );
-      const revision = assertValidQuestRevision({
-        id: parseRevisionId(`revision-${nextQuest.id}-${nextQuest.revision}`),
-        schemaVersion: FAMILY_QUEST_SCHEMA_VERSION,
-        questId,
-        revision: nextQuest.revision,
-        action: eventType,
-        actorMemberId: member.id,
-        recordedAt: occurredAt,
-        snapshot: nextQuest,
+        transition,
       });
 
       this.quests = this.quests.map((candidate) =>
-        candidate.id === questId ? nextQuest : candidate,
+        candidate.id === questId ? mutation.quest : candidate,
       );
       this.revisions = new Map(this.revisions).set(questId, [
         ...(this.revisions.get(questId) as readonly QuestRevision[]),
-        revision,
+        mutation.revision,
       ]);
       this.progressEvents = new Map(this.progressEvents).set(questId, [
         ...(this.progressEvents.get(questId) as readonly ProgressEvent[]),
-        progressEvent,
+        mutation.progressEvent,
       ]);
 
-      return { quest: nextQuest, revision, progressEvent };
+      return mutation;
     });
   }
 

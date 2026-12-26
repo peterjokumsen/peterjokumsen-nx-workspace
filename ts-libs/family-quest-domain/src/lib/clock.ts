@@ -31,3 +31,11 @@ export function createDeterministicClock(
     },
   };
 }
+
+export function createSystemClock(): Clock {
+  return {
+    now(): IsoDateTime {
+      return new Date().toISOString() as IsoDateTime;
+    },
+  };
+}
