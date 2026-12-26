@@ -114,6 +114,39 @@ describe('Family Quest Sheets backup and restore', () => {
     );
   });
 
+  it('retries a partial restore failure and then validates readback', async () => {
+    const options = await createSeededOptions();
+    const backup = await exportFamilyQuestBackup(options);
+    const originalWrite = options.transport.batchUpdateValues.bind(
+      options.transport,
+    );
+    let failedOnce = false;
+    jest
+      .spyOn(options.transport, 'batchUpdateValues')
+      .mockImplementation(async (...args) => {
+        if (!failedOnce) {
+          failedOnce = true;
+          await originalWrite(...args);
+          throw new Error('ambiguous restore failure');
+        }
+        await originalWrite(...args);
+      });
+
+    await expect(restoreFamilyQuestBackup(options, backup)).rejects.toThrow(
+      'ambiguous restore failure',
+    );
+    await expect(restoreFamilyQuestBackup(options, backup)).resolves.toEqual({
+      schemaVersion: 1,
+      restoredSheets: Object.keys(backup.tables),
+    });
+    const restoredTables = await readFamilyQuestSheetTables(
+      options.transport,
+      spreadsheetId,
+      ['Members'],
+    );
+    expect(restoredTables.Members).toEqual(backup.tables.Members);
+  });
+
   it('rejects invalid backups and uninitialized or unsupported destinations', async () => {
     const options = await createSeededOptions();
     const backup = await exportFamilyQuestBackup(options);

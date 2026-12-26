@@ -62,6 +62,7 @@ import {
   type StoredMember,
 } from './rows';
 import {
+  FAMILY_QUEST_SHEET_NAMES,
   readFamilyQuestSheetTables,
   sheetWriteRange,
   writeFamilyQuestSheetTables,
@@ -350,12 +351,9 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         input.expiresAt,
         'invitation.expiresAt',
       );
+      await this.recoverAllPendingRequests();
       const { tables, member, invitations, requests } =
         await this.loadAdminInvitationContext(actor);
-      const recoveredRequests = await this.recoverPendingRequests(
-        tables,
-        requests,
-      );
       const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
       const actorKey = requestActorMember(member.id);
       const fingerprint = JSON.stringify({
@@ -369,7 +367,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<Invitation>({
         currentTables: tables,
-        requests: recoveredRequests,
+        requests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -405,12 +403,9 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     return this.runSerialized(async () => {
       const invitationId = parseInvitationId(input.invitationId);
       const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
+      await this.recoverAllPendingRequests();
       const { tables, member, invitations, requests } =
         await this.loadAdminInvitationContext(actor);
-      const recoveredRequests = await this.recoverPendingRequests(
-        tables,
-        requests,
-      );
       const actorKey = requestActorMember(member.id);
       const fingerprint = JSON.stringify({
         operation: 'revokeInvitation',
@@ -419,7 +414,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<Invitation>({
         currentTables: tables,
-        requests: recoveredRequests,
+        requests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -466,6 +461,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         1,
         80,
       );
+      await this.recoverAllPendingRequests();
       const tables = await readFamilyQuestSheetTables(
         this.transport,
         this.spreadsheetId,
@@ -479,10 +475,6 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         decodeInvitationRow,
       );
       const requests = this.decodeTable(tables, 'Requests', decodeRequestRow);
-      const recoveredRequests = await this.recoverPendingRequests(
-        tables,
-        requests,
-      );
       const actorKey = requestActorIdentity(validatedIdentity);
       const fingerprint = JSON.stringify({
         operation: 'claimInvitation',
@@ -494,7 +486,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<ClaimInvitationResult>({
         currentTables: tables,
-        requests: recoveredRequests,
+        requests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -577,6 +569,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       );
       const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
       const transition = assertValidQuestTransitionRequest(input.transition);
+      await this.recoverAllPendingRequests();
       const tables = await readFamilyQuestSheetTables(
         this.transport,
         this.spreadsheetId,
@@ -586,10 +579,6 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       const member = assertActiveMember(members, actor);
       const quests = this.decodeTable(tables, 'Quests', decodeQuestRow);
       const requests = this.decodeTable(tables, 'Requests', decodeRequestRow);
-      const recoveredRequests = await this.recoverPendingRequests(
-        tables,
-        requests,
-      );
       const actorKey = requestActorMember(member.id);
       const fingerprint = JSON.stringify({
         operation: 'transitionQuest',
@@ -600,7 +589,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       });
       return this.executeDurable<QuestMutationResult>({
         currentTables: tables,
-        requests: recoveredRequests,
+        requests,
         ...this.durableKey(
           actorKey,
           idempotencyKey,
@@ -712,11 +701,13 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     return existing;
   }
 
-  private async recoverPendingRequests(
-    tables: FamilyQuestSheetTables,
-    requests: readonly DurableRequestRecord[],
-  ): Promise<readonly DurableRequestRecord[]> {
-    let currentRequests = [...requests];
+  private async recoverAllPendingRequests(): Promise<void> {
+    const tables = await readFamilyQuestSheetTables(
+      this.transport,
+      this.spreadsheetId,
+      FAMILY_QUEST_SHEET_NAMES,
+    );
+    const requests = this.decodeTable(tables, 'Requests', decodeRequestRow);
     for (const request of requests) {
       if (request.status !== 'pending') {
         continue;
@@ -727,12 +718,11 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         ...request,
         status: 'completed',
       };
-      currentRequests = currentRequests.map((candidate) =>
+      const updatedRequests = requests.map((candidate) =>
         candidate.requestKey === request.requestKey ? completed : candidate,
       );
-      await this.writeRequests(currentRequests);
+      await this.writeRequests(updatedRequests);
     }
-    return currentRequests;
   }
 
   private decodeMembers(

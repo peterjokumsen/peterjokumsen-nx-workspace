@@ -106,21 +106,21 @@ corrupt or not current.
 Before any real Google integration or live write activation under #258:
 
 1. Owner approves the write-serialization architecture (single trusted writer
-  or proven distributed lock/serialization) and identity/invitation decisions
-  from #249/ADR-001.
+   or proven distributed lock/serialization) and identity/invitation decisions
+   from #249/ADR-001.
 2. Create a **dedicated Google service account** only at authorized integration
-  time, least privilege: Google Sheets editor on the single intended private
-  sheet (and Drive viewer only on approved folders if needed later). Keep
-  service-account keys out of git, client bundles, logs, previews and public
-  artifacts; store only in owner-approved production secret storage; document
-  rotation/revocation and revocation runbook. Do not enable Google credentials
-  in SWA application settings while public/untrusted PR previews can run API
-  code (ADR-001 preview-isolation blocker).
+   time, least privilege: Google Sheets editor on the single intended private
+   sheet (and Drive viewer only on approved folders if needed later). Keep
+   service-account keys out of git, client bundles, logs, previews and public
+   artifacts; store only in owner-approved production secret storage; document
+   rotation/revocation and revocation runbook. Do not enable Google credentials
+   in SWA application settings while public/untrusted PR previews can run API
+   code (ADR-001 preview-isolation blocker).
 3. Use a disposable synthetic test sheet/range and run real contract tests
-  (reads/writes, stale revisions, ambiguous retries, partial recovery, backup/
-  restore, limits); verify actual Google Sheets API quotas/CAS behavior and
-  billing/Google storage headroom. Until then live integration remains
-  disabled and no live verification is claimed from mocks.
+   (reads/writes, stale revisions, ambiguous retries, partial recovery, backup/
+   restore, limits); verify actual Google Sheets API quotas/CAS behavior and
+   billing/Google storage headroom. Until then live integration remains
+   disabled and no live verification is claimed from mocks.
 
 ## Validation
 

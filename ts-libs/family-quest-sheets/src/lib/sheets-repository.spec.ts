@@ -900,6 +900,94 @@ describe('SheetsFamilyQuestRepository contract', () => {
     expect(members).toHaveLength(4);
   });
 
+  it('recovers a pending claim before a competing revoke is attempted', async () => {
+    const { repository, transport, serializer } = await setup();
+    const invitation = await repository.createInvitation(adminSage, {
+      ...createInvitationInput(),
+      idempotencyKey: parseIdempotencyKey('sheet-pending-competing-invite'),
+      recipientIdentitySubject: 'synthetic-pending-competing',
+    });
+    const identity: VerifiedIdentity = {
+      provider: 'github',
+      subject: 'synthetic-pending-competing',
+    };
+    const claimInput = {
+      invitationId: parseInvitationId(invitation.id),
+      idempotencyKey: parseIdempotencyKey('sheet-pending-competing-claim'),
+      tokenHash: 'a'.repeat(64),
+      memberId: parseMemberId('member-pending-competing'),
+      displayName: 'Pending Competing Member',
+    };
+
+    transport.queueBatchUpdateValuesFailure('partial', {
+      applyCount: 1,
+      match: (data) => data.some((item) => item.range === 'Invitations!A1'),
+    });
+    await expect(
+      repository.claimInvitation(identity, claimInput),
+    ).rejects.toThrow(SheetsTransportError);
+
+    await expect(
+      repository.revokeInvitation(SYNTHETIC_PREVIEW_ACTOR, {
+        invitationId: parseInvitationId(invitation.id),
+        idempotencyKey: parseIdempotencyKey('sheet-competing-before-retry'),
+      }),
+    ).rejects.toThrow(AuthorizationError);
+
+    const fresh = new SheetsFamilyQuestRepository({
+      transport,
+      spreadsheetId,
+      serializer,
+    });
+    const recovered = await fresh.claimInvitation(identity, claimInput);
+    expect(recovered.invitation.status).toBe('accepted');
+    expect(await fresh.resolveMemberByIdentity(identity)).toMatchObject({
+      id: 'member-pending-competing',
+    });
+  });
+
+  it('recovers a pending quest transition before a competing transition is attempted', async () => {
+    const { repository, transport, serializer } = await setup();
+    const input = {
+      questId: lanternId,
+      expectedRevision: 1,
+      idempotencyKey: parseIdempotencyKey('sheet-pending-competing-transition'),
+      transition: { type: 'start' as const },
+    };
+
+    transport.queueBatchUpdateValuesFailure('partial', {
+      applyCount: 0,
+      match: (data) => data.some((item) => item.range === 'Quests!A1'),
+    });
+    await expect(
+      repository.transitionQuest(SYNTHETIC_MEMBER_ACTOR, input),
+    ).rejects.toThrow(SheetsTransportError);
+
+    await expect(
+      repository.transitionQuest(adminSage, {
+        questId: lanternId,
+        expectedRevision: 1,
+        idempotencyKey: parseIdempotencyKey('sheet-competing-transition'),
+        transition: { type: 'start' as const },
+      }),
+    ).rejects.toThrow(RevisionConflictError);
+
+    const fresh = new SheetsFamilyQuestRepository({
+      transport,
+      spreadsheetId,
+      serializer,
+    });
+    const recovered = await fresh.transitionQuest(
+      SYNTHETIC_MEMBER_ACTOR,
+      input,
+    );
+    expect(recovered.quest).toMatchObject({
+      id: lanternId,
+      status: 'in-progress',
+      revision: 2,
+    });
+  });
+
   it('keeps pending claims non-authorizing and recovers before conflicting writes', async () => {
     const { repository, transport, serializer } = await setup();
     const invitation = await repository.createInvitation(adminSage, {
