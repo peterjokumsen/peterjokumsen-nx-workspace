@@ -237,16 +237,6 @@ Free plan preconfigured providers are **GitHub** and **Microsoft Entra ID**:
 - **Preview cleanup:** close PR preview environments (including the new app) on
   PR close; cap previews at 3 concurrent environments.
 
-## Google integration authentication strategy (JSON-key, #258)
-
-- **Decision:** Use a Google service account JSON key (`GOOGLE_SERVICE_ACCOUNT_JSON`) read **exclusively from backend configuration**, never from the client bundle, git, fixtures or previews.
-- **Injectable auth:** `GoogleSheetsProvider` and `GoogleDriveProvider` accept an injectable authentication factory so tests can substitute credential-free mocks; production wiring resolves the JSON from backend env only.
-- **Environment isolation:** staging and production use independently configured service accounts with least privilege (Sheets editor on the single private sheet; Drive viewer on the allowed folder only). A key configured for the wrong environment returns a generic HTTP 500 and never silently falls back to mocks.
-- **Missing/invalid credentials:** return generic HTTP 500. No mock fallback in any environment that has live credentials configured; credential-free mocks remain available only for normal development and CI.
-- **Local integration:** explicit staging-only mode via `FAMILY_QUEST_REPOSITORY=google-staging` (requires valid staging credentials); default `mock` keeps CI credential-free.
-- **Secret protection:** `.gitignore` patterns, staged-file checks and CI secret scanning guard private keys.
-- **Cost:** no change to R0 target; Google APIs remain within free quota for the private sheet/folder.
-
 ## Open decisions and blockers (owner action required)
 
 These items block **live deployment**, not local synthetic development:
