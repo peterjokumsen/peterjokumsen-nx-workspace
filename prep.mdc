@@ -1,7 +1,7 @@
 ---
-description: Clean up formatting and run tests
+description: Follow the required commit and push checks
 globs:
 alwaysApply: true
 ---
 
-After changes applied, run prep-commit script to ensure formatting is correct and tests are passing.
+Follow the required checks in [AGENTS.md](AGENTS.md): run `pnpm run prep-commit` before committing and `pnpm run prep-push` before pushing.
