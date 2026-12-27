@@ -19,6 +19,7 @@ const ciContractsProject = JSON.parse(
 );
 
 test('CI preserves required check identities and exactly seven repository lint checks', () => {
+  assert.match(ci, /^name: 'CI'$/m);
   assert.match(ci, /name: 'Repository checks 🔎'/);
   assert.match(ci, /name: 'Nx project checks 🧪'/);
   assert.doesNotMatch(ci, /editorconfig/i);
@@ -99,7 +100,7 @@ test('CI publishes a versioned manifest only after successful checks', () => {
   assert.match(publish, /scripts\/ci\/affected-manifest\.mjs create/);
   assert.match(
     publish,
-    /actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4/,
+    /actions\/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v7/,
   );
   assert.match(publish, new RegExp(`name: ${MANIFEST_ARTIFACT_NAME}`));
   assert.match(publish, /if-no-files-found: error/);

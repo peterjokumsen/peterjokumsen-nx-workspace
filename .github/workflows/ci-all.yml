@@ -1,4 +1,4 @@
-name: '[🧪] all'
+name: 'CI'
 # Workflow to test, lint, check coverage and publish the versioned CI manifest.
 # CD consumes the manifest from a successful run of this workflow.
 on:
@@ -256,7 +256,7 @@ jobs:
           workspace-root: .
 
       - name: 'Upload ${{ matrix.app }} artifact 📤'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v7
         with:
           name: app-artifact-${{ matrix.app }}
           path: ${{ runner.temp }}/artifact
@@ -332,14 +332,6 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: 'Publish coverage 📊'
-        if: github.event_name == 'push'
-        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
-        with:
-          directory: coverage
-          verbose: true
-          token: ${{ secrets.CODECOV_TOKEN }}
-
   # Publish only after every required check succeeded, tied to this exact run.
   publish_manifest:
     needs: [lint, test_and_lint, prepare_affected, build_artifacts]
@@ -385,7 +377,7 @@ jobs:
             "${extra_args[@]}"
 
       - name: 'Upload CI manifest 📤'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v7
         with:
           name: ci-affected-manifest
           path: ${{ runner.temp }}/ci-affected-manifest.json

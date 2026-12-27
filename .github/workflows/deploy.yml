@@ -1,9 +1,9 @@
-name: '[🚀] deploy'
+name: 'CD'
 # CD is triggered exclusively by successful CI completion. Preview cleanup remains
 # independently triggered when a pull request is closed.
 on:
   workflow_run:
-    workflows: ['[🧪] all']
+    workflows: ['CI']
     types: [completed]
 concurrency:
   group: deploy-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
 
       - name: 'Download originating CI manifest 📥'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v8
         with:
           name: ci-affected-manifest
           run-id: ${{ github.event.workflow_run.id }}
@@ -124,7 +124,7 @@ jobs:
 
       - name: 'Download originating artifact 📥'
         if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v8
         with:
           name: app-artifact-${{ matrix.app }}
           run-id: ${{ needs.prepare_deployment.outputs.run_id }}
@@ -191,7 +191,7 @@ jobs:
 
       - name: 'Download originating artifact 📥'
         if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v8
         with:
           name: app-artifact-${{ matrix.app }}
           run-id: ${{ needs.prepare_deployment.outputs.run_id }}
