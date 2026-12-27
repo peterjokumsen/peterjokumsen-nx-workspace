@@ -18,12 +18,14 @@ import {
   parseIdempotencyKey,
   parseIsoDate,
   parseIsoDateTime,
+  type Ability,
   type AssetMetadata,
   type Character,
   type CharacterId,
   type Invitation,
   type IsoDate,
   type IsoDateTime,
+  type Location,
   type Member,
   type MemberId,
   type ProgressEvent,
@@ -1085,5 +1087,55 @@ export function decodeRequestRow(row: readonly string[]): DurableRequestRecord {
     createdAt: parseIsoDateTime(row[6], 'request.createdAt'),
     updatedAt: parseIsoDateTime(row[7], 'request.updatedAt'),
     result: parsed,
+  };
+}
+
+export function encodeAbilityRowV2(ability: Ability): string[] {
+  return [
+    ability.id,
+    ability.characterId,
+    ability.name,
+    ability.description ?? '',
+    String(ability.isUltimate ?? false),
+    String(ability.isSignature ?? false),
+    String(ability.sortOrder ?? ''),
+    String(ability.revision ?? ''),
+  ];
+}
+
+export function decodeAbilityRowV2(row: readonly string[]): Ability {
+  return {
+    id: row[0],
+    characterId: row[1] as CharacterId,
+    name: row[2],
+    description: row[3] || undefined,
+    isUltimate: row[4] === 'true',
+    isSignature: row[5] === 'true',
+    sortOrder: row[6] ? Number(row[6]) : undefined,
+    revision: row[7] ? Number(row[7]) : undefined,
+  };
+}
+
+export function encodeLocationRowV2(location: Location): string[] {
+  return [
+    location.id,
+    location.name,
+    location.description ?? '',
+    location.status ?? '',
+    location.questId ?? '',
+    String(location.revision ?? ''),
+    location.sourceBlockId ?? '',
+  ];
+}
+
+export function decodeLocationRowV2(row: readonly string[]): Location {
+  return {
+    id: row[0],
+    name: row[1],
+    description: row[2] || undefined,
+    status: row[3] || undefined,
+    questId: (row[4] || undefined) as QuestId | undefined,
+    revision: row[5] ? Number(row[5]) : undefined,
+    sourceBlockId: row[6] || undefined,
   };
 }
