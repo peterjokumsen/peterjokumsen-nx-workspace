@@ -56,8 +56,9 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
       },
     );
     if (!response.ok) {
+      const body = await response.text().catch(() => '');
       throw new SheetsTransportError(
-        `Google Sheets request failed: ${response.status}`,
+        `Google Sheets request failed: ${response.status} ${body}`,
         500,
       );
     }
