@@ -25,7 +25,9 @@ not live readiness evidence.
   the deployment registry, including the credential-free packager.
 - **Credential-bearing production job:** CD's `prepare_deployment` validates
   the originating trusted main push and selects eligible applications.
-  The shared `deploy_isolated` matrix uses the registry's
+  The shared `deploy_isolated` matrix calls the isolated deployment workflow.
+  A gated application remains visible by name without entering the protected
+  job; only a validated, authorized intent can select the registry's
   `family-quest-production` protected environment and separate credentials.
   The registry requires `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED`; live
   authorization is still withheld (the workflow does not supply it).

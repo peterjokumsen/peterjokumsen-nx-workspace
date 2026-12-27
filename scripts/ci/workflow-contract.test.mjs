@@ -15,6 +15,10 @@ const deploy = readFileSync(
   join(workspaceRoot, '.github/workflows/deploy.yml'),
   'utf8',
 );
+const deployIsolated = readFileSync(
+  join(workspaceRoot, '.github/workflows/_deploy-isolated.yml'),
+  'utf8',
+);
 const cleanup = readFileSync(
   join(workspaceRoot, '.github/workflows/cleanup-previews.yml'),
   'utf8',
@@ -175,17 +179,61 @@ test('CD matrix job names identify the application without matrix metadata', () 
   );
   assert.match(
     jobBlock(deploy, 'deploy_isolated'),
-    /^    name: '🔐 Deploy \$\{\{ matrix\.app \}\}'$/m,
+    /^    name: '🔐 \$\{\{ matrix\.label \}\}'$/m,
   );
 });
 
+test('isolated display rows cannot start a protected job without trusted authorization', () => {
+  const caller = jobBlock(deploy, 'deploy_isolated');
+  assert.match(caller, /outputs\.validated == 'true'/);
+  assert.match(caller, /matrix_isolated_display != '\[\]'/);
+  assert.match(
+    caller,
+    /fromJSON\(needs\.prepare_deployment\.outputs\.matrix_isolated_display\)/,
+  );
+  assert.match(caller, /deploy_enabled: \$\{\{ matrix\.deployEnabled \}\}/);
+  assert.match(caller, /uses: \.\/\.github\/workflows\/_deploy-isolated\.yml/);
+  assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps|secrets):/m);
+
+  assert.match(deployIsolated, /on:\n  workflow_call:/);
+  assert.match(
+    deployIsolated,
+    /deploy_enabled:\n        type: boolean\n        required: true/,
+  );
+  const protectedJob = jobBlock(deployIsolated, 'deploy');
+  const condition = protectedJob
+    .split('    if: |\n')[1]
+    .split('    runs-on:')[0]
+    .trim()
+    .replace(/\s+/g, ' ');
+  assert.equal(
+    condition,
+    "inputs.deploy_enabled == true && inputs.app != '' && " +
+      "inputs.environment_name != '' && inputs.deploy_environment != '' && " +
+      "inputs.event == 'push' && github.event_name == 'workflow_run' && " +
+      "github.ref == 'refs/heads/main' && " +
+      "github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) && " +
+      "github.event.workflow_run.conclusion == 'success' && " +
+      "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && " +
+      'github.event.workflow_run.repository.full_name == github.repository && ' +
+      'github.event.workflow_run.head_repository.full_name == github.repository && ' +
+      "inputs.run_id == format('{0}', github.event.workflow_run.id) && " +
+      'inputs.sha == github.event.workflow_run.head_sha',
+  );
+  assert.match(
+    protectedJob,
+    /environment: \$\{\{ inputs\.environment_name \}\}/,
+  );
+  assert.match(protectedJob, /id-token: write/);
+  assert.match(protectedJob, /run-id: \$\{\{ inputs\.run_id \}\}/);
+});
+
 test('cross-run downloads have explicit read permissions and runtime-compatible pins', () => {
-  for (const job of [
-    'prepare_deployment',
-    'deploy_shared',
-    'deploy_isolated',
+  for (const block of [
+    jobBlock(deploy, 'prepare_deployment'),
+    jobBlock(deploy, 'deploy_shared'),
+    jobBlock(deployIsolated, 'deploy'),
   ]) {
-    const block = jobBlock(deploy, job);
     assert.match(
       block,
       /permissions:\n      contents: read\n      actions: read/,

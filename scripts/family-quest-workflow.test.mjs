@@ -19,7 +19,14 @@ test('Family Quest production deployment is isolated behind main and protected e
     'utf8',
   );
   const shared = jobBlock(deploy, 'deploy_shared');
-  const isolated = jobBlock(deploy, 'deploy_isolated');
+  const isolatedCaller = jobBlock(deploy, 'deploy_isolated');
+  const isolated = jobBlock(
+    readFileSync(
+      join(workspaceRoot, '.github', 'workflows', '_deploy-isolated.yml'),
+      'utf8',
+    ),
+    'deploy',
+  );
   const close = jobBlock(cleanup, 'close');
   const config = JSON.parse(
     readFileSync(
@@ -39,13 +46,14 @@ test('Family Quest production deployment is isolated behind main and protected e
 
   // Isolated Family Quest deployment requires trusted main push, protected
   // environment, distinct credentials and explicit authorization.
-  assert.match(isolated, /environment: \$\{\{ matrix\.environmentName \}\}/);
+  assert.match(isolated, /environment: \$\{\{ inputs\.environment_name \}\}/);
   assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_CLIENT_ID/);
   assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_TENANT_ID/);
   assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID/);
   assert.doesNotMatch(isolated, /secrets\.AZURE_CLIENT_ID/);
   assert.match(isolated, /deploy-app-artifact/);
-  assert.match(isolated, /matrix_isolated != '\[\]'/);
+  assert.match(isolatedCaller, /matrix_isolated_display != '\[\]'/);
+  assert.match(isolated, /inputs\.deploy_enabled == true/);
   assert.equal(familyQuest.preview.enabled, false);
   assert.equal(familyQuest.cleanup.enabled, false);
   assert.equal(
