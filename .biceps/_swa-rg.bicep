@@ -16,6 +16,8 @@ param dailyQuotaGb string = '-1'
 @minValue(0)
 @maxValue(100)
 param appInsightsSamplingPercentage int = 100
+@description('Whether Azure Static Web Apps built-in staging environments are enabled.')
+param stagingEnvironmentPolicy string = 'Enabled'
 
 var subDomainToUse = subDomain == '' ? appName : subDomain
 var swaName = '${appName}-static-web-app'
@@ -46,6 +48,7 @@ module staticWebApp './_static-web-app.bicep' = {
     appInsightsId: appInsights.outputs.id
     appInsightsConnectionString: appInsights.outputs.connectionString
     appInsightsInstrumentationKey: appInsights.outputs.instrumentationKey
+    stagingEnvironmentPolicy: stagingEnvironmentPolicy
   }
 }
 

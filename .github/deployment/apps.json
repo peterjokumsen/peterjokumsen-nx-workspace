@@ -122,6 +122,9 @@
         "environment": "production",
         "authorizationVariable": "FAMILY_QUEST_DEPLOYMENT_AUTHORIZED",
         "requiresResourceReadiness": true,
+        "resourceName": "family-quest-static-web-app",
+        "resourceGroup": "family-quest-swa-rg",
+        "stagingEnvironmentPolicy": "Disabled",
         "provision": {
           "enabled": true,
           "parameters": {
