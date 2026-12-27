@@ -1450,3 +1450,62 @@ export function decodeGuideBlockRowV2(row: readonly string[]): GuideBlock {
     sourceSequence: parseV2Integer(r[4], 'guideBlock.sourceSequence', 0),
   };
 }
+
+export function encodeMetaRowV2(key: string, value: string): string[] {
+  return [key, value];
+}
+
+export function decodeMetaRowV2(row: readonly string[]): {
+  key: string;
+  value: string;
+} {
+  return { key: row[0], value: row[1] };
+}
+
+export function encodeMutationJournalRowV2(entry: {
+  requestKey: string;
+  actorKey: string;
+  idempotencyKey: string;
+  operation: string;
+  fingerprint: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  result: string;
+}): string[] {
+  return [
+    entry.requestKey,
+    entry.actorKey,
+    entry.idempotencyKey,
+    entry.operation,
+    entry.fingerprint,
+    entry.status,
+    entry.createdAt,
+    entry.updatedAt,
+    entry.result,
+  ];
+}
+
+export function decodeMutationJournalRowV2(row: readonly string[]): {
+  requestKey: string;
+  actorKey: string;
+  idempotencyKey: string;
+  operation: string;
+  fingerprint: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  result: string;
+} {
+  return {
+    requestKey: row[0],
+    actorKey: row[1],
+    idempotencyKey: row[2],
+    operation: row[3],
+    fingerprint: row[4],
+    status: row[5],
+    createdAt: row[6],
+    updatedAt: row[7],
+    result: row[8],
+  };
+}
