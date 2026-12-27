@@ -112,6 +112,7 @@ jobs:
         include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_shared) }}
     steps:
       - name: 'Checkout trusted workspace 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: main
@@ -122,6 +123,7 @@ jobs:
         uses: ./.github/actions/install-deps
 
       - name: 'Download originating artifact 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: app-artifact-${{ matrix.app }}
@@ -177,6 +179,7 @@ jobs:
         include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_isolated) }}
     steps:
       - name: 'Checkout trusted workspace 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: main
@@ -187,6 +190,7 @@ jobs:
         uses: ./.github/actions/install-deps
 
       - name: 'Download originating artifact 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: app-artifact-${{ matrix.app }}
