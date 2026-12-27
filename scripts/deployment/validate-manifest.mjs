@@ -38,13 +38,11 @@ function runCli(argv) {
 
   const isPullRequest = run.event === 'pull_request';
   let pr = null;
-  let prState = null;
   if (isPullRequest) {
     const prResult = resolvePullRequestState(run, manifest, options);
     if (prResult.reason) {
       return output(options, fail(prResult.reason));
     }
-    prState = prResult.prState;
     pr = prResult.pr;
   }
 

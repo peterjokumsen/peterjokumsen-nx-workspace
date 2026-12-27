@@ -14,9 +14,13 @@ test('Family Quest production deployment is isolated behind main and protected e
     join(workspaceRoot, '.github', 'workflows', 'deploy.yml'),
     'utf8',
   );
+  const cleanup = readFileSync(
+    join(workspaceRoot, '.github', 'workflows', 'cleanup-previews.yml'),
+    'utf8',
+  );
   const shared = jobBlock(deploy, 'deploy_shared');
   const isolated = jobBlock(deploy, 'deploy_isolated');
-  const close = jobBlock(deploy, 'close');
+  const close = jobBlock(cleanup, 'close');
   const config = JSON.parse(
     readFileSync(
       join(workspaceRoot, '.github', 'deployment', 'apps.json'),

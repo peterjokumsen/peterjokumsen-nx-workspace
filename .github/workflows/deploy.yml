@@ -5,11 +5,6 @@ on:
   workflow_run:
     workflows: ['[🧪] all']
     types: [completed]
-  pull_request:
-    types: [closed]
-    branches:
-      - main
-
 concurrency:
   group: deploy-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -102,7 +97,9 @@ jobs:
     needs: prepare_deployment
     if: |
       needs.prepare_deployment.outputs.eligible == 'true' &&
-      needs.prepare_deployment.outputs.matrix_shared != '[]'
+      needs.prepare_deployment.outputs.matrix_shared != '[]' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     name: '🏭 & 🚀 shared applications'
     permissions:
@@ -165,7 +162,9 @@ jobs:
     needs: prepare_deployment
     if: |
       needs.prepare_deployment.outputs.eligible == 'true' &&
-      needs.prepare_deployment.outputs.matrix_isolated != '[]'
+      needs.prepare_deployment.outputs.matrix_isolated != '[]' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     name: '🔐 & 🚀 isolated applications'
     environment: ${{ matrix.environmentName }}
@@ -210,33 +209,3 @@ jobs:
           azure-client-id: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
           azure-tenant-id: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
           azure-subscription-id: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
-
-  # Independent PR-close cleanup; no dependency on CI completion.
-  close:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    name: '🧹 close preview'
-    permissions:
-      contents: read
-      id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [blog, bb-score, bullet-journal]
-    steps:
-      - name: 'Checkout trusted workspace 📥'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: main
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: 'Close preview for ${{ matrix.app }} 🚪'
-        uses: ./.github/actions/cleanup-preview
-        with:
-          app: ${{ matrix.app }}
-          pr-number: ${{ github.event.pull_request.number }}
-          workspace-root: .
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
