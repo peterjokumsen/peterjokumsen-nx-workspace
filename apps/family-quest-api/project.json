@@ -1,0 +1,16 @@
+{
+  "name": "family-quest-api-host",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/family-quest-api/src",
+  "projectType": "application",
+  "tags": ["family-quest"],
+  "targets": {
+    "serve": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "ts-node --require tsconfig-paths/register --project apps/family-quest-api/tsconfig.json apps/family-quest-api/src/main.ts",
+        "cwd": "{workspaceRoot}"
+      }
+    }
+  }
+}

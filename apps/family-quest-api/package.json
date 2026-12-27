@@ -1,0 +1,12 @@
+{
+  "name": "family-quest-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "serve": "ts-node --require tsconfig-paths/register --project tsconfig.json src/main.ts"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
