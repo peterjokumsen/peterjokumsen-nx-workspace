@@ -823,6 +823,36 @@ export function decodeProgressEventRow(row: readonly string[]): ProgressEvent {
   });
 }
 
+export function encodeQuestProgressRowV2(event: ProgressEvent): string[] {
+  return [
+    event.id,
+    event.questId,
+    event.type,
+    event.actorMemberId,
+    event.occurredAt,
+    '',
+    '',
+    event.note ?? '',
+    '',
+    String(event.revision),
+    '',
+  ];
+}
+
+export function decodeQuestProgressRowV2(
+  row: readonly string[],
+): ProgressEvent {
+  return assertValidProgressEvent({
+    id: row[0],
+    questId: row[1],
+    revision: Number(row[9]),
+    type: row[2],
+    actorMemberId: row[3],
+    occurredAt: row[4],
+    ...(row[7] === '' ? {} : { note: row[7] }),
+  });
+}
+
 export function encodeQuestRevisionRow(revision: QuestRevision): string[] {
   return [
     revision.id,
