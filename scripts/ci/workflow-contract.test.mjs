@@ -160,6 +160,25 @@ test('CD trigger uses the exact stable CI workflow name, not a trigger pattern',
   assert.doesNotMatch(cleanup, /workflow_run:/);
 });
 
+test('CD run names identify the originating CI run', () => {
+  assert.match(deploy, /^name: CD$/m);
+  assert.match(
+    deploy,
+    /^run-name: >-\n  Deploy: \$\{\{ github\.event\.workflow_run\.display_title \}\}\n  \(CI #\$\{\{ github\.event\.workflow_run\.run_number \}\}\)$/m,
+  );
+});
+
+test('CD matrix job names identify the application without matrix metadata', () => {
+  assert.match(
+    jobBlock(deploy, 'deploy_shared'),
+    /^    name: '🚀 Deploy \$\{\{ matrix\.app \}\}'$/m,
+  );
+  assert.match(
+    jobBlock(deploy, 'deploy_isolated'),
+    /^    name: '🔐 Deploy \$\{\{ matrix\.app \}\}'$/m,
+  );
+});
+
 test('cross-run downloads have explicit read permissions and runtime-compatible pins', () => {
   for (const job of [
     'prepare_deployment',

@@ -1,4 +1,7 @@
 name: CD
+run-name: >-
+  Deploy: ${{ github.event.workflow_run.display_title }}
+  (CI #${{ github.event.workflow_run.run_number }})
 # CD is triggered exclusively by successful CI completion. Preview cleanup remains
 # independently triggered when a pull request is closed.
 on:
@@ -102,7 +105,7 @@ jobs:
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    name: '🏭 & 🚀 shared applications'
+    name: '🚀 Deploy ${{ matrix.app }}'
     permissions:
       contents: read
       actions: read
@@ -170,7 +173,7 @@ jobs:
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    name: '🔐 & 🚀 isolated applications'
+    name: '🔐 Deploy ${{ matrix.app }}'
     environment: ${{ matrix.environmentName }}
     permissions:
       contents: read
