@@ -14,6 +14,7 @@ import {
   parseIsoDateTime,
   type AssetMetadata,
   type Character,
+  type CharacterId,
   type Invitation,
   type IsoDateTime,
   type Member,
@@ -80,6 +81,35 @@ export function decodeMemberRow(row: readonly string[]): StoredMember {
   return { member, identity };
 }
 
+export function encodeMemberRowV2(value: StoredMember): string[] {
+  return [
+    value.member.id,
+    `${value.identity.provider}:${value.identity.subject}`,
+    value.member.displayName,
+    value.member.role,
+    value.member.status,
+    value.member.createdAt,
+    value.member.updatedAt ?? '',
+  ];
+}
+
+export function decodeMemberRowV2(row: readonly string[]): StoredMember {
+  const [provider, ...rest] = row[1].split(':');
+  const member = assertValidMember({
+    id: row[0],
+    displayName: row[2],
+    role: row[3],
+    status: row[4],
+    createdAt: row[5],
+    updatedAt: row[6] || undefined,
+  });
+  const identity = assertVerifiedIdentity({
+    provider,
+    subject: rest.join(':'),
+  });
+  return { member, identity };
+}
+
 export function encodeCharacterRow(character: Character): string[] {
   return [
     character.id,
@@ -96,6 +126,45 @@ export function decodeCharacterRow(row: readonly string[]): Character {
     name: row[2],
     title: row[3],
   });
+}
+
+export function encodeCharacterRowV2(character: Character): string[] {
+  return [
+    character.id,
+    character.name,
+    character.title,
+    character.characterClass ?? '',
+    character.summary ?? '',
+    character.signatureAbility ?? '',
+    character.equipment ?? '',
+    character.comicWeakness ?? '',
+    character.visualContinuity ?? '',
+    character.personalQuest ?? '',
+    character.canonStatus ?? '',
+    String(character.revision ?? ''),
+    character.updatedAt ?? '',
+    character.sourceBlockId ?? '',
+  ];
+}
+
+export function decodeCharacterRowV2(row: readonly string[]): Character {
+  return {
+    id: row[0] as CharacterId,
+    memberId: null,
+    name: row[1],
+    title: row[2],
+    characterClass: row[3] || undefined,
+    summary: row[4] || undefined,
+    signatureAbility: row[5] || undefined,
+    equipment: row[6] || undefined,
+    comicWeakness: row[7] || undefined,
+    visualContinuity: row[8] || undefined,
+    personalQuest: row[9] || undefined,
+    canonStatus: row[10] || undefined,
+    revision: row[11] ? Number(row[11]) : undefined,
+    updatedAt: (row[12] || undefined) as IsoDateTime | undefined,
+    sourceBlockId: row[13] || undefined,
+  };
 }
 
 function parseJsonCell(value: string, field: string): unknown {
