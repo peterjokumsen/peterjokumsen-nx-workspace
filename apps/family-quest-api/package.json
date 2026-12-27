@@ -4,7 +4,8 @@
   "private": true,
   "type": "commonjs",
   "scripts": {
-    "serve": "ts-node --require tsconfig-paths/register --project tsconfig.json src/main.ts"
+    "serve": "npx ts-node --require tsconfig-paths/register --project tsconfig.json src/main.ts",
+    "init-sheet": "npx ts-node --require tsconfig-paths/register --project tsconfig.json src/init-sheet.ts"
   },
   "dependencies": {
     "express": "^4.21.2"
