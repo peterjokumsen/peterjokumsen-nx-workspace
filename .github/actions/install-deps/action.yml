@@ -4,17 +4,17 @@ description: 'Install dependencies and set NX cache'
 runs:
   using: 'composite'
   steps:
-    - uses: pnpm/action-setup@v5
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       name: Install pnpm
       with:
         run_install: false
 
     - name: Install Node.js
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
       with:
         node-version: 24
         cache: 'pnpm'
 
     - name: Install dependencies
       shell: bash
-      run: pnpm install
+      run: pnpm install --frozen-lockfile

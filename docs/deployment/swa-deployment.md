@@ -19,8 +19,9 @@ warning that does not fail the deployment itself.
 - `swa deploy` is wrapped in a 3-attempt retry loop with a 10-second delay
   between attempts in `.github/workflows/deploy.yml`.
 - Required check names (`Nx project checks 🧪`, `Repository checks 🔎`) are
-  unchanged; CD now starts only after a successful CI run and consumes its
-  versioned affected-project manifest.
+  unchanged; the `CD` workflow listens to `CI` completion and consumes its
+  versioned affected-project manifest only for successful runs. A valid empty
+  manifest skips deployment; PR-close cleanup remains independent.
 - No gates were weakened.
 
 ## Retry/idempotent behavior

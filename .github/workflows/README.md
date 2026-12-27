@@ -20,4 +20,12 @@ The the purpose of the workflow, with `_` in place of space.
 
 ### Actual workflows
 
-Currently not real naming convention created for these, to be made when there are more than 1.
+Use stable workflow names without trigger-pattern punctuation: `CI` and `CD`.
+CD listens to completion of CI and selects eligible applications only after
+validating the originating successful CI manifest. CI publishes the manifest
+even when no application build is needed; failed or cancelled required jobs
+never authorize deployment. PR-close cleanup remains independent.
+
+Badge links use workflow file paths, and descriptive job names remain
+unchanged for required checks. GitHub Actions runner dependencies support
+Node.js 24; retain existing coverage thresholds and publishing configuration.

@@ -22,8 +22,8 @@ Adhere to these rules for consistency and security:
 - **Node.js**: Always use **Node.js 24**.
 - **Package Manager**: Use **pnpm**.
 - **Automation**: Use the composite action `./.github/actions/install-deps` for setting up the environment.
-- **Naming**: Use descriptive names with emojis for clarity in the GitHub UI (e.g., `[🧪] all`, `🏭 & 🚀`).
-- **Permissions**: explicitly define `permissions` at the job or workflow level following the principle of least privilege.
+- **Naming**: Use simple stable workflow names (for example, `CI` and `CD`) for `workflow_run` triggers. Keep descriptive emojis in job and step names, not in trigger names. Keep required check names unchanged.
+- **Permissions**: Explicitly define `permissions` at the job or workflow level following the principle of least privilege.
 - **Secrets**: Use standardized secrets like `AZURE_CLIENT_ID`, `NX_CLOUD_ACCESS_TOKEN`, etc.
 
 ## 3. Validation

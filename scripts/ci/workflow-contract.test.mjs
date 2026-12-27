@@ -11,6 +11,14 @@ import { jobBlock } from './workflow-fixtures.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const ci = readFileSync(join(workspaceRoot, CI_WORKFLOW_PATH), 'utf8');
+const deploy = readFileSync(
+  join(workspaceRoot, '.github/workflows/deploy.yml'),
+  'utf8',
+);
+const cleanup = readFileSync(
+  join(workspaceRoot, '.github/workflows/cleanup-previews.yml'),
+  'utf8',
+);
 const packageJson = JSON.parse(
   readFileSync(join(workspaceRoot, 'package.json'), 'utf8'),
 );
@@ -22,6 +30,7 @@ test('CI preserves required check identities and exactly seven repository lint c
   assert.match(ci, /name: 'Repository checks 🔎'/);
   assert.match(ci, /name: 'Nx project checks 🧪'/);
   assert.doesNotMatch(ci, /editorconfig/i);
+  assert.doesNotMatch(packageJson.scripts['lint:repo'], /editorconfig/i);
 
   const lint = jobBlock(ci, 'lint');
   for (const id of [
@@ -95,11 +104,24 @@ test('CI publishes a versioned manifest only after successful checks', () => {
     publish,
     /needs: \[lint, test_and_lint, prepare_affected, build_artifacts\]/,
   );
-  assert.match(publish, /if: success\(\)/);
+  const condition = publish
+    .split('    if: |\n')[1]
+    .split('    runs-on:')[0]
+    .trim()
+    .replace(/\s+/g, ' ');
+  assert.equal(
+    condition,
+    "always() && !cancelled() && needs.lint.result == 'success' && " +
+      "needs.test_and_lint.result == 'success' && " +
+      "needs.prepare_affected.result == 'success' && " +
+      "(needs.build_artifacts.result == 'success' || " +
+      "(needs.build_artifacts.result == 'skipped' && " +
+      "needs.prepare_affected.outputs.deployable_candidates == '[]'))",
+  );
   assert.match(publish, /scripts\/ci\/affected-manifest\.mjs create/);
   assert.match(
     publish,
-    /actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4/,
+    /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7/,
   );
   assert.match(publish, new RegExp(`name: ${MANIFEST_ARTIFACT_NAME}`));
   assert.match(publish, /if-no-files-found: error/);
@@ -120,4 +142,48 @@ test('generic Nx CI contract target runs deployment and workflow contract suites
   assert.match(script, /family-quest-deployment-gate\.test\.mjs/);
   assert.match(script, /family-quest-swa-artifact\.test\.mjs/);
   assert.match(script, /family-quest-workflow\.test\.mjs/);
+});
+
+test('CD trigger uses the exact stable CI workflow name, not a trigger pattern', () => {
+  const name = ci.match(/^name: ([A-Za-z0-9 -]+)$/m)?.[1];
+  assert.ok(
+    name,
+    'CI workflow name must not contain trigger-pattern punctuation.',
+  );
+  assert.ok(deploy.includes(`workflows: [${name}]`));
+  assert.match(deploy, /types: \[completed\]/);
+  const prepare = jobBlock(deploy, 'prepare_deployment');
+  assert.match(prepare, /github.event.workflow_run.conclusion == 'success'/);
+  assert.match(prepare, /head_repository.full_name == github.repository/);
+  assert.match(prepare, /run-id: \$\{\{ github.event.workflow_run.id \}\}/);
+  assert.match(cleanup, /pull_request:\n    types: \[closed\]/);
+  assert.doesNotMatch(cleanup, /workflow_run:/);
+});
+
+test('cross-run downloads have explicit read permissions and runtime-compatible pins', () => {
+  for (const job of [
+    'prepare_deployment',
+    'deploy_shared',
+    'deploy_isolated',
+  ]) {
+    const block = jobBlock(deploy, job);
+    assert.match(
+      block,
+      /permissions:\n      contents: read\n      actions: read/,
+    );
+    assert.match(
+      block,
+      /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8/,
+    );
+    assert.match(block, /github-token: \$\{\{ secrets.GITHUB_TOKEN \}\}/);
+  }
+  assert.match(jobBlock(deploy, 'prepare_deployment'), /pull-requests: read/);
+  assert.match(
+    jobBlock(ci, 'build_artifacts'),
+    /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7/,
+  );
+  assert.match(
+    jobBlock(ci, 'test_and_lint'),
+    /codecov\/codecov-action@[a-f0-9]{40} # v7/,
+  );
 });
