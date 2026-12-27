@@ -14,7 +14,7 @@ export type IsoDateTime = string & {
   readonly [isoDateTimeBrand]: 'IsoDateTime';
 };
 
-export const FAMILY_QUEST_SCHEMA_VERSION = 1 as const;
+export const FAMILY_QUEST_SCHEMA_VERSION = 2 as const;
 export type FamilyQuestSchemaVersion = typeof FAMILY_QUEST_SCHEMA_VERSION;
 
 export const QUEST_STATUSES = [
@@ -62,13 +62,27 @@ export interface Member {
   readonly role: MemberRole;
   readonly status: MemberStatus;
   readonly createdAt: IsoDateTime;
+  readonly updatedAt?: IsoDateTime;
+  readonly identityProvider?: IdentityProvider;
+  readonly identitySubject?: string;
 }
 
 export interface Character {
   readonly id: CharacterId;
-  readonly memberId: MemberId;
+  readonly memberId: MemberId | null;
   readonly name: string;
   readonly title: string;
+  readonly characterClass?: string;
+  readonly summary?: string;
+  readonly signatureAbility?: string;
+  readonly equipment?: string;
+  readonly comicWeakness?: string;
+  readonly visualContinuity?: string;
+  readonly personalQuest?: string;
+  readonly canonStatus?: string;
+  readonly revision?: number;
+  readonly updatedAt?: IsoDateTime;
+  readonly sourceBlockId?: string;
 }
 
 export interface QuestCompletion {
@@ -94,12 +108,19 @@ export interface QuestDisputeResolution {
 export interface Quest {
   readonly id: QuestId;
   readonly title: string;
+  readonly objective?: string;
   readonly description: string;
   readonly status: QuestStatus;
+  readonly reward?: string;
+  readonly dueDate?: IsoDateTime;
+  readonly completedDate?: IsoDateTime;
+  readonly completedByMemberId?: MemberId;
   readonly revision: number;
   readonly createdAt: IsoDateTime;
   readonly updatedAt: IsoDateTime;
   readonly createdByMemberId: MemberId;
+  readonly sourceBlockId?: string;
+  readonly sourceNote?: string;
   readonly completion: QuestCompletion | null;
   readonly completionHistory: readonly QuestCompletion[];
   readonly dispute: QuestDispute | null;
@@ -208,3 +229,102 @@ export type QuestAction =
       readonly reason: string;
       readonly outcome: DisputeResolutionOutcome;
     };
+
+export interface Ability {
+  readonly id: string;
+  readonly characterId: CharacterId;
+  readonly name: string;
+  readonly description?: string;
+  readonly isUltimate?: boolean;
+  readonly isSignature?: boolean;
+  readonly sortOrder?: number;
+  readonly revision?: number;
+}
+
+export interface QuestMilestone {
+  readonly id: string;
+  readonly questId: QuestId;
+  readonly title: string;
+  readonly description?: string;
+  readonly dueDate?: IsoDateTime;
+  readonly isCompleted?: boolean;
+  readonly sortOrder?: number;
+  readonly sourceBlockId?: string;
+}
+
+export interface Adventure {
+  readonly id: string;
+  readonly episode?: string;
+  readonly title: string;
+  readonly questId?: QuestId;
+  readonly locationId?: string;
+  readonly occurredDate?: IsoDateTime;
+  readonly description?: string;
+  readonly newCanon?: string;
+  readonly xp?: number;
+  readonly status?: string;
+  readonly revision?: number;
+  readonly updatedAt?: IsoDateTime;
+  readonly sourceBlockId?: string;
+}
+
+export interface InventoryItem {
+  readonly id: string;
+  readonly name: string;
+  readonly rarity?: string;
+  readonly effect?: string;
+  readonly characterId?: CharacterId;
+  readonly revision?: number;
+  readonly sourceBlockId?: string;
+}
+
+export interface Location {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly status?: string;
+  readonly questId?: QuestId;
+  readonly revision?: number;
+  readonly sourceBlockId?: string;
+}
+
+export interface Villain {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly revision?: number;
+  readonly sourceBlockId?: string;
+}
+
+export interface Prompt {
+  readonly id: string;
+  readonly name: string;
+  readonly style?: string;
+  readonly prompt: string;
+  readonly sourceBlockId?: string;
+}
+
+export interface Campaign {
+  readonly id: string;
+  readonly title: string;
+  readonly content?: string;
+  readonly revision?: number;
+  readonly sourceBlockId?: string;
+}
+
+export interface GuideBlock {
+  readonly blockId: string;
+  readonly sortOrder?: number;
+  readonly markdown: string;
+  readonly sourcePage?: string;
+  readonly sourceSequence?: number;
+}
+
+export interface MutationJournalEntry {
+  readonly id: string;
+  readonly operation: string;
+  readonly actorId?: string;
+  readonly occurredAt: IsoDateTime;
+  readonly idempotencyKey?: string;
+  readonly status?: string;
+}

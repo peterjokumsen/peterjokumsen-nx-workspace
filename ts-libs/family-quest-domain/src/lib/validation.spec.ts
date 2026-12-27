@@ -646,7 +646,7 @@ describe('model validation', () => {
     expectInvalid(() =>
       assertValidQuestRevision({
         ...SYNTHETIC_QUEST_REVISIONS[0],
-        schemaVersion: 2,
+        schemaVersion: 3,
       }),
     );
     expectInvalid(() =>

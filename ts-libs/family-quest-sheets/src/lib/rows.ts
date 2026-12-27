@@ -17,6 +17,7 @@ import {
   type Invitation,
   type IsoDateTime,
   type Member,
+  type MemberId,
   type ProgressEvent,
   type Quest,
   type QuestRevision,
@@ -80,13 +81,18 @@ export function decodeMemberRow(row: readonly string[]): StoredMember {
 }
 
 export function encodeCharacterRow(character: Character): string[] {
-  return [character.id, character.memberId, character.name, character.title];
+  return [
+    character.id,
+    character.memberId ?? '',
+    character.name,
+    character.title,
+  ];
 }
 
 export function decodeCharacterRow(row: readonly string[]): Character {
   return assertValidCharacter({
     id: row[0],
-    memberId: row[1],
+    memberId: row[1] === '' ? null : (row[1] as MemberId),
     name: row[2],
     title: row[3],
   });
