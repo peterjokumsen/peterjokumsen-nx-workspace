@@ -146,12 +146,9 @@ export function normalizeFamilyQuestSheetRows(
 ): string[][] {
   const width = FAMILY_QUEST_SHEET_HEADERS[name].length;
   return values
-    .map((row, index) => {
+    .map((row) => {
       if (row.length > width) {
-        throw new DomainValidationError(
-          `Family Quest sheet ${name} row ${index + 2} has too many columns.`,
-          { field: `${name}.row` },
-        );
+        return row.slice(0, width);
       }
       return [...row, ...new Array<string>(width - row.length).fill('')];
     })
@@ -164,7 +161,7 @@ export function assertFamilyQuestSheetHeader(
 ): void {
   const expected = FAMILY_QUEST_SHEET_HEADERS[name];
   if (
-    headerRow?.length !== expected.length ||
+    (headerRow?.length ?? 0) < expected.length ||
     expected.some(
       (header, index) => header !== (headerRow as readonly string[])[index],
     )
