@@ -139,6 +139,18 @@ its conversation history.
   `.biceps/` (infrastructure), `.agents/workflows/` (canonical agent
   playbooks), `.opencode/commands/` (thin OpenCode adapters).
 
+## Automation-First Engineering
+
+- Prefer existing Nx targets, shared workflows or composite actions, and tested
+  idempotent scripts for repeatable setup, provisioning, deployment, validation
+  and cleanup.
+- Do not introduce routine manual steps, application-specific duplication or
+  one-off copy/paste procedures. Unavoidable exceptions require documented
+  justification and owner approval.
+- Human review and merge, protected-environment approval, initial
+  secret/configuration setup and explicitly authorized live resource operations
+  remain legitimate exceptions.
+
 ## Maintainability & Repository Conventions
 
 - Follow ESLint/Nx workspace rules and existing project structure. Prefer
