@@ -15,7 +15,8 @@
       "!{projectRoot}/test-setup.[jt]s"
     ],
     "sharedGlobals": ["{workspaceRoot}/.biceps/**/*"],
-    "ci": ["{workspaceRoot}/.github/workflows/*.yml"]
+    "ci": ["{workspaceRoot}/.github/workflows/*.yml"],
+    "codecov": ["{workspaceRoot}/.codecov.yml"]
   },
   "targetDefaults": {
     "@angular-devkit/build-angular:application": {
@@ -98,7 +99,7 @@
           "default",
           "^production",
           "{workspaceRoot}/jest.preset.js",
-
+          "codecov",
           {
             "externalDependencies": [
               "jest",
@@ -132,7 +133,7 @@
           "default",
           "^production",
           "{workspaceRoot}/jest.preset.js",
-
+          "codecov",
           {
             "externalDependencies": ["jest", "@nx/jest", "ts-jest"]
           }

@@ -1,7 +1,7 @@
 # PeterJokumsen `Nx` Workspace
 
-[![[🧪] all](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml)
-[![[🚀] deploy](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml)
+[![CI](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/ci-all.yml)
+[![CD](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml/badge.svg)](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/actions/workflows/deploy.yml)
 
 This repository is meant as a playground of sorts, that I've created as a collection of applications and libraries, to play around with theories.
 

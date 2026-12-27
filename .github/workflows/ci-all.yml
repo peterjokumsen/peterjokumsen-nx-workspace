@@ -1,4 +1,4 @@
-name: 'CI'
+name: CI
 # Workflow to test, lint, check coverage and publish the versioned CI manifest.
 # CD consumes the manifest from a successful run of this workflow.
 on:
@@ -256,7 +256,7 @@ jobs:
           workspace-root: .
 
       - name: 'Upload ${{ matrix.app }} artifact 📤'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-artifact-${{ matrix.app }}
           path: ${{ runner.temp }}/artifact
@@ -332,10 +332,25 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: 'Publish coverage 📊'
+        if: github.event_name == 'push'
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
+        with:
+          directory: coverage
+          verbose: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+
   # Publish only after every required check succeeded, tied to this exact run.
   publish_manifest:
     needs: [lint, test_and_lint, prepare_affected, build_artifacts]
-    if: success()
+    if: |
+      always() && !cancelled() &&
+      needs.lint.result == 'success' &&
+      needs.test_and_lint.result == 'success' &&
+      needs.prepare_affected.result == 'success' &&
+      (needs.build_artifacts.result == 'success' ||
+        (needs.build_artifacts.result == 'skipped' &&
+          needs.prepare_affected.outputs.deployable_candidates == '[]'))
     runs-on: ubuntu-latest
     name: 'Publish CI manifest 📦'
     permissions:
@@ -377,7 +392,7 @@ jobs:
             "${extra_args[@]}"
 
       - name: 'Upload CI manifest 📤'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-affected-manifest
           path: ${{ runner.temp }}/ci-affected-manifest.json

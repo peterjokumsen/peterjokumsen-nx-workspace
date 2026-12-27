@@ -1,9 +1,9 @@
-name: 'CD'
+name: CD
 # CD is triggered exclusively by successful CI completion. Preview cleanup remains
 # independently triggered when a pull request is closed.
 on:
   workflow_run:
-    workflows: ['CI']
+    workflows: [CI]
     types: [completed]
 concurrency:
   group: deploy-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
@@ -26,6 +26,8 @@ jobs:
     name: 'Validate CI manifest 🧭'
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       eligible: ${{ steps.validate.outputs.eligible }}
       event: ${{ steps.validate.outputs.event }}
@@ -46,7 +48,7 @@ jobs:
           persist-credentials: false
 
       - name: 'Download originating CI manifest 📥'
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ci-affected-manifest
           run-id: ${{ github.event.workflow_run.id }}
@@ -82,7 +84,6 @@ jobs:
           EVENT_PATH: ${{ github.event_path }}
           CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
           PR_STATE_FILE: ${{ steps.pr_state.outputs.path }}
-          AUTHORIZATION: ${{ toJSON(github.event) }}
         run: |
           set -euo pipefail
           args=(--manifest "$MANIFEST" --context-file "$EVENT_PATH" --current-main-sha "$CURRENT_MAIN_SHA" --workspace-root "$GITHUB_WORKSPACE")
@@ -104,6 +105,7 @@ jobs:
     name: '🏭 & 🚀 shared applications'
     permissions:
       contents: read
+      actions: read
       id-token: write
       pull-requests: write
     strategy:
@@ -124,7 +126,7 @@ jobs:
 
       - name: 'Download originating artifact 📥'
         if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: app-artifact-${{ matrix.app }}
           run-id: ${{ needs.prepare_deployment.outputs.run_id }}
@@ -172,6 +174,7 @@ jobs:
     environment: ${{ matrix.environmentName }}
     permissions:
       contents: read
+      actions: read
       id-token: write
     strategy:
       fail-fast: false
@@ -191,7 +194,7 @@ jobs:
 
       - name: 'Download originating artifact 📥'
         if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: app-artifact-${{ matrix.app }}
           run-id: ${{ needs.prepare_deployment.outputs.run_id }}

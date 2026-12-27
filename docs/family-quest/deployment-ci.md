@@ -1,6 +1,6 @@
 # Family Quest deployment and CI integration (F03 / #247)
 
-Status: **offline/CI engineering complete — live Azure provisioning, DNS/custom
+Status: **offline/CI engineering under verification — live Azure provisioning, DNS/custom
 domain verification, real API delivery and deployment remain disabled until
 owner authorization under
 [#258](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/258).**
@@ -14,25 +14,23 @@ not live readiness evidence.
 
 ## Workflow integration and fail-closed boundary
 
-- Existing `.github/workflows/deploy.yml` now runs CD only after a successful
-  CI run and consumes the versioned affected-project manifest. Preview cleanup
+- The `CD` workflow listens for completion of `CI`, consumes only a successful
+  run’s versioned affected-project manifest and skips a valid empty matrix. Preview cleanup
   remains independently triggered on pull request close. Required check names
   are `Nx project checks 🧪` and `Repository checks 🔎`.
-- **Family Quest static artifact validation:** `validate_family_quest` has
-  `contents: read` only, no `id-token: write`, no Azure login and no secrets.
-  It builds `staging` on pull requests or `production` on `main` pushes and
-  runs `scripts/family-quest-swa-artifact.mjs` with target `preview` (PRs) or
-  `production` (push). PRs can validate the synthetic browser artifact but
-  cannot retrieve deployment credentials or tokens.
-- **Credential-bearing production job:** `deploy_family_quest` runs only when
-  `github.event_name == 'push'`, `github.ref == 'refs/heads/main'` and
-  `vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'`. The job itself declares
-  `environment: family-quest-production` (protected approval environment) and
-  is the only Family Quest job with `id-token: write`, Azure OIDC login, SWA
-  token lookup or `az deployment sub create`. Its gate script executes only on
-  trusted `main` code inside that protected environment. With the variable
-  absent/false (default) the job is skipped; without environment approval it
-  waits before any step or credential can run.
+- **Family Quest static artifact validation:** CI's generic
+  `build_artifacts` job has `contents: read` only and no Azure login or
+  deployment credentials. It builds `staging` on pull requests or
+  `production` on `main` pushes and applies the app's artifact policy from
+  the deployment registry, including the credential-free packager.
+- **Credential-bearing production job:** CD's `prepare_deployment` validates
+  the originating trusted main push and selects eligible applications.
+  The shared `deploy_isolated` matrix uses the registry's
+  `family-quest-production` protected environment and separate credentials.
+  The registry requires `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED`; live
+  authorization is still withheld (the workflow does not supply it).
+  Any future activation of this gate and cloud provisioning requires separate
+  owner approval under #258, including protected-environment approval.
 - **No first-preview resource assumption / no-resource failure:** on an
   authorized `main` push the protected job deploys Bicep first, then checks
   that `family-quest-static-web-app` exists before fetching the deployment
