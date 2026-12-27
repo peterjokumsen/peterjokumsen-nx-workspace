@@ -168,7 +168,7 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
     const spreadsheet = this.requireSpreadsheet(spreadsheetId);
     return {
       spreadsheetId,
-      title: spreadsheet.title,
+      properties: { title: spreadsheet.title },
       sheets: [...spreadsheet.sheets.entries()].map(([title, sheet]) => ({
         properties: {
           sheetId: sheet.sheetId,
