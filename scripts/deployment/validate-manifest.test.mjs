@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -9,12 +9,10 @@ import {
   makeTempDir,
   runNodeCli,
 } from '../ci/test-helpers.mjs';
+import { baseSha, headSha, prManifest } from './test-fixtures.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptPath = `${workspaceRoot}/scripts/deployment/validate-manifest.mjs`;
-const baseSha = '1'.repeat(40);
-const headSha = '2'.repeat(40);
-const mergeSha = '3'.repeat(40);
 
 function runCli(args, env = {}) {
   return runNodeCli(scriptPath, args, env);
@@ -82,6 +80,7 @@ test('validate-manifest accepts a successful current push CI run', () => {
     writeScenario(dir, pushManifest(), pushContext());
     const parsed = validate(dir, ['--current-main-sha', headSha]);
     assert.equal(parsed.eligible, true);
+    assert.equal(parsed.validated, true);
     assert.deepEqual(
       parsed.matrixShared.map((item) => item.app),
       ['blog'],
@@ -110,10 +109,14 @@ test('validate-manifest rejects failed, stale and unauthorized contexts', () => 
     );
     let parsed = validate(dir, ['--current-main-sha', headSha]);
     assert.equal(parsed.eligible, false);
+    assert.equal(parsed.validated, false);
+    assert.deepEqual(parsed.matrixIsolatedDisplay, []);
 
     writeScenario(dir, pushManifest(), pushContext());
     parsed = validate(dir, ['--current-main-sha', 'f'.repeat(40)]);
     assert.equal(parsed.eligible, false);
+    assert.equal(parsed.validated, false);
+    assert.deepEqual(parsed.matrixIsolatedDisplay, []);
     assert.match(parsed.reason, /superseded/i);
 
     writeScenario(
@@ -126,34 +129,17 @@ test('validate-manifest rejects failed, stale and unauthorized contexts', () => 
     );
     parsed = validate(dir, ['--current-main-sha', headSha]);
     assert.equal(parsed.eligible, false);
+    assert.equal(parsed.validated, false);
+    assert.deepEqual(parsed.matrixIsolatedDisplay, []);
   } finally {
     cleanupTempDir(dir);
   }
 });
 
-test('validate-manifest rejects a stale pull request head', () => {
+test('valid PRs keep isolated previews gated and stale PRs produce no display rows', () => {
   const dir = makeTempDir('vm-');
   try {
-    const manifest = createCiManifest({
-      runId: 77,
-      runAttempt: 1,
-      event: 'pull_request',
-      sha: mergeSha,
-      baseSha,
-      headSha,
-      ref: 'refs/pull/42/merge',
-      branch: 'feature-branch',
-      affectedProjects: ['blog'],
-      deployableProjects: ['blog'],
-      infrastructureChanged: false,
-      pr: {
-        number: 42,
-        baseRef: 'main',
-        headRef: 'feature-branch',
-        baseSha,
-        headSha,
-      },
-    });
+    const manifest = prManifest({ runId: 77 });
     writeScenario(
       dir,
       manifest,
@@ -173,11 +159,31 @@ test('validate-manifest rejects a stale pull request head', () => {
         number: 42,
         state: 'OPEN',
         base: { ref: 'main' },
-        head: { sha: 'a'.repeat(40) },
+        head: { sha: headSha },
       },
     );
+    const valid = validate(dir, [
+      '--authorization',
+      JSON.stringify({ FAMILY_QUEST_DEPLOYMENT_AUTHORIZED: 'true' }),
+    ]);
+    assert.equal(valid.validated, true);
+    assert.deepEqual(
+      valid.matrix.map((item) => item.app),
+      ['blog'],
+    );
+    assert.deepEqual(valid.matrixIsolated, []);
+    assert.equal(valid.matrixIsolatedDisplay[0].label, 'Deploy family-quest');
+    assert.equal(valid.matrixIsolatedDisplay[0].deployEnabled, false);
+    assert.equal(valid.matrixIsolatedDisplay[0].environmentName, '');
+
+    const statePath = join(dir, 'pr.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8'));
+    state.head.sha = 'a'.repeat(40);
+    writeFileSync(statePath, JSON.stringify(state));
     const parsed = validate(dir);
     assert.equal(parsed.eligible, false);
+    assert.equal(parsed.validated, false);
+    assert.deepEqual(parsed.matrixIsolatedDisplay, []);
     assert.match(parsed.reason, /stale/i);
   } finally {
     cleanupTempDir(dir);
@@ -195,7 +201,127 @@ test('validate-manifest handles an empty eligible manifest', () => {
     const parsed = validate(dir, ['--current-main-sha', headSha]);
     assert.equal(parsed.eligible, false);
     assert.match(parsed.reason, /No eligible/i);
+    assert.equal(parsed.validated, true);
     assert.deepEqual(parsed.matrix, []);
+    assert.deepEqual(parsed.matrixIsolated, []);
+    assert.deepEqual(parsed.matrixIsolatedDisplay, [
+      {
+        app: '',
+        label: 'No affected isolated applications',
+        deployEnabled: false,
+        environmentName: '',
+        deployEnvironment: '',
+        infraChanged: false,
+      },
+    ]);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('gated isolated apps are named without becoming deployment intents', () => {
+  const dir = makeTempDir('vm-');
+  try {
+    writeScenario(
+      dir,
+      pushManifest({
+        affectedProjects: ['blog', 'family-quest'],
+        deployableProjects: ['blog', 'family-quest'],
+        infrastructureChanged: true,
+      }),
+      pushContext(),
+    );
+    for (const authorization of [
+      {},
+      { FAMILY_QUEST_DEPLOYMENT_AUTHORIZED: 'false' },
+      { FAMILY_QUEST_DEPLOYMENT_AUTHORIZED: true },
+    ]) {
+      const parsed = validate(dir, [
+        '--current-main-sha',
+        headSha,
+        '--authorization',
+        JSON.stringify(authorization),
+      ]);
+      assert.equal(parsed.validated, true);
+      assert.equal(parsed.eligible, true);
+      assert.deepEqual(
+        parsed.matrix.map((item) => item.app),
+        ['blog'],
+      );
+      assert.deepEqual(parsed.matrixIsolated, []);
+      assert.deepEqual(parsed.matrixIsolatedDisplay, [
+        {
+          app: 'family-quest',
+          label: 'Deploy family-quest',
+          deployEnabled: false,
+          environmentName: '',
+          deployEnvironment: '',
+          infraChanged: false,
+        },
+      ]);
+    }
+    const authorized = validate(dir, [
+      '--current-main-sha',
+      headSha,
+      '--authorization',
+      JSON.stringify({ FAMILY_QUEST_DEPLOYMENT_AUTHORIZED: 'true' }),
+    ]);
+    assert.equal(authorized.matrixIsolated.length, 1);
+    assert.deepEqual(authorized.matrixIsolatedDisplay, [
+      {
+        app: 'family-quest',
+        label: 'Deploy family-quest',
+        deployEnabled: true,
+        environmentName: 'family-quest-production',
+        deployEnvironment: 'production',
+        infraChanged: true,
+      },
+    ]);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('gated-only manifests are valid but authorize no deployment', () => {
+  const dir = makeTempDir('vm-');
+  try {
+    writeScenario(
+      dir,
+      pushManifest({
+        affectedProjects: ['family-quest'],
+        deployableProjects: ['family-quest'],
+      }),
+      pushContext(),
+    );
+    const githubOutput = join(dir, 'github-output.txt');
+    const parsed = validate(dir, [
+      '--current-main-sha',
+      headSha,
+      '--github-output',
+      githubOutput,
+    ]);
+    const output = Object.fromEntries(
+      readFileSync(githubOutput, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => [
+          line.slice(0, line.indexOf('=')),
+          line.slice(line.indexOf('=') + 1),
+        ]),
+    );
+    assert.equal(output.validated, 'true');
+    assert.equal(output.eligible, 'false');
+    assert.deepEqual(JSON.parse(output.matrix_isolated), []);
+    assert.deepEqual(
+      JSON.parse(output.matrix_isolated_display),
+      parsed.matrixIsolatedDisplay,
+    );
+    assert.equal(parsed.validated, true);
+    assert.equal(parsed.eligible, false);
+    assert.deepEqual(parsed.matrix, []);
+    assert.deepEqual(parsed.matrixIsolated, []);
+    assert.equal(parsed.matrixIsolatedDisplay[0].label, 'Deploy family-quest');
+    assert.equal(parsed.matrixIsolatedDisplay[0].deployEnabled, false);
   } finally {
     cleanupTempDir(dir);
   }

@@ -26,6 +26,12 @@ validating the originating successful CI manifest. CI publishes the manifest
 even when no application build is needed; failed or cancelled required jobs
 never authorize deployment. PR-close cleanup remains independent.
 
+CD expands a display-only matrix of affected isolated applications. Gated
+applications appear by name, but the reusable isolated deployment workflow
+skips its protected job before environment approval or credential access.
+The display matrix does not grant deployment authorization; only validated
+deployment intents do.
+
 Badge links use workflow file paths, and descriptive job names remain
 unchanged for required checks. GitHub Actions runner dependencies support
 Node.js 24; retain existing coverage thresholds and publishing configuration.

@@ -27,12 +27,10 @@ import {
 } from './config.mjs';
 import { checkUrlReadiness } from './readiness.mjs';
 import { runWithRetries } from './retry.mjs';
+import { baseSha, headSha, prManifest } from './test-fixtures.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const config = loadDeploymentConfig(workspaceRoot);
-const baseSha = '1'.repeat(40);
-const headSha = '2'.repeat(40);
-const mergeSha = '3'.repeat(40);
 
 function pushManifest(overrides = {}) {
   return createCiManifest({
@@ -47,30 +45,6 @@ function pushManifest(overrides = {}) {
     affectedProjects: ['blog', 'family-quest', 'ts-utils'],
     deployableProjects: ['blog', 'family-quest'],
     infrastructureChanged: false,
-    ...overrides,
-  });
-}
-
-function prManifest(overrides = {}) {
-  return createCiManifest({
-    runId: 1234,
-    runAttempt: 1,
-    event: 'pull_request',
-    sha: mergeSha,
-    baseSha,
-    headSha,
-    ref: 'refs/pull/42/merge',
-    branch: 'feature-branch',
-    affectedProjects: ['blog', 'family-quest'],
-    deployableProjects: ['blog', 'family-quest'],
-    infrastructureChanged: false,
-    pr: {
-      number: 42,
-      baseRef: 'main',
-      headRef: 'feature-branch',
-      baseSha,
-      headSha,
-    },
     ...overrides,
   });
 }

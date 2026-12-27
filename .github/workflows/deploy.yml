@@ -33,6 +33,7 @@ jobs:
       pull-requests: read
     outputs:
       eligible: ${{ steps.validate.outputs.eligible }}
+      validated: ${{ steps.validate.outputs.validated }}
       event: ${{ steps.validate.outputs.event }}
       sha: ${{ steps.validate.outputs.sha }}
       head_sha: ${{ steps.validate.outputs.head_sha }}
@@ -41,7 +42,7 @@ jobs:
       run_attempt: ${{ steps.validate.outputs.run_attempt }}
       pr_number: ${{ steps.validate.outputs.pr_number }}
       matrix_shared: ${{ steps.validate.outputs.matrix_shared }}
-      matrix_isolated: ${{ steps.validate.outputs.matrix_isolated }}
+      matrix_isolated_display: ${{ steps.validate.outputs.matrix_isolated_display }}
     steps:
       - name: 'Checkout trusted workspace 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -163,18 +164,16 @@ jobs:
           message: |
             **${{ matrix.app }} preview:** ${{ steps.deploy.outputs.deployed_url }}
 
-  # Family Quest uses a protected environment and distinct credentials; live PR
-  # previews remain disabled by configuration.
+  # Expand isolated candidates for visibility even when deployment is gated.
+  # The called workflow's job condition is evaluated before environment approval.
   deploy_isolated:
     needs: prepare_deployment
     if: |
-      needs.prepare_deployment.outputs.eligible == 'true' &&
-      needs.prepare_deployment.outputs.matrix_isolated != '[]' &&
+      needs.prepare_deployment.outputs.validated == 'true' &&
+      needs.prepare_deployment.outputs.matrix_isolated_display != '[]' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
-    name: '🔐 Deploy ${{ matrix.app }}'
-    environment: ${{ matrix.environmentName }}
+    name: '🔐 ${{ matrix.label }}'
     permissions:
       contents: read
       actions: read
@@ -182,40 +181,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_isolated) }}
-    steps:
-      - name: 'Checkout trusted workspace 📥'
-        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: main
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: 'Install trusted dependencies 📦'
-        uses: ./.github/actions/install-deps
-
-      - name: 'Download originating artifact 📥'
-        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: app-artifact-${{ matrix.app }}
-          run-id: ${{ needs.prepare_deployment.outputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/${{ matrix.app }}
-
-      - name: 'Deploy ${{ matrix.app }} 🚀'
-        id: deploy
-        uses: ./.github/actions/deploy-app-artifact
-        with:
-          app: ${{ matrix.app }}
-          event: ${{ needs.prepare_deployment.outputs.event }}
-          artifact-dir: ${{ runner.temp }}/${{ matrix.app }}
-          deploy-environment: ${{ matrix.deployEnvironment }}
-          sha: ${{ needs.prepare_deployment.outputs.sha }}
-          infrastructure-changed: ${{ matrix.infraChanged }}
-          resource-exists: ${{ matrix.resourceExists }}
-          workspace-root: .
-          azure-client-id: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
+        include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_isolated_display) }}
+    uses: ./.github/workflows/_deploy-isolated.yml
+    with:
+      app: ${{ matrix.app }}
+      deploy_enabled: ${{ matrix.deployEnabled }}
+      environment_name: ${{ matrix.environmentName }}
+      deploy_environment: ${{ matrix.deployEnvironment }}
+      event: ${{ needs.prepare_deployment.outputs.event }}
+      run_id: ${{ needs.prepare_deployment.outputs.run_id }}
+      sha: ${{ needs.prepare_deployment.outputs.sha }}
+      infrastructure_changed: ${{ matrix.infraChanged }}

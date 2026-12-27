@@ -10,10 +10,12 @@ const EXPECTED_WORKFLOW = '.github/workflows/ci-all.yml';
 function fail(reason) {
   return {
     eligible: false,
+    validated: false,
     reason,
     matrix: [],
     matrixShared: [],
     matrixIsolated: [],
+    matrixIsolatedDisplay: [],
   };
 }
 
@@ -77,7 +79,39 @@ function runCli(argv) {
     (intent) => intent.credentialProfile === 'isolated',
   );
 
+  // This display-only matrix includes denied, registered isolated candidates.
+  // A denied row contains no protected environment or deployment parameters.
+  // Authorization continues to come exclusively from the validated intents.
+  const matrixIsolatedDisplay = config.applications
+    .filter(
+      (app) =>
+        app.credentials === 'isolated' &&
+        manifest.deployableProjects.includes(app.name),
+    )
+    .map((app) => {
+      const intent = matrixIsolated.find((entry) => entry.app === app.name);
+      return {
+        app: app.name,
+        label: `Deploy ${app.name}`,
+        deployEnabled: Boolean(intent),
+        environmentName: intent?.environmentName ?? '',
+        deployEnvironment: intent?.deployEnvironment ?? '',
+        infraChanged: intent?.infraChanged ?? false,
+      };
+    });
+  if (matrixIsolatedDisplay.length === 0) {
+    matrixIsolatedDisplay.push({
+      app: '',
+      label: 'No affected isolated applications',
+      deployEnabled: false,
+      environmentName: '',
+      deployEnvironment: '',
+      infraChanged: false,
+    });
+  }
+
   return output(options, {
+    validated: true,
     eligible: intents.length > 0,
     reason:
       intents.length > 0
@@ -93,6 +127,7 @@ function runCli(argv) {
     matrix: intents,
     matrixShared,
     matrixIsolated,
+    matrixIsolatedDisplay,
   });
 }
 
@@ -193,6 +228,7 @@ function output(options, result) {
       options.githubOutput,
       [
         `eligible=${result.eligible}`,
+        `validated=${result.validated}`,
         `reason=${String(result.reason).replace(/\r?\n/g, ' ')}`,
         `event=${result.event ?? ''}`,
         `sha=${result.sha ?? ''}`,
@@ -204,6 +240,7 @@ function output(options, result) {
         `matrix=${JSON.stringify(result.matrix ?? [])}`,
         `matrix_shared=${JSON.stringify(result.matrixShared ?? [])}`,
         `matrix_isolated=${JSON.stringify(result.matrixIsolated ?? [])}`,
+        `matrix_isolated_display=${JSON.stringify(result.matrixIsolatedDisplay ?? [])}`,
       ].join('\n') + '\n',
     );
   }
