@@ -9,7 +9,7 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { parseFlags, runCliMain } from './ci/cli-args.mjs';
 
 export const FAMILY_QUEST_MAX_BYTES = 250 * 1024 * 1024;
 export const FAMILY_QUEST_MAX_FILES = 15_000;
@@ -196,33 +196,12 @@ export function prepareFamilyQuestSwaArtifact({
   };
 }
 
-function parseArguments(argv) {
-  const options = {};
-  for (let index = 0; index < argv.length; index += 2) {
-    const flag = argv[index];
-    const value = argv[index + 1];
-    if (!flag?.startsWith('--') || value === undefined) {
-      throw new Error(`Invalid or incomplete argument: ${flag ?? '(missing)'}`);
-    }
-    const key = flag
-      .slice(2)
-      .replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
-    options[key] = value;
-  }
-  return options;
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try {
-    const options = parseArguments(process.argv.slice(2));
-    const summary = prepareFamilyQuestSwaArtifact({
-      appRoot: options.appRoot ?? 'dist/apps/family-quest',
-      outputDir: options.output,
-      target: options.target ?? 'preview',
-    });
-    process.stdout.write(`${JSON.stringify(summary)}\n`);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
-}
+runCliMain(import.meta.url, (argv) => {
+  const options = parseFlags(argv);
+  const summary = prepareFamilyQuestSwaArtifact({
+    appRoot: options.appRoot ?? 'dist/apps/family-quest',
+    outputDir: options.output,
+    target: options.target ?? 'preview',
+  });
+  process.stdout.write(`${JSON.stringify(summary)}\n`);
+});

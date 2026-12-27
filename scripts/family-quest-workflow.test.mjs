@@ -4,18 +4,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { jobBlock } from './ci/workflow-fixtures.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('..', import.meta.url));
 const repoRoot = workspaceRoot;
-
-function jobBlock(workflow, name) {
-  const marker = `\n  ${name}:\n`;
-  const start = workflow.indexOf(marker);
-  assert.notEqual(start, -1, `Missing workflow job: ${name}`);
-  const rest = workflow.slice(start + marker.length);
-  const next = rest.search(/\n  [a-zA-Z_]+:\n/);
-  return next === -1 ? rest : rest.slice(0, next);
-}
 
 test('Family Quest production deployment is isolated behind main and protected environment', () => {
   const deploy = readFileSync(
@@ -83,7 +75,7 @@ test('Family Quest production deployment is isolated behind main and protected e
   assert.match(deploy, /vars\.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED/);
 });
 
-test('CI workflow runs bounded affected-only Family Quest E2E and deploy script tests', () => {
+test('CI workflow runs bounded affected-only CI opt-in E2E and deployment contract tests', () => {
   const ci = readFileSync(
     join(workspaceRoot, '.github', 'workflows', 'ci-all.yml'),
     'utf8',
@@ -92,29 +84,46 @@ test('CI workflow runs bounded affected-only Family Quest E2E and deploy script 
     join(workspaceRoot, '.github', 'workflows', 'deploy.yml'),
     'utf8',
   );
+  const familyQuestProject = JSON.parse(
+    readFileSync(
+      join(workspaceRoot, 'apps', 'family-quest', 'project.json'),
+      'utf8',
+    ),
+  );
   const packageJson = JSON.parse(
     readFileSync(join(workspaceRoot, 'package.json'), 'utf8'),
   );
 
-  // Job display names are intentionally not asserted here; they are cosmetic
-  // and may change without affecting deployment behavior.
-  assert.match(ci, /family-quest:e2e/);
-  assert.doesNotMatch(ci, /family-quest:e2e-ci/);
-  assert.match(ci, /family-quest-affected|family_quest_affected/);
-  assert.match(ci, /google-chrome --version/);
-  assert.doesNotMatch(ci, /playwright install/);
-  assert.match(ci, /test:family-quest-deploy/);
-  assert.match(packageJson.scripts['test:family-quest-deploy'], /node --test/);
+  // Shared CI selects affected opt-in projects; Family Quest owns its target.
+  assert.doesNotMatch(ci, /family-quest/);
+  assert.match(ci, /nx show projects --with-target ci-e2e/);
+  assert.match(ci, /pnpm exec nx run "\$p:ci-e2e"/);
+  assert.doesNotMatch(ci, /2>\/dev\/null \|\| true/);
   assert.match(
-    packageJson.scripts['test:family-quest-deploy'],
+    familyQuestProject.targets['ci-e2e'].options.command,
+    /google-chrome --version/,
+  );
+  assert.match(
+    familyQuestProject.targets['ci-e2e'].options.command,
+    /family-quest:e2e/,
+  );
+  assert.doesNotMatch(
+    familyQuestProject.targets['ci-e2e'].options.command,
+    /playwright install/,
+  );
+
+  // All 22 deployment-contract test scenarios run through the generic Nx target.
+  assert.match(packageJson.scripts['test:ci-contracts'], /node --test/);
+  assert.match(
+    packageJson.scripts['test:ci-contracts'],
     /family-quest-deployment-gate\.test\.mjs/,
   );
   assert.match(
-    packageJson.scripts['test:family-quest-deploy'],
+    packageJson.scripts['test:ci-contracts'],
     /family-quest-swa-artifact\.test\.mjs/,
   );
   assert.match(
-    packageJson.scripts['test:family-quest-deploy'],
+    packageJson.scripts['test:ci-contracts'],
     /family-quest-workflow\.test\.mjs/,
   );
   assert.doesNotMatch(deploy, /workflow_dispatch/);

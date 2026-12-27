@@ -94,6 +94,16 @@
         "signal": true
       },
       "dependsOn": ["build"]
+    },
+    "ci-e2e": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "{workspaceRoot}",
+        "command": "google-chrome --version && pnpm exec nx run family-quest:e2e",
+        "env": {
+          "CI": "true"
+        }
+      }
     }
   }
 }
