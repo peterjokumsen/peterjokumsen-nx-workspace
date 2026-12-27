@@ -223,6 +223,45 @@ jobs:
             --head-sha "$HEAD_SHA" \
             --github-output "$GITHUB_OUTPUT"
 
+  # Build exact, immutable artifacts for affected deployable applications in the
+  # credential-free CI job. CD downloads these artifacts by run id.
+  build_artifacts:
+    needs: prepare_affected
+    if: |
+      github.event.action != 'closed' &&
+      needs.prepare_affected.outputs.deployable_candidates != '[]'
+    runs-on: ubuntu-latest
+    name: 'Build application artifacts 📦'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.prepare_affected.outputs.deployable_candidates) }}
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Prepare ${{ matrix.app }} artifact 📦'
+        uses: ./.github/actions/prepare-app-artifact
+        with:
+          app: ${{ matrix.app }}
+          event: ${{ github.event_name }}
+          output-dir: ${{ runner.temp }}/artifact
+          workspace-root: .
+
+      - name: 'Upload ${{ matrix.app }} artifact 📤'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-artifact-${{ matrix.app }}
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: error
+          retention-days: 7
   # lint and test affected
   test_and_lint:
     needs: prepare_affected
@@ -303,7 +342,7 @@ jobs:
 
   # Publish only after every required check succeeded, tied to this exact run.
   publish_manifest:
-    needs: [lint, test_and_lint, prepare_affected]
+    needs: [lint, test_and_lint, prepare_affected, build_artifacts]
     if: success()
     runs-on: ubuntu-latest
     name: 'Publish CI manifest 📦'

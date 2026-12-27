@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +16,7 @@ import {
   parseNxProjectList,
   validateCiManifest,
 } from './affected-manifest.mjs';
+import { cleanupTempDir, makeTempDir } from './test-helpers.mjs';
 
 const scriptPath = fileURLToPath(
   new URL('./affected-manifest.mjs', import.meta.url),
@@ -183,7 +183,7 @@ test('application registration derives deployable project candidates from Nx app
 });
 
 test('CLI creates, validates and rejects manifests and discovery inputs', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ci-manifest-'));
+  const dir = makeTempDir('ci-manifest-');
   const gitShas = spawnSync('git', ['rev-parse', 'HEAD~1', 'HEAD'], {
     encoding: 'utf8',
   });
@@ -256,6 +256,6 @@ test('CLI creates, validates and rejects manifests and discovery inputs', () => 
     assert.equal(runCli(['validate', '--manifest', manifestPath]).status, 1);
     assert.equal(runCli(['unknown']).status, 1);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    cleanupTempDir(dir);
   }
 });

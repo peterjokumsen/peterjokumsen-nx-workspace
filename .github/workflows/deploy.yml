@@ -1,28 +1,107 @@
 name: '[🚀] deploy'
-# Workflow to build, preview, and deploy applications to Azure Static Web Apps
+# CD is triggered exclusively by successful CI completion. Preview cleanup remains
+# independently triggered when a pull request is closed.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-    branches:
-      - main
-
+  workflow_run:
+    workflows: ['[🧪] all']
+    types: [completed]
 concurrency:
-  group: deploy-${{ github.event.pull_request.number || github.ref }}
+  group: deploy-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  # build, preview or deploy each affected existing application
-  deploy:
+  # Validate manifest provenance and select eligible applications without
+  # recalculating affected projects in CD.
+  prepare_deployment:
     if: |
-      github.event_name == 'push' || github.event.action != 'closed'
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    name: '🏭 & 🚀 ${{ matrix.name }}'
+    name: 'Validate CI manifest 🧭'
+    permissions:
+      contents: read
+    outputs:
+      eligible: ${{ steps.validate.outputs.eligible }}
+      event: ${{ steps.validate.outputs.event }}
+      sha: ${{ steps.validate.outputs.sha }}
+      head_sha: ${{ steps.validate.outputs.head_sha }}
+      base_sha: ${{ steps.validate.outputs.base_sha }}
+      run_id: ${{ steps.validate.outputs.run_id }}
+      run_attempt: ${{ steps.validate.outputs.run_attempt }}
+      pr_number: ${{ steps.validate.outputs.pr_number }}
+      matrix_shared: ${{ steps.validate.outputs.matrix_shared }}
+      matrix_isolated: ${{ steps.validate.outputs.matrix_isolated }}
+    steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 'Download originating CI manifest 📥'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ci-affected-manifest
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/ci-manifest
+
+      - name: 'Fetch current main SHA 🌿'
+        id: main_sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote https://github.com/${{ github.repository }}.git refs/heads/main | awk '{print $1}')
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: 'Fetch pull request state when applicable 📋'
+        id: pr_state
+        if: github.event.workflow_run.event == 'pull_request'
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr-state.json"
+          echo "path=$RUNNER_TEMP/pr-state.json" >> "$GITHUB_OUTPUT"
+
+      - name: 'Validate manifest and select eligible applications 🧭'
+        id: validate
+        shell: bash
+        env:
+          MANIFEST: ${{ runner.temp }}/ci-manifest/ci-affected-manifest.json
+          EVENT_PATH: ${{ github.event_path }}
+          CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+          PR_STATE_FILE: ${{ steps.pr_state.outputs.path }}
+          AUTHORIZATION: ${{ toJSON(github.event) }}
+        run: |
+          set -euo pipefail
+          args=(--manifest "$MANIFEST" --context-file "$EVENT_PATH" --current-main-sha "$CURRENT_MAIN_SHA" --workspace-root "$GITHUB_WORKSPACE")
+          if [ -n "${PR_STATE_FILE:-}" ]; then
+            args+=(--pr-state-file "$PR_STATE_FILE")
+          fi
+          node scripts/deployment/validate-manifest.mjs "${args[@]}" --github-output "$GITHUB_OUTPUT"
+
+  # Shared-credential applications (existing apps) use the least-privilege preview
+  # path and protected production behavior already established for those apps.
+  deploy_shared:
+    needs: prepare_deployment
+    if: |
+      needs.prepare_deployment.outputs.eligible == 'true' &&
+      needs.prepare_deployment.outputs.matrix_shared != '[]' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    name: '🏭 & 🚀 shared applications'
     permissions:
       contents: read
       id-token: write
@@ -30,496 +109,107 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: blog
-            sub_domain: blog
-          - name: bb-score
-            sub_domain: bb-score
-          - name: bullet-journal
-            sub_domain: bullet-journal
+        include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_shared) }}
     steps:
-      - name: 'Checkout 📥'
+      - name: 'Checkout trusted workspace 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
 
-      - name: 'Install dependencies 📦'
+      - name: 'Install trusted dependencies 📦'
         uses: ./.github/actions/install-deps
 
-      - name: 'Set SHAs 📝'
-        id: set_base
-        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
-
-      - name: 'Check application is affected 📦'
-        id: is_affected
-        shell: bash
-        run: |
-          echo "::group::nx show projects --type app --affected"
-          affected_projects=$(pnpm exec nx show projects --type app --affected)
-
-          affected="No"
-          if grep -Fxq "${{ matrix.name }}" <<< "$affected_projects"; then
-            affected="Yes"
-          fi
-
-          echo "$affected_projects"
-          echo "::endgroup::"
-
-          echo "output [affected=$affected]"
-          echo "affected=$affected" >> "$GITHUB_OUTPUT"
-
-      - name: 'Build ${{ matrix.name }} 📦'
-        id: build_app
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          build_configuration="production"
-          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            build_configuration="staging"
-          fi
-          echo "$build_configuration is the configuration for branch ${{ github.ref }}"
-
-          echo "::group::nx run ${{ matrix.name }}:build:${build_configuration}"
-          pnpm exec nx run "${{ matrix.name }}:build:${build_configuration}"
-          echo "::endgroup::"
-        env:
-          NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-
-      - name: 'AZ CLI login 🔑'
-        if: steps.is_affected.outputs.affected == 'Yes'
-        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+      - name: 'Download originating artifact 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          name: app-artifact-${{ matrix.app }}
+          run-id: ${{ needs.prepare_deployment.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/${{ matrix.app }}
 
-      - name: 'Deploy bicep 🚀'
-        if: |
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' &&
-          steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="${{ matrix.name }}"
-          sub_domain="${{ matrix.sub_domain }}"
-          deployment_name="${app}.main.${GITHUB_SHA:0:7}"
-          az deployment sub create \
-            --name "$deployment_name" \
-            --location westeurope \
-            --template-file .biceps/main.bicep \
-            --parameters \
-              location=westeurope \
-              appName="$app" \
-              subDomain="$sub_domain"
-
-      - name: 'Get SWA deployment token 🔑'
-        id: swa_token
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="${{ matrix.name }}"
-          api_key=$(az staticwebapp secrets list \
-            --name "${app}-static-web-app" \
-            --resource-group "${app}-swa-rg" \
-            --query properties.apiKey \
-            --output tsv)
-          echo "::add-mask::$api_key"
-          echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
-
-      - name: 'Deploy ${{ matrix.name }} to SWA 🚀'
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        env:
-          APP: ${{ matrix.name }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          deploy_env="production"
-          if [ "${EVENT_NAME}" != "push" ]; then
-            deploy_env="${PR_NUMBER}"
-          fi
-          deploy_path="dist/apps/${APP}/browser"
-          # Retry swa deploy to absorb transient ETXTBSY/Ultracache (401) failures
-          # observed on runner images (see docs/deployment/swa-deployment.md).
-          for attempt in 1 2 3; do
-            if pnpm exec swa deploy "./${deploy_path}" \
-              --deployment-token "${{ steps.swa_token.outputs.api_key }}" \
-              --env "$deploy_env" \
-              --swa-config-location "./${deploy_path}"; then
-              exit 0
-            fi
-            echo "swa deploy attempt $attempt failed; retrying after 10s" >&2
-            sleep 10
-          done
-          echo "swa deploy failed after 3 attempts" >&2
-          exit 1
-
-      - name: 'Get deployment URL & wait 🌐'
-        id: deployment_url
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="${{ matrix.name }}"
-          if [ "${{ github.event_name }}" = "push" ]; then
-            hostname=$(az staticwebapp show \
-              --name "${app}-static-web-app" \
-              --resource-group "${app}-swa-rg" \
-              --query "properties.defaultHostname || defaultHostname" \
-              --output tsv)
-          else
-            hostname=$(az staticwebapp environment show \
-              --name "${app}-static-web-app" \
-              --resource-group "${app}-swa-rg" \
-              --environment-name "${{ github.event.pull_request.number }}" \
-              --query "properties.hostname || hostname" \
-              --output tsv 2>/dev/null || az staticwebapp show \
-              --name "${app}-static-web-app" \
-              --resource-group "${app}-swa-rg" \
-              --query "properties.defaultHostname || defaultHostname" \
-              --output tsv)
-          fi
-          url="https://${hostname}"
-          echo "deployed_url=$url" >> "$GITHUB_OUTPUT"
-
-          {
-            echo "### ${{ matrix.name }} deployment"
-            echo ""
-            echo "- URL: $url"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          for attempt in $(seq 1 60); do
-            if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null "$url"; then
-              echo "Deployment reachable at $url"
-              exit 0
-            fi
-            echo "Waiting for $url (attempt $attempt/60)"
-            sleep 2
-          done
-
-          echo "Deployment at $url did not become reachable in time" >&2
-          exit 1
+      - name: 'Deploy ${{ matrix.app }} 🚀'
+        id: deploy
+        uses: ./.github/actions/deploy-app-artifact
+        with:
+          app: ${{ matrix.app }}
+          event: ${{ needs.prepare_deployment.outputs.event }}
+          artifact-dir: ${{ runner.temp }}/${{ matrix.app }}
+          deploy-environment: ${{ matrix.deployEnvironment }}
+          sha: ${{ needs.prepare_deployment.outputs.sha }}
+          infrastructure-changed: ${{ matrix.infraChanged }}
+          resource-exists: unknown
+          workspace-root: .
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: 'Comment preview URL ✍️'
         if: |
-          github.event_name == 'pull_request' &&
-          steps.is_affected.outputs.affected == 'Yes'
+          needs.prepare_deployment.outputs.event == 'pull_request' &&
+          matrix.previewEnabled == true
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
-          number: ${{ github.event.pull_request.number }}
-          header: preview_${{ matrix.name }}
+          number: ${{ needs.prepare_deployment.outputs.pr_number }}
+          header: preview_${{ matrix.app }}
           message: |
-            **${{ matrix.name }} preview:** ${{ steps.deployment_url.outputs.deployed_url }}
+            **${{ matrix.app }} preview:** ${{ steps.deploy.outputs.deployed_url }}
 
-  # Build and validate the synthetic-only Family Quest static artifact without
-  # Azure credentials. Live Family Quest previews are intentionally disabled.
-  validate_family_quest:
+  # Family Quest uses a protected environment and distinct credentials; live PR
+  # previews remain disabled by configuration.
+  deploy_isolated:
+    needs: prepare_deployment
     if: |
-      github.event_name == 'push' || github.event.action != 'closed'
+      needs.prepare_deployment.outputs.eligible == 'true' &&
+      needs.prepare_deployment.outputs.matrix_isolated != '[]' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    name: '🧪 Family Quest static artifact'
-    permissions:
-      contents: read
-    steps:
-      - name: 'Checkout 📥'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-
-      - name: 'Install dependencies 📦'
-        uses: ./.github/actions/install-deps
-
-      - name: 'Set SHAs 📝'
-        id: set_base
-        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
-
-      - name: 'Check Family Quest is affected 📦'
-        id: is_affected
-        shell: bash
-        run: |
-          set -euo pipefail
-          affected_projects=$(pnpm exec nx show projects --type app --affected)
-          affected="No"
-          if grep -Fxq 'family-quest' <<< "$affected_projects"; then
-            affected="Yes"
-          fi
-          echo "affected=$affected" >> "$GITHUB_OUTPUT"
-
-      - name: 'Build Family Quest static output 📦'
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          build_configuration="staging"
-          if [ "${{ github.event_name }}" = "push" ]; then
-            build_configuration="production"
-          fi
-          pnpm exec nx run "family-quest:build:${build_configuration}"
-
-      - name: 'Package Family Quest artifact 🔎'
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          target="preview"
-          if [ "${EVENT_NAME}" = "push" ]; then
-            target="production"
-          fi
-          node scripts/family-quest-swa-artifact.mjs \
-            --target "$target" \
-            --output "dist/swa/family-quest"
-
-  # Credential-bearing production deployment for Family Quest. This job is
-  # fail-closed: it only runs for trusted pushes to main, inside the protected
-  # environment, and only when the explicit authorization variable is true.
-  # Pull request code can never reach these Azure credentials or deployment tokens.
-  deploy_family_quest:
-    if: |
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'true'
-    needs: validate_family_quest
-    runs-on: ubuntu-latest
-    name: '🔐 & 🚀 family-quest production'
-    environment: family-quest-production
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: 'Checkout 📥'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-
-      - name: 'Install dependencies 📦'
-        uses: ./.github/actions/install-deps
-
-      - name: 'Set SHAs 📝'
-        id: set_base
-        uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5
-
-      - name: 'Check Family Quest is affected 📦'
-        id: is_affected
-        shell: bash
-        run: |
-          set -euo pipefail
-          affected_projects=$(pnpm exec nx show projects --type app --affected)
-          affected="No"
-          if grep -Fxq 'family-quest' <<< "$affected_projects"; then
-            affected="Yes"
-          fi
-          echo "affected=$affected" >> "$GITHUB_OUTPUT"
-
-      - name: 'Build Family Quest production output 📦'
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          pnpm exec nx run family-quest:build:production
-
-      - name: 'Package Family Quest production artifact 🔎'
-        if: steps.is_affected.outputs.affected == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/family-quest-swa-artifact.mjs \
-            --target production \
-            --output "dist/swa/family-quest"
-
-      - name: 'Evaluate deployment gate 🔒'
-        id: deployment_gate
-        shell: bash
-        env:
-          AUTHORIZED: ${{ vars.FAMILY_QUEST_DEPLOYMENT_AUTHORIZED }}
-          AUTHORIZATION_RESULT: success
-        run: |
-          set -euo pipefail
-          node scripts/family-quest-deployment-gate.mjs gate \
-            --app family-quest \
-            --authorized "$AUTHORIZED" \
-            --authorization-result "$AUTHORIZATION_RESULT" \
-            --github-output "$GITHUB_OUTPUT"
-
-      - name: 'AZ CLI login 🔑'
-        if: |
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes'
-        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
-        with:
-          # Environment-scoped production principal only. Existing preview/app
-          # credentials are intentionally not used for Family Quest resources.
-          client-id: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
-
-      - name: 'Deploy Family Quest bicep 🚀'
-        if: |
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          deployment_name="family-quest.main.${GITHUB_SHA:0:7}"
-          az deployment sub create \
-            --name "$deployment_name" \
-            --location westeurope \
-            --template-file .biceps/main.bicep \
-            --parameters \
-              location=westeurope \
-              appName=family-quest \
-              subDomain=family-quest \
-              dailyQuotaGb=0.05 \
-              appInsightsSamplingPercentage=50
-
-      - name: 'Check Family Quest SWA resource 🔎'
-        id: swa_resource
-        if: |
-          steps.is_affected.outputs.affected == 'Yes' &&
-          steps.deployment_gate.outputs.allowed == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! az staticwebapp show \
-            --name family-quest-static-web-app \
-            --resource-group family-quest-swa-rg \
-            --query name \
-            --output tsv >/dev/null 2>&1; then
-            echo "::error::Family Quest SWA resource is missing after authorized provisioning." >&2
-            exit 1
-          fi
-          echo "exists=Yes" >> "$GITHUB_OUTPUT"
-
-      - name: 'Confirm deployment readiness ✅'
-        id: deployment_ready
-        shell: bash
-        env:
-          AFFECTED: ${{ steps.is_affected.outputs.affected }}
-          GATE_ALLOWED: ${{ steps.deployment_gate.outputs.allowed }}
-          RESOURCE_EXISTS: ${{ steps.swa_resource.outputs.exists }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          node scripts/family-quest-deployment-gate.mjs readiness \
-            --app family-quest \
-            --affected "$AFFECTED" \
-            --gate-allowed "$GATE_ALLOWED" \
-            --resource-exists "$RESOURCE_EXISTS" \
-            --event "$EVENT_NAME" \
-            --github-output "$GITHUB_OUTPUT"
-
-      - name: 'Get Family Quest SWA deployment token 🔑'
-        id: swa_token
-        if: steps.deployment_ready.outputs.ready == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          api_key=$(az staticwebapp secrets list \
-            --name family-quest-static-web-app \
-            --resource-group family-quest-swa-rg \
-            --query properties.apiKey \
-            --output tsv)
-          echo "::add-mask::$api_key"
-          echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
-
-      - name: 'Deploy Family Quest to SWA 🚀'
-        if: steps.deployment_ready.outputs.ready == 'Yes'
-        shell: bash
-        env:
-          APP: family-quest
-        run: |
-          set -euo pipefail
-          deploy_path="dist/swa/family-quest"
-          pnpm exec swa deploy "./${deploy_path}" \
-            --deployment-token "${{ steps.swa_token.outputs.api_key }}" \
-            --env production \
-            --swa-config-location "./${deploy_path}"
-
-      - name: 'Get deployment URL & wait 🌐'
-        id: deployment_url
-        if: steps.deployment_ready.outputs.ready == 'Yes'
-        shell: bash
-        run: |
-          set -euo pipefail
-          hostname=$(az staticwebapp show \
-            --name family-quest-static-web-app \
-            --resource-group family-quest-swa-rg \
-            --query "properties.defaultHostname || defaultHostname" \
-            --output tsv)
-          url="https://${hostname}"
-          echo "deployed_url=$url" >> "$GITHUB_OUTPUT"
-          {
-            echo "### family-quest deployment"
-            echo ""
-            echo "- URL: $url"
-          } >> "$GITHUB_STEP_SUMMARY"
-          for attempt in $(seq 1 60); do
-            if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o /dev/null "$url"; then
-              echo "Deployment reachable at $url"
-              exit 0
-            fi
-            echo "Waiting for $url (attempt $attempt/60)"
-            sleep 2
-          done
-          echo "Deployment at $url did not become reachable in time" >&2
-          exit 1
-
-  # close preview environments when a pull request is closed.
-  # Family Quest live preview environments are disabled, so it is intentionally
-  # excluded from this Azure-credentialed cleanup path.
-  close:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    name: '🧹 close preview'
+    name: '🔐 & 🚀 isolated applications'
+    environment: ${{ matrix.environmentName }}
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: blog
-          - name: bb-score
-          - name: bullet-journal
+        include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_isolated) }}
     steps:
-      - name: 'Checkout 📥'
+      - name: 'Checkout trusted workspace 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-
-      - name: 'AZ CLI login 🔑'
-        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
 
-      - name: 'Close preview environment 🚪'
-        shell: bash
-        env:
-          APP: ${{ matrix.name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          app="${APP}"
-          swa_name="${app}-static-web-app"
-          resource_group="${app}-swa-rg"
-          environment_name="${PR_NUMBER}"
+      - name: 'Install trusted dependencies 📦'
+        uses: ./.github/actions/install-deps
 
-          environment_count=$(az staticwebapp environment list \
-            --name "$swa_name" \
-            --resource-group "$resource_group" \
-            --query "[?name=='${environment_name}'] | length(@)" \
-            --output tsv)
-          if [ "$environment_count" != "0" ]; then
-            az staticwebapp environment delete \
-              --name "$swa_name" \
-              --resource-group "$resource_group" \
-              --environment-name "$environment_name" \
-              --yes
-          else
-            echo "No preview environment '$environment_name' found for '$app'; nothing to close."
-          fi
+      - name: 'Download originating artifact 📥'
+        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: app-artifact-${{ matrix.app }}
+          run-id: ${{ needs.prepare_deployment.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/${{ matrix.app }}
+
+      - name: 'Deploy ${{ matrix.app }} 🚀'
+        id: deploy
+        uses: ./.github/actions/deploy-app-artifact
+        with:
+          app: ${{ matrix.app }}
+          event: ${{ needs.prepare_deployment.outputs.event }}
+          artifact-dir: ${{ runner.temp }}/${{ matrix.app }}
+          deploy-environment: ${{ matrix.deployEnvironment }}
+          sha: ${{ needs.prepare_deployment.outputs.sha }}
+          infrastructure-changed: ${{ matrix.infraChanged }}
+          resource-exists: ${{ matrix.resourceExists }}
+          workspace-root: .
+          azure-client-id: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
