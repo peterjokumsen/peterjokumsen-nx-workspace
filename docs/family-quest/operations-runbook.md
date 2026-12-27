@@ -30,8 +30,8 @@
 
 ## Live deployment status (2026-12-27)
 
-- Production: https://family-quest.peterjokumsen.com (custom domain Ready); resource group `family-quest-swa-rg`, SWA `family-quest-static-web-app`.
-- Staging: https://gentle-stone-051566003.6.azurestaticapps.net (default hostname); resource group `family-quest-staging-swa-rg`.
+- Production: <https://family-quest.peterjokumsen.com> (custom domain Ready); resource group `family-quest-swa-rg`, SWA `family-quest-static-web-app`.
+- Staging: <https://gentle-stone-051566003.6.azurestaticapps.net> (default hostname); resource group `family-quest-staging-swa-rg`.
 - Fractional quota: `dailyQuotaGb=0.05`, `appInsightsSamplingPercentage=50`.
 - Protected environment `family-quest-production` with required reviewer; `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED=true`.
 - Real API not yet deployed (0 API bytes); Google Sheets + identity integration deferred to #248/#249.
