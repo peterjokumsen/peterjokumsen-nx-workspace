@@ -1,0 +1,42 @@
+name: 'Prepare Application Artifact 📦'
+description: 'Build and package an application artifact using the shared deployment registry'
+inputs:
+  app:
+    description: 'Registered application name'
+    required: true
+  event:
+    description: 'Originating CI event (pull_request or push)'
+    required: true
+  output-dir:
+    description: 'Directory for the packaged SWA artifact'
+    required: true
+  workspace-root:
+    description: 'Workspace root containing the deployment registry'
+    required: false
+    default: '.'
+outputs:
+  digest:
+    description: 'SHA-256 digest of the packaged artifact'
+    value: ${{ steps.package.outputs.digest }}
+  summary:
+    description: 'JSON summary of the packaged artifact'
+    value: ${{ steps.package.outputs.summary }}
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Build and package artifact 📦'
+      id: package
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        EVENT: ${{ inputs.event }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
+      run: |
+        set -euo pipefail
+        node scripts/deployment/prepare-artifact.mjs \
+          --app "$APP" \
+          --event "$EVENT" \
+          --output-dir "$OUTPUT_DIR" \
+          --workspace-root "$WORKSPACE_ROOT" \
+          --github-output "$GITHUB_OUTPUT"

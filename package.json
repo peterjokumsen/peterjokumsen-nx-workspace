@@ -40,7 +40,7 @@
     "test:affected": "nx affected --target=test --base=origin/main",
     "test:uncommitted": "nx affected --target=test --uncommitted",
     "test:family-quest-deploy": "node --test scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs",
-    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs"
+    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs"
   },
   "packageManager": "pnpm@10.33.0",
   "private": true,

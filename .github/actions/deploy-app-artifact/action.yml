@@ -1,0 +1,159 @@
+name: 'Deploy Application Artifact 🚀'
+description: 'Provision, deploy and verify a packaged application artifact using shared logic'
+inputs:
+  app:
+    description: 'Registered application name'
+    required: true
+  event:
+    description: 'Originating CI event (pull_request or push)'
+    required: true
+  artifact-dir:
+    description: 'Prepared SWA artifact directory'
+    required: true
+  deploy-environment:
+    description: 'SWA environment name (production or pull request number)'
+    required: true
+  sha:
+    description: 'Exact validated commit SHA'
+    required: true
+  infrastructure-changed:
+    description: 'Whether infrastructure files changed in the originating CI run'
+    required: false
+    default: 'false'
+  resource-exists:
+    description: 'Verified resource existence (true, false or unknown)'
+    required: false
+    default: 'unknown'
+  workspace-root:
+    description: 'Workspace root containing trusted deployment scripts'
+    required: false
+    default: '.'
+  azure-client-id:
+    description: 'OIDC Azure client ID for the selected credential profile'
+    required: true
+  azure-tenant-id:
+    description: 'Azure tenant ID'
+    required: true
+  azure-subscription-id:
+    description: 'Azure subscription ID'
+    required: true
+outputs:
+  deployed_url:
+    description: 'Verified HTTPS deployment URL'
+    value: ${{ steps.readiness.outputs.deployed_url }}
+runs:
+  using: 'composite'
+  steps:
+    - name: 'AZ CLI login 🔑'
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+      with:
+        client-id: ${{ inputs.azure-client-id }}
+        tenant-id: ${{ inputs.azure-tenant-id }}
+        subscription-id: ${{ inputs.azure-subscription-id }}
+
+    - name: 'Plan idempotent provisioning 🧭'
+      id: provision_plan
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        EVENT: ${{ inputs.event }}
+        SHA: ${{ inputs.sha }}
+        INFRA_CHANGED: ${{ inputs.infrastructure-changed }}
+        RESOURCE_EXISTS: ${{ inputs.resource-exists }}
+        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
+      run: |
+        set -euo pipefail
+        plan="$RUNNER_TEMP/provision-plan.json"
+        args=(--app "$APP" --event "$EVENT" --sha "$SHA" --infrastructure-changed "$INFRA_CHANGED" --workspace-root "$WORKSPACE_ROOT")
+        if [ "$RESOURCE_EXISTS" = "true" ] || [ "$RESOURCE_EXISTS" = "false" ]; then
+          args+=(--resource-exists "$RESOURCE_EXISTS")
+        fi
+        node scripts/deployment/config.mjs provisioning-plan "${args[@]}" > "$plan"
+        run=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).run ? "true" : "false")' "$plan")
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+
+    - name: 'Deploy Bicep idempotently 🚀'
+      if: steps.provision_plan.outputs.run == 'true'
+      shell: bash
+      env:
+        PLAN: ${{ runner.temp }}/provision-plan.json
+      run: |
+        set -euo pipefail
+        template=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).template)' "$PLAN")
+        name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).deploymentName)' "$PLAN")
+        location=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).parameters.location)' "$PLAN")
+        mapfile -t params < <(node -e 'const p = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).parameters; for (const [key, value] of Object.entries(p)) console.log(`${key}=${value}`)' "$PLAN")
+        az deployment sub create \
+          --name "$name" \
+          --location "$location" \
+          --template-file "$template" \
+          --parameters "${params[@]}"
+
+    - name: 'Verify SWA resource 🔎'
+      shell: bash
+      env:
+        PLAN: ${{ runner.temp }}/provision-plan.json
+        APP: ${{ inputs.app }}
+      run: |
+        set -euo pipefail
+        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
+        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$PLAN")
+        if ! az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query name --output tsv >/dev/null 2>&1; then
+          echo "::error::${APP} SWA resource '${swa_name}' is missing after authorized provisioning."
+          exit 1
+        fi
+
+    - name: 'Get SWA deployment token 🔑'
+      id: swa_token
+      shell: bash
+      env:
+        PLAN: ${{ runner.temp }}/provision-plan.json
+      run: |
+        set -euo pipefail
+        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
+        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$PLAN")
+        api_key=$(az staticwebapp secrets list --name "$swa_name" --resource-group "$resource_group" --query properties.apiKey --output tsv)
+        echo "::add-mask::$api_key"
+        echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
+
+    - name: 'Deploy to SWA with bounded retries 🚀'
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        EVENT: ${{ inputs.event }}
+        ARTIFACT_DIR: ${{ inputs.artifact-dir }}
+        DEPLOY_ENV: ${{ inputs.deploy-environment }}
+        API_KEY: ${{ steps.swa_token.outputs.api_key }}
+      run: |
+        set -euo pipefail
+        node scripts/deployment/retry.mjs --attempts 3 --delay-ms 10000 -- \
+          pnpm exec swa deploy "$ARTIFACT_DIR" \
+            --deployment-token "$API_KEY" \
+            --env "$DEPLOY_ENV" \
+            --swa-config-location "$ARTIFACT_DIR"
+
+    - name: 'Get deployment URL & wait 🌐'
+      id: readiness
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        EVENT: ${{ inputs.event }}
+        DEPLOY_ENV: ${{ inputs.deploy-environment }}
+        PLAN: ${{ runner.temp }}/provision-plan.json
+      run: |
+        set -euo pipefail
+        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
+        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$PLAN")
+        if [ "$EVENT" = "push" ]; then
+          hostname=$(az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query "properties.defaultHostname || defaultHostname" --output tsv)
+        else
+          hostname=$(az staticwebapp environment show --name "$swa_name" --resource-group "$resource_group" --environment-name "$DEPLOY_ENV" --query "properties.hostname || hostname" --output tsv 2>/dev/null || az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query "properties.defaultHostname || defaultHostname" --output tsv)
+        fi
+        url="https://${hostname}"
+        echo "deployed_url=$url" >> "$GITHUB_OUTPUT"
+        {
+          echo "### ${APP} deployment"
+          echo ""
+          echo "- URL: $url"
+        } >> "$GITHUB_STEP_SUMMARY"
+        node scripts/deployment/readiness.mjs --url "$url" --attempts 60 --delay-ms 2000

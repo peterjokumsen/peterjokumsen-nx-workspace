@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "infrastructure": {
+    "template": ".biceps/main.bicep",
+    "location": "westeurope",
+    "commonParameters": {
+      "location": "westeurope"
+    }
+  },
+  "applications": [
+    {
+      "name": "blog",
+      "project": "blog",
+      "subDomain": "blog",
+      "enabled": true,
+      "credentials": "shared",
+      "build": {
+        "pull_request": "staging",
+        "push": "production"
+      },
+      "artifact": {
+        "staticPath": "dist/apps/blog/browser",
+        "policy": "default"
+      },
+      "preview": {
+        "enabled": true,
+        "environment": "pull-request"
+      },
+      "production": {
+        "enabled": true,
+        "environment": "production",
+        "provision": {
+          "enabled": true
+        }
+      },
+      "cleanup": {
+        "enabled": true
+      }
+    },
+    {
+      "name": "bb-score",
+      "project": "bb-score",
+      "subDomain": "bb-score",
+      "enabled": true,
+      "credentials": "shared",
+      "build": {
+        "pull_request": "production",
+        "push": "production"
+      },
+      "artifact": {
+        "staticPath": "dist/apps/bb-score/browser",
+        "policy": "default"
+      },
+      "preview": {
+        "enabled": true,
+        "environment": "pull-request"
+      },
+      "production": {
+        "enabled": true,
+        "environment": "production",
+        "provision": {
+          "enabled": true
+        }
+      },
+      "cleanup": {
+        "enabled": true
+      }
+    },
+    {
+      "name": "bullet-journal",
+      "project": "bullet-journal",
+      "subDomain": "bullet-journal",
+      "enabled": true,
+      "credentials": "shared",
+      "build": {
+        "pull_request": "production",
+        "push": "production"
+      },
+      "artifact": {
+        "staticPath": "dist/apps/bullet-journal/browser",
+        "policy": "default"
+      },
+      "preview": {
+        "enabled": true,
+        "environment": "pull-request"
+      },
+      "production": {
+        "enabled": true,
+        "environment": "production",
+        "provision": {
+          "enabled": true
+        }
+      },
+      "cleanup": {
+        "enabled": true
+      }
+    },
+    {
+      "name": "family-quest",
+      "project": "family-quest",
+      "subDomain": "family-quest",
+      "enabled": true,
+      "credentials": "isolated",
+      "environment": {
+        "production": "family-quest-production"
+      },
+      "build": {
+        "pull_request": "staging",
+        "push": "production"
+      },
+      "artifact": {
+        "staticPath": "dist/apps/family-quest/browser",
+        "policy": "family-quest",
+        "packager": "scripts/family-quest-swa-artifact.mjs"
+      },
+      "preview": {
+        "enabled": false,
+        "reason": "Live Family Quest pull request previews remain disabled pending owner authorization under #258."
+      },
+      "production": {
+        "enabled": true,
+        "environment": "production",
+        "authorizationVariable": "FAMILY_QUEST_DEPLOYMENT_AUTHORIZED",
+        "requiresResourceReadiness": true,
+        "provision": {
+          "enabled": true,
+          "parameters": {
+            "dailyQuotaGb": "0.05",
+            "appInsightsSamplingPercentage": "50"
+          }
+        }
+      },
+      "cleanup": {
+        "enabled": false
+      }
+    }
+  ]
+}

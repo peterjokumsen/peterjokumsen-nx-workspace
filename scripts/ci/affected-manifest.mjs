@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseFlags, runCliMain } from './cli-args.mjs';
+import { assertAllowedKeys, isRecord } from './validation.mjs';
 
 export const MANIFEST_SCHEMA_VERSION = 1;
 export const MANIFEST_ARTIFACT_NAME = 'ci-affected-manifest';
@@ -45,18 +46,8 @@ function assert(condition, message) {
   }
 }
 
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function assertOnlyKeys(value, keys, label) {
-  assert(isRecord(value), `${label} must be an object.`);
-  for (const key of Object.keys(value)) {
-    assert(keys.includes(key), `${label} contains unexpected field '${key}'.`);
-  }
-  for (const key of keys) {
-    assert(Object.hasOwn(value, key), `${label} is missing '${key}'.`);
-  }
+  assertAllowedKeys(value, keys, label, keys);
 }
 
 export function parseNxProjectList(output) {

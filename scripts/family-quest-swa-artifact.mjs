@@ -1,109 +1,28 @@
 #!/usr/bin/env node
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseFlags, runCliMain } from './ci/cli-args.mjs';
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_CONFIG_BYTES,
+  DEFAULT_MAX_FILES,
+  assertSafeArtifactFiles,
+  assertStaticWebAppConfig,
+  fail,
+  listArtifactFiles,
+  packageValidatedArtifact,
+} from './deployment/artifact-safety.mjs';
 
-export const FAMILY_QUEST_MAX_BYTES = 250 * 1024 * 1024;
-export const FAMILY_QUEST_MAX_FILES = 15_000;
-export const FAMILY_QUEST_MAX_CONFIG_BYTES = 20 * 1024;
+export const FAMILY_QUEST_MAX_BYTES = DEFAULT_MAX_BYTES;
+export const FAMILY_QUEST_MAX_FILES = DEFAULT_MAX_FILES;
+export const FAMILY_QUEST_MAX_CONFIG_BYTES = DEFAULT_MAX_CONFIG_BYTES;
 export const FAMILY_QUEST_REQUIRED_API_RUNTIME = 'node:22';
 
-const FORBIDDEN_FILENAMES = new Set([
-  '.env',
-  'local.settings.json',
-  'appsettings.json',
-  'credentials.json',
-]);
-const FORBIDDEN_SUFFIXES = ['.pem', '.key', '.p12', '.pfx'];
-
-function fail(message) {
-  throw new Error(message);
-}
-
-function normalizePath(filePath) {
-  return filePath.split(sep).join('/');
-}
-
-function compareArtifactPaths(left, right) {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
-
-function listArtifactFiles(root) {
-  const files = [];
-  const walk = (current) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const fullPath = join(current, entry.name);
-      if (entry.isSymbolicLink()) {
-        fail(`Refusing symlink in Family Quest artifact: ${fullPath}`);
-      }
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        files.push(normalizePath(relative(root, fullPath)));
-      } else {
-        fail(`Unsupported artifact entry: ${fullPath}`);
-      }
-    }
-  };
-  walk(root);
-  return files.sort(compareArtifactPaths);
-}
-
-function assertSafeArtifactFile(file, { forbidApiPath }) {
-  const normalized = file.toLowerCase();
-  const name = basename(normalized);
-  if (
-    forbidApiPath &&
-    (normalized === 'api' || normalized.startsWith('api/'))
-  ) {
-    fail(`Refusing API artifact inside static browser output: ${file}`);
-  }
-  if (
-    FORBIDDEN_FILENAMES.has(name) ||
-    name.startsWith('.env.') ||
-    name.startsWith('service-account') ||
-    FORBIDDEN_SUFFIXES.some((suffix) => name.endsWith(suffix))
-  ) {
-    fail(`Refusing forbidden or credential-like artifact file: ${file}`);
-  }
-}
-
-function assertSafeArtifactFiles(files, options) {
-  for (const file of files) {
-    assertSafeArtifactFile(file, options);
-  }
-}
-
-function assertStaticWebAppConfig(staticRoot) {
-  const configPath = join(staticRoot, 'staticwebapp.config.json');
-  if (!existsSync(configPath) || !statSync(configPath).isFile()) {
-    fail('Family Quest build is missing staticwebapp.config.json.');
-  }
-  if (statSync(configPath).size > FAMILY_QUEST_MAX_CONFIG_BYTES) {
-    fail(
-      `staticwebapp.config.json exceeds ${FAMILY_QUEST_MAX_CONFIG_BYTES} bytes.`,
-    );
-  }
-  let config;
-  try {
-    config = JSON.parse(readFileSync(configPath, 'utf8'));
-  } catch {
-    fail('staticwebapp.config.json must be valid JSON.');
-  }
+function assertFamilyQuestConfig(staticRoot) {
+  const config = assertStaticWebAppConfig(
+    staticRoot,
+    FAMILY_QUEST_MAX_CONFIG_BYTES,
+  );
   if (config?.navigationFallback?.rewrite !== '/index.html') {
     fail(
       'staticwebapp.config.json must configure SPA fallback to /index.html.',
@@ -120,13 +39,6 @@ function assertStaticWebAppConfig(staticRoot) {
       `staticwebapp.config.json must pin platform.apiRuntime to ${FAMILY_QUEST_REQUIRED_API_RUNTIME}.`,
     );
   }
-}
-
-function measureFiles(root, files) {
-  return files.reduce(
-    (total, file) => total + statSync(join(root, file)).size,
-    0,
-  );
 }
 
 export function prepareFamilyQuestSwaArtifact({
@@ -147,14 +59,7 @@ export function prepareFamilyQuestSwaArtifact({
   if (!existsSync(staticRoot) || !statSync(staticRoot).isDirectory()) {
     fail(`Family Quest browser build directory is missing: ${staticRoot}`);
   }
-  if (!existsSync(join(staticRoot, 'index.html'))) {
-    fail('Family Quest browser build is missing index.html.');
-  }
-  assertStaticWebAppConfig(staticRoot);
-
-  const staticFiles = listArtifactFiles(staticRoot);
-  assertSafeArtifactFiles(staticFiles, { forbidApiPath: true });
-  const staticBytes = measureFiles(staticRoot, staticFiles);
+  assertFamilyQuestConfig(staticRoot);
 
   const apiRoot = join(appRoot, 'api');
   const apiAvailable = existsSync(apiRoot);
@@ -162,37 +67,23 @@ export function prepareFamilyQuestSwaArtifact({
     fail(`Family Quest API artifact path must be a directory: ${apiRoot}`);
   }
   const includeApi = target === 'production' && apiAvailable;
-  const apiFiles = includeApi ? listArtifactFiles(apiRoot) : [];
-  assertSafeArtifactFiles(apiFiles, { forbidApiPath: false });
-  const apiBytes = includeApi ? measureFiles(apiRoot, apiFiles) : 0;
-
-  const totalFiles = staticFiles.length + apiFiles.length;
-  const totalBytes = staticBytes + apiBytes;
-  if (totalFiles > maxFiles) {
-    fail(`Artifact contains ${totalFiles} files; limit is ${maxFiles}.`);
-  }
-  if (totalBytes > maxBytes) {
-    fail(`Artifact size ${totalBytes} bytes exceeds limit ${maxBytes} bytes.`);
-  }
-
-  rmSync(outputDir, { recursive: true, force: true });
-  mkdirSync(outputDir, { recursive: true });
-  cpSync(staticRoot, outputDir, { recursive: true });
   if (includeApi) {
-    cpSync(apiRoot, join(outputDir, 'api'), { recursive: true });
+    assertSafeArtifactFiles(listArtifactFiles(apiRoot));
   }
+
+  const summary = packageValidatedArtifact({
+    staticRoot,
+    outputDir,
+    apiRoot,
+    includeApi,
+    maxBytes,
+    maxFiles,
+  });
 
   return {
     target,
+    ...summary,
     outputDir,
-    apiIncluded: includeApi,
-    staticFiles: staticFiles.length,
-    apiFiles: apiFiles.length,
-    totalFiles,
-    staticBytes,
-    apiBytes,
-    totalBytes,
-    limits: { maxBytes, maxFiles },
   };
 }
 
