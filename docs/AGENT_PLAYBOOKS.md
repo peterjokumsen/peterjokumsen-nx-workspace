@@ -60,8 +60,8 @@ unverified for other agents until tested in their environment.
 - **Stale or ambiguous targets:** missing/ambiguous arguments are clarified;
   closed/merged PRs stop `/review`/`/resolve` on that target instead of
   remediating an old candidate; current head/base SHAs are recorded.
-- **CI and attempts:** required checks on `main` are `Test & lint 🧪` and
-  `Lint 🔎`; SonarCloud automatic analysis is configured but not a required
+- **CI and attempts:** required checks on `main` are `Nx project checks 🧪` and
+  `Repository checks 🔎`; SonarCloud automatic analysis is configured but not a required
   check. Existing PR workflows target
   `main`, so child stack PRs may have no remote checks until they target `main`—this is
   reported honestly. Remediation is capped at three attempts per PR across

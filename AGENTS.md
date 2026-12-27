@@ -233,8 +233,8 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
 - **Commits:** Conventional Commits, imperative, max 72 chars.
 - **PR validation & CI:** The implementing agent remains responsible for its
   PR until the required checks on the latest candidate head/base succeed.
-  This repository's current required checks on `main` are `Test & lint 🧪` and
-  `Lint 🔎` (both in `.github/workflows/ci-all.yml`). SonarCloud automatic
+  This repository's current required checks on `main` are `Nx project checks 🧪`
+  and `Repository checks 🔎` (both in `.github/workflows/ci-all.yml`). SonarCloud automatic
   analysis is configured for this repository but is not currently a required
   ruleset check; if an owner-configured Sonar check appears on a PR, treat it as
   authoritative and never bypass it. Keep `.github/workflows/` unchanged unless
