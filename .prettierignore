@@ -8,3 +8,4 @@
 pnpm-lock.yaml
 
 .nx/self-healing
+ts-libs/family-quest-sheets/schema.json
