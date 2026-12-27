@@ -163,7 +163,7 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     });
     expect(first.revision).toMatchObject({
       id: 'revision-quest-lantern-hollow-2',
-      schemaVersion: 1,
+      schemaVersion: 2,
       questId: lanternId,
       revision: 2,
       action: 'started',

@@ -209,7 +209,12 @@ export function assertValidCharacter(value: unknown): Character {
   const character = assertRecord(value, 'character');
   return {
     id: parseCharacterId(character['id']),
-    memberId: parseMemberId(character['memberId']),
+    memberId:
+      character['memberId'] === null ||
+      character['memberId'] === undefined ||
+      character['memberId'] === ''
+        ? null
+        : parseMemberId(character['memberId']),
     name: assertText(character['name'], 'character.name', 1, 80),
     title: assertText(character['title'], 'character.title', 1, 80),
   };
