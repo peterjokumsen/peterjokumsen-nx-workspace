@@ -20,7 +20,7 @@ const serializer = createInMemoryWriteSerializer();
 
 async function main() {
   const metadata = await transport.getSpreadsheet(spreadsheetId);
-  console.log('Spreadsheet title:', metadata.title);
+  console.log('Spreadsheet title:', metadata.properties?.title);
   console.log('Existing sheets:', metadata.sheets.map((s) => s.properties.title).join(', '));
   console.log('Initializing Family Quest sheet schema...');
   await initializeFamilyQuestSchema({ transport, spreadsheetId, serializer });

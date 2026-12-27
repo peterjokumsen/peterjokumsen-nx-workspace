@@ -23,7 +23,7 @@ export interface SheetMetadataProperties {
 
 export interface SpreadsheetMetadata {
   readonly spreadsheetId: string;
-  readonly title: string;
+  readonly properties?: { readonly title?: string };
   readonly sheets: readonly {
     readonly properties: SheetMetadataProperties;
   }[];
