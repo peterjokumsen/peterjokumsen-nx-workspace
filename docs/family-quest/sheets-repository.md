@@ -101,6 +101,47 @@ corrupt or not current.
   raw tokens or credentials); store them only in owner-approved private storage
   during authorized integration. No backup storage is provisioned here.
 
+## Canonical v2 offline implementation (not activated)
+
+The reviewed `ts-libs/family-quest-sheets/schema.json` contract (SHA-256
+`85d33707b60a60e8fd12d6be5f32458130141ecee0f6e2bb63a3ab81b0fcf351`) defines
+the 19-tab target layout with strict column order and types. The offline
+implementation includes:
+
+- **Complete v2 codecs:** strict encode/decode for every target tab, including
+  Members/Characters/Quests/Revisions, QuestProgress with status/reason/source
+  provenance, all content tabs, Invitations, Assets, editorial Requests, Meta
+  and MutationJournal reused from the durable request record type. Historic
+  repository-v1 codecs and schemaVersion 1 quest revisions remain supported.
+- **Version-aware detection and validation:** `detectFamilyQuestSchemaLayout`
+  reports `empty`, `legacy-live-17-tab`, `repository-v1`, `target-v2` or
+  `unknown` with tab/header/Meta issues without mutating data.
+  `validateFamilyQuestV2Schema` enforces exact 19-tab/column sets, typed
+  values, unique primary keys, required Meta keys/digest and relationship
+  integrity.
+- **Offline migration:** `planFamilyQuestMigration` is a read-only dry run
+  with deterministic mapping from legacy-live or repository-v1, unresolved
+  row reporting (never fabricating historical authors/timestamps) and
+  checksummed output. `migrateFamilyQuestToV2` requires a serializer, writes
+  a private backup, updates target tabs, verifies readback, writes Meta last,
+  revalidates the schema and rolls back on failure. `rollbackFamilyQuestMigration`
+  validates the backup checksum before restoring the source layout. No live
+  migration is authorized or executed here.
+- **Runtime verification:** `verifyFamilyQuestRuntime` and the bounded-TTL
+  `createFamilyQuestRuntimeVerifier` verify environment-bound transport
+  configuration, the environment-local Drive `schema.json` mirror bytes and
+  digest, Meta digest/version/layout and all tab/row/relationship invariants.
+  Failures return a generic internal configuration error without private
+  values, clear the cache and never fall back to mocks.
+- **Verified repository guard:** `VerifiedFamilyQuestRepository` verifies
+  before reads/writes, revalidates after writes and keeps member authorization
+  reads fresh so revoked grants fail closed even while schema metadata is
+  cached.
+
+Both the v1 repository runtime and all v2 tooling are synthetic/offline only.
+No staging or production spreadsheet migration, v2 activation, real Google
+credentials, or live backup storage is performed; #258 gates remain in force.
+
 ## Live Google integration prerequisites (deferred, owner action required)
 
 Before any real Google integration or live write activation under #258:
@@ -131,4 +172,8 @@ initialization/migration/validation, fake provider response shapes, full
 repository contract parity, authorization, stale revisions, actor-bound
 idempotency, serialized concurrency, partial/ambiguous write recovery across
 fresh instances, recovery conflicts, bounded IDs, backup/checksum/restore and
-direct-edit corruption recovery.
+direct-edit corruption recovery. Phase 2 regression coverage adds the full
+19-tab v2 contract round-trip and malformed-input matrix, layout detection,
+dry-run/apply/idempotent/rollback migration, environment/digest runtime
+verification with cache invalidation and fail-closed drift, relationship
+integrity, field preservation and fresh authorization checks.
