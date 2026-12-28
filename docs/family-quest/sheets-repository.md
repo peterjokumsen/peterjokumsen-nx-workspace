@@ -108,10 +108,11 @@ Validation details:
   drift, spreadsheet metadata/schema mismatch or enabled-asset verification
   failure. Diagnostics are redacted. Verification is cached at most 300 seconds
   and invalidated after writes; member authorization reads remain fresh.
-- Enabled assets require a private environment-local Drive file in the
-  configured assets folder, supported image MIME/extension, matching file name
-  and verified SHA-256 when the sheet provides one. The app never serves public
-  asset URLs and never writes asset metadata.
+- Enabled assets require a private environment-local Drive file inside the
+  configured assets folder tree (directly or in nested subfolders), supported
+  image MIME/extension, matching file name and verified SHA-256 when the sheet
+  provides one. The app never serves public asset URLs and never writes asset
+  metadata.
 
 ## Request queue contract
 

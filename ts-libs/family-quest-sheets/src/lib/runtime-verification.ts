@@ -7,6 +7,7 @@ import {
   type IsoDateTime,
 } from '@peterjokumsen/family-quest/domain';
 import type {
+  DriveFileMetadata,
   FamilyQuestRuntimeEnvironment,
   GoogleDriveTransport,
 } from './google-drive-transport';
@@ -26,6 +27,7 @@ const RUNTIME_CONFIGURATION_MESSAGE =
   'Family Quest runtime configuration is unavailable.';
 const DEFAULT_CACHE_TTL_MS = 300_000;
 export const MAX_SCHEMA_CACHE_TTL_MS = 300_000;
+const MAX_ASSET_FOLDER_DEPTH = 32;
 
 const SUPPORTED_IMAGE_TYPES: Readonly<Record<string, readonly string[]>> = {
   'image/png': ['.png'],
@@ -156,6 +158,53 @@ async function readProviderResource<T>(
   }
 }
 
+async function isInsideConfiguredAssetsFolder(
+  driveTransport: GoogleDriveTransport,
+  parentIds: readonly string[],
+  assetsFolderId: string,
+  folderMetadataCache: Map<string, DriveFileMetadata>,
+): Promise<boolean> {
+  if (parentIds.includes(assetsFolderId)) {
+    return true;
+  }
+  const visited = new Set<string>(parentIds);
+  let frontier = [...parentIds];
+  for (
+    let depth = 0;
+    depth < MAX_ASSET_FOLDER_DEPTH && frontier.length > 0;
+    depth += 1
+  ) {
+    const next: string[] = [];
+    for (const folderId of frontier) {
+      let metadata = folderMetadataCache.get(folderId);
+      if (metadata === undefined) {
+        metadata = await readProviderResource(() =>
+          driveTransport.getFileMetadata(folderId),
+        );
+        folderMetadataCache.set(folderId, metadata);
+      }
+      if (
+        metadata.id !== folderId ||
+        metadata.mimeType !== 'application/vnd.google-apps.folder' ||
+        metadata.trashed === true
+      ) {
+        continue;
+      }
+      for (const parentId of metadata.parents ?? []) {
+        if (parentId === assetsFolderId) {
+          return true;
+        }
+        if (!visited.has(parentId)) {
+          visited.add(parentId);
+          next.push(parentId);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return false;
+}
+
 async function verifyEnabledAssets(
   options: FamilyQuestRuntimeVerificationOptions,
   assets: readonly AssetMetadata[],
@@ -168,6 +217,7 @@ async function verifyEnabledAssets(
   if (assetsFolderId === undefined) {
     throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
   }
+  const folderMetadataCache = new Map<string, DriveFileMetadata>();
   for (const asset of enabledAssets) {
     if (
       asset.driveFileId === undefined ||
@@ -187,10 +237,19 @@ async function verifyEnabledAssets(
       metadata.id !== asset.driveFileId ||
       metadata.trashed === true ||
       metadata.name !== fileName ||
-      !(metadata.parents ?? []).includes(assetsFolderId) ||
       !supportedExtensions?.some((extension) =>
         fileName.toLowerCase().endsWith(extension),
       )
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
+    }
+    if (
+      !(await isInsideConfiguredAssetsFolder(
+        options.driveTransport,
+        metadata.parents ?? [],
+        assetsFolderId,
+        folderMetadataCache,
+      ))
     ) {
       throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
     }

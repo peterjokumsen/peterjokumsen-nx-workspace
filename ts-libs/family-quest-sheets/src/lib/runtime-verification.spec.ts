@@ -429,4 +429,150 @@ describe('Family Quest runtime schema and digest verification', () => {
       'enabled-assets',
     );
   });
+
+  it('accepts enabled private assets in nested subfolders of the assets folder', async () => {
+    const imagesFolderId = 'synthetic-images-folder';
+    const charactersFolderId = 'synthetic-characters-folder';
+    const drive = createDriveTransport();
+    drive.setFile(
+      {
+        id: imagesFolderId,
+        name: 'images',
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [assetsFolderId],
+      },
+      '',
+    );
+    drive.setFile(
+      {
+        id: charactersFolderId,
+        name: 'characters',
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [imagesFolderId],
+      },
+      '',
+    );
+    drive.setFile(
+      {
+        id: assetFileId,
+        name: 'cover.png',
+        mimeType: 'image/png',
+        parents: [charactersFolderId],
+      },
+      ASSET_BYTES,
+    );
+    await expect(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: createSheetsTransport(),
+        driveTransport: drive,
+        clock: { now: () => T0 },
+      }),
+    ).resolves.toMatchObject({
+      environment: 'staging',
+      schemaVersion: 3,
+      layoutName: 'family-quest',
+      schemaDigest: FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
+    });
+  });
+
+  it('rejects enabled assets outside the configured assets folder or with invalid ancestry', async () => {
+    const outsideFolderId = 'synthetic-outside-folder';
+    const outsideDrive = createDriveTransport();
+    outsideDrive.setFile(
+      {
+        id: outsideFolderId,
+        name: 'outside',
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [],
+      },
+      '',
+    );
+    outsideDrive.setFile(
+      {
+        id: assetFileId,
+        name: 'cover.png',
+        mimeType: 'image/png',
+        parents: [outsideFolderId],
+      },
+      ASSET_BYTES,
+    );
+    await expectRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: createSheetsTransport(),
+        driveTransport: outsideDrive,
+      }),
+      'enabled-assets',
+    );
+
+    const trashedFolderId = 'synthetic-trashed-folder';
+    const trashedDrive = createDriveTransport();
+    trashedDrive.setFile(
+      {
+        id: trashedFolderId,
+        name: 'trashed',
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [assetsFolderId],
+        trashed: true,
+      },
+      '',
+    );
+    trashedDrive.setFile(
+      {
+        id: assetFileId,
+        name: 'cover.png',
+        mimeType: 'image/png',
+        parents: [trashedFolderId],
+      },
+      ASSET_BYTES,
+    );
+    await expectRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: createSheetsTransport(),
+        driveTransport: trashedDrive,
+      }),
+      'enabled-assets',
+    );
+
+    const cycleA = 'synthetic-cycle-a';
+    const cycleB = 'synthetic-cycle-b';
+    const cyclicDrive = createDriveTransport();
+    cyclicDrive.setFile(
+      {
+        id: cycleA,
+        name: 'a',
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [cycleB],
+      },
+      '',
+    );
+    cyclicDrive.setFile(
+      {
+        id: cycleB,
+        name: 'b',
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [cycleA],
+      },
+      '',
+    );
+    cyclicDrive.setFile(
+      {
+        id: assetFileId,
+        name: 'cover.png',
+        mimeType: 'image/png',
+        parents: [cycleA],
+      },
+      ASSET_BYTES,
+    );
+    await expectRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: createSheetsTransport(),
+        driveTransport: cyclicDrive,
+      }),
+      'enabled-assets',
+    );
+  });
 });
