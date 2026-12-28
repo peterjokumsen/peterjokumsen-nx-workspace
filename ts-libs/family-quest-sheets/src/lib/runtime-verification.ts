@@ -214,7 +214,7 @@ export function createFamilyQuestRuntimeVerifier(
       return cached.verified;
     }
     const requestGeneration = generation;
-    if (inFlight !== undefined && inFlight.generation === requestGeneration) {
+    if (inFlight?.generation === requestGeneration) {
       return inFlight.promise;
     }
     const promise: Promise<VerifiedFamilyQuestRuntime> = performVerification(
