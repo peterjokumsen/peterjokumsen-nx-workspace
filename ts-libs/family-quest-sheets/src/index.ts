@@ -16,3 +16,4 @@ export * from './lib/sheets-repository';
 export * from './lib/sheets-repository-v2';
 export * from './lib/transport';
 export * from './lib/verified-repository';
+export * from './lib/verified-repository-v2';
