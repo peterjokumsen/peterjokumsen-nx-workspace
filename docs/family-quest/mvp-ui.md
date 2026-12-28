@@ -13,16 +13,22 @@ manual ChatGPT processing.
 - **Home** summarizes active/completed quests, active guild members and pending
   requests from the repository seam, with loading/error/retry states.
 - **Quests** lists canonical quests and statuses with pending/failed request
-  indicators on affected quests. Users can request a new quest (`quest.create`),
+  indicators on affected quests. Historical date-only `updatedAt` values are
+  displayed explicitly as `(date only)` without inventing a time-of-day,
+  existing unprefixed production content IDs are used unchanged in requests and
+  revision links, and historical blank descriptions display the quest's
+  objective as fallback. Users can request a new quest (`quest.create`) with a
+  required non-blank description,
   start (`quest.start`), complete with optional note (`quest.complete`),
   dispute with reason (`quest.dispute`), resolve with outcome/reason
   (`quest.resolve-dispute`), edit title/description (`content.edit`) and revert
   to snapshot-backed revisions (`content.revert`). Conflicting action forms
   disable while a pending/processing request exists for that quest.
 - **Guild** lists profiles and linked characters with pending/failed request
-  indicators. Editing your own profile submits a `profile.edit` request instead
-  of mutating canonical data; the canonical name/title remain unchanged while
-  pending.
+  indicators. Historical date-only character update values are marked
+  `(date only)`. Editing your own profile submits a `profile.edit` request
+  instead of mutating canonical data; the canonical name/title remain unchanged
+  while pending.
 - **Settings** retains accessible `system|light|dark` themes and independent
   `rpg|cartoon|pixel` artwork styles stored in localStorage under
   `family-quest.display-preferences` with validation, system color-scheme
@@ -54,6 +60,10 @@ manual ChatGPT processing.
 - Only synthetic fixtures and local non-sensitive settings/requests are used in
   credential-free development; no private family data, public asset URLs,
   analytics, paid services, credentials or new runtime dependencies are added.
+  Asset purposes `crest`/`map`/`card` and styles `pixel-art`/`any` are accepted
+  metadata values with deterministic presentation/selection semantics; no
+  asset UI serves arbitrary or unverified files, and unsupported display
+  contexts use a safe fallback.
 - Service worker caching remains app-shell/neutral icons only; private API
   responses and assets are never cached offline.
 - Loading/error states use accessible `role="status"`/`role="alert"` semantics,

@@ -31,7 +31,7 @@ changes only to the `Requests` queue.
 
 The single current contract is `ts-libs/family-quest-sheets/schema.json` with
 SHA-256
-`69cb9edba5f519527f436b933ed17eb7fd18fc477c162814b1acff7c58b003e9`.
+`43ad6d61d07cd7c501c337f4eb7ddc734612dd34085be35cd028e681afb05925`.
 There is one active layout (`layoutName: family-quest`, 18 tabs: the existing
 17 workbook tabs plus `Meta`). Old V1/V2 runtime layouts, migration code and
 `MutationJournal` are removed. Both environment-local Drive `assets/schema.json`
@@ -69,12 +69,37 @@ Validation details:
   date, datetime, JSON); JSON is parsed and bounded. Native Sheets values or
   canonical text representations are accepted only where unambiguous (`true`/
   `false`, safe integers, RFC3339 UTC timestamps, `YYYY-MM-DD` dates).
+- Content IDs on `Characters`, `Abilities`, `Quests`, `QuestProgress`,
+  `QuestMilestones`, `Adventures`, `Inventory`, `Locations`, `Villains`,
+  `Prompts`, `Campaign` and `Assets` are bounded stable lowercase slugs
+  (`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`). Existing production IDs are preserved
+  exactly even when they do not carry an entity prefix; generated content IDs
+  remain typed. Security/identity IDs (`Members`, `Invitations`, `Revisions`,
+  `Requests`) keep their required prefixes.
+- Historical date-only `YYYY-MM-DD` values are accepted and preserved on
+  `Characters.updatedAt`, `Quests.updatedAt`, `QuestProgress.occurredAt` and
+  `Adventures.updatedAt`; no time-of-day is invented. New events, requests and
+  security records continue to require exact RFC3339 UTC timestamps.
+- `Adventures.episode` is a zero-padded numeric label string (for example
+  `007`); leading zeros are preserved. Existing non-negative integer cells are
+  accepted as decimal labels without coercing stored zero-padded text.
+- `QuestProgress.eventType` accepts `imported-completion` as historical
+  provenance only; it is not a request action or a new transition.
+- `Assets.purpose` accepts `avatar`, `cover`, `comic`, `background`, `crest`,
+  `map` and `card`. `Assets.style` accepts `rpg`, `cartoon`, `pixel`,
+  `pixel-art` and `any`; `Prompts.style` accepts `rpg`, `cartoon`, `pixel` and
+  `pixel-art`. `pixel-art` presents as `pixel`, `any` is a deterministic
+  fallback after exact/alias matches, and selection never serves disabled,
+  unverified or arbitrary assets.
 - Historical rows may omit fields that are genuinely unknown (for example
-  legacy actor, timestamp, identity binding, revision snapshot or explicit
-  revocation time). Missing values are preserved as blank and never fabricated.
-  Missing explicit identity bindings deny authentication; revisions without a
-  snapshot are listed as non-revertible. Historical references remain
-  preserved rather than rewritten.
+  legacy actor, timestamp, identity binding, revision snapshot, explicit
+  revocation time or a historical quest description with a preserved
+  objective). Missing values are preserved as blank and never fabricated.
+  Blank historical quest descriptions decode as absent and the UI displays the
+  objective as a fallback; new `quest.create` requests still require a
+  non-blank description. Missing explicit identity bindings deny
+  authentication; revisions without a snapshot are listed as non-revertible.
+  Historical references remain preserved rather than rewritten.
 - `Meta` requires exactly `schemaVersion=3`, `layoutName=family-quest`,
   `schemaDigest=<sha256 of exact schema.json bytes>` and a valid RFC3339 UTC
   `initializedAt` timestamp.

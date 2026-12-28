@@ -10,21 +10,58 @@ under owner authorization.
 
 - Canonical repository bytes:
   `ts-libs/family-quest-sheets/schema.json` (SHA-256
-  `69cb9edba5f519527f436b933ed17eb7fd18fc477c162814b1acff7c58b003e9`).
+  `43ad6d61d07cd7c501c337f4eb7ddc734612dd34085be35cd028e681afb05925`).
+  This is the production-compatibility revision of the single canonical V3
+  contract: `schemaVersion=3`, `layoutName=family-quest`, 18 tabs and the same
+  headers. No V4, adapter, migration or automatic rewrite exists.
 - Identical reviewed copies must be placed at each environment's private
   Drive `assets/schema.json` mirror. The backend verifies exact bytes/digest.
-- Workbook layout: existing 17 tabs in existing order plus new `Meta` tab
+- Workbook layout: existing 17 tabs in existing order plus `Meta` tab
   (`key`, `value`). Existing columns remain in their original order; only the
-  additions below are appended. No existing column is renamed or removed.
+  additive columns below were added in the first V3 reconciliation. No existing
+  column is renamed or removed.
 - `Meta` values: `schemaVersion=3`, `layoutName=family-quest`,
-  `schemaDigest=69cb9edba5f519527f436b933ed17eb7fd18fc477c162814b1acff7c58b003e9`,
-  and `initializedAt` set to the actual UTC reconciliation timestamp in
-  RFC3339 milliseconds format.
+  `schemaDigest=43ad6d61d07cd7c501c337f4eb7ddc734612dd34085be35cd028e681afb05925`,
+  and `initializedAt` preserved from the actual reconciliation timestamp in
+  RFC3339 milliseconds format (or the actual timestamp when first reconciled).
+
+### Revised V3 compatibility semantics (no header changes)
+
+These production-compatibility changes are value-level compatibility extensions only; they do
+not add columns, tabs or runtime versions:
+
+- Content IDs on `Characters`, `Abilities`, `Quests`, `QuestProgress`,
+  `QuestMilestones`, `Adventures`, `Inventory`, `Locations`, `Villains`,
+  `Prompts`, `Campaign` and `Assets` are bounded stable lowercase slugs
+  (`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`). Existing production IDs are preserved
+  exactly and may omit the entity prefix. `Members`, `Invitations`,
+  `Revisions` and `Requests` keep their required prefixes.
+- Historical date-only `YYYY-MM-DD` values are preserved on
+  `Characters.updatedAt`, `Quests.updatedAt`, `QuestProgress.occurredAt` and
+  `Adventures.updatedAt`. Do not invent `T00:00:00.000Z` or an actor. New
+  events, requests and security records still require exact RFC3339 UTC
+  timestamps.
+- Historical quests may have blank `description` cells when a valid objective
+  is present; preserve the blank (do not invent description text) and keep the
+  objective for the UI display fallback. New `quest.create` requests still
+  require a non-blank description.
+- `Adventures.episode` is a zero-padded numeric label string (for example
+  `007`); preserve leading zeros. Existing non-negative integer cells remain
+  accepted as decimal labels without coercion.
+- `QuestProgress.eventType=imported-completion` is preserved historical
+  provenance only, never a new executable request action or invented
+  transition.
+- `Prompts.style` and `Assets.style` may contain `pixel-art`; `Assets.style`
+  may also contain `any`. `Assets.purpose` may contain `crest`, `map` and
+  `card`. Preserve these values; presentation treats `pixel-art` as `pixel`
+  and `any` as a deterministic fallback after exact/alias matches. Never
+  substitute avatar/cover/background or weaken private folder/type/hash checks.
 
 ## Exact header reconciliation diff
 
-Both workbooks currently share the 17-tab baseline. Apply only these additive
-header changes (append to the right of each listed tab's existing headers):
+For a workbook still on the 17-tab baseline (production), apply only these
+additive header changes (append to the right of each listed tab's existing
+headers); already-reconciled V3 staging already has them:
 
 | Tab             | Append columns in this order                                         |
 | --------------- | -------------------------------------------------------------------- |
@@ -42,42 +79,80 @@ All other tabs (`Abilities`, `Quests`, `QuestMilestones`, `Adventures`,
 
 ## Value preservation rules
 
-1. Preserve every existing row, stable ID, creative field and real provenance.
+1. Preserve every existing row, stable ID (including IDs without an entity
+   prefix), creative field, zero-padded episode label, asset style/purpose and
+   real provenance. Never rename IDs or repair references by rewriting them.
 2. New columns start blank for historical rows unless a value is verified from
    an exact existing source. Never fabricate identities, member bindings,
    actors, timestamps, snapshots, revocation times or completion history.
-3. Unambiguous casing differences in enum columns may be normalized to the
+3. Preserve historical date-only values exactly in `Characters.updatedAt`,
+   `Quests.updatedAt`, `QuestProgress.occurredAt` and `Adventures.updatedAt`;
+   do not convert them to invented UTC timestamps.
+4. Unambiguous casing differences in enum columns may be normalized to the
    canonical lowercase values (`role`, `status`, `intendedRole`, `purpose`,
    `style`, `theme`, event/status fields) after a backup and before validation.
    Do not guess ambiguous values; leave them for owner review rather than
-   silently coercing.
-4. `Members.identityProvider`/`identitySubject`:
+   silently coercing. Preserve `imported-completion` and all accepted
+   style/purpose vocabulary; no unknown-value coercion.
+5. `Members.identityProvider`/`identitySubject`:
    - Production: leave historical rows blank unless an explicit verified
      provider+subject pair is already recorded. `identityProviderSubject` is
      preserved legacy provenance only and is not trusted for authentication.
    - Staging: verified staging-only synthetic identities may be populated where
      they match the approved staging-only identity records, separate from
      production.
-5. `Invitations`: leave missing recipient identity fields blank; pending
+6. `Invitations`: leave missing recipient identity fields blank; pending
    historical invitations without explicit recipient bindings remain
    unclaimable. Keep existing status values; only record `revokedAt` when an
    actual revocation timestamp is known.
-6. `Revisions`: leave `schemaVersion`/`snapshot` blank for historical rows that
+7. `Revisions`: leave `schemaVersion`/`snapshot` blank for historical rows that
    have no reliable full snapshot. Such rows remain visible as history and are
    not revertible; never reconstruct snapshots.
-7. `Requests`: preserve existing rows and values. Historical rows are not
+8. `Requests`: preserve existing rows and values. Historical rows are not
    retroactively fabricated into a different format; new app submissions write
    the canonical request fields. `processorId`/`processedAt` are set by ChatGPT
    when processing.
-8. `Characters.memberId` remains `null` unless an existing verified account
+9. `Characters.memberId` remains `null` unless an existing verified account
    link is known; never infer membership from names. A character/pet may remain
    unlinked.
-9. `Assets`: keep existing metadata and private Drive file IDs; no new metadata
-   columns are needed. Enabled assets must still resolve inside the configured
-   private assets folder with matching file name/type and `sha256` integrity
-   when provided.
-10. Remove nothing and do not rewrite historical `Revisions`, `Requests` or
+10. `Assets`: keep existing metadata and private Drive file IDs; no new metadata
+    columns are needed. Preserve purposes/styles exactly (including `crest`,
+    `map`, `card`, `pixel-art`, `any`). Enabled assets must still resolve inside
+    the configured private assets folder with matching file name/type and
+    `sha256` integrity when provided.
+11. Remove nothing and do not rewrite historical `Revisions`, `Requests` or
     content tabs during reconciliation.
+
+## Staging compatibility fixture additions (data-free, staging only)
+
+After updating the staging Drive mirror and Meta digest, add or retain the
+staging-only synthetic rows below to exercise the production compatibility
+contract. The exact full rows (all columns) are defined in
+`ts-libs/family-quest-sheets/src/lib/production-shaped-fixtures.ts`; if a
+primary key already exists in staging, keep that existing row instead of
+creating a duplicate. Do not copy these synthetic rows into production.
+
+| Tab               | Exact synthetic primary key and compatibility values                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Characters`      | `luna` (`updatedAt=2025-11-02`, `memberId=member-robin`); `bramble-2` (unprefixed numeric suffix)                                                                            |
+| `Abilities`       | `ember-spark` (`characterId=luna`)                                                                                                                                           |
+| `Quests`          | `lantern-hollow` (`updatedAt=2025-11-03`); `picnic-2` (unprefixed numeric suffix)                                                                                            |
+| `QuestProgress`   | `lantern-event-1` (`questId=lantern-hollow`, `eventType=imported-completion`, `occurredAt=2025-11-01`)                                                                       |
+| `QuestMilestones` | `lantern-milestone-1` (`questId=lantern-hollow`)                                                                                                                             |
+| `Adventures`      | `ember-tale-01` (`episode=007`, `updatedAt=2025-11-05`, `questId=lantern-hollow`, `locationId=ember-hollow`)                                                                 |
+| `Inventory`       | `lantern-charm` (`characterId=luna`)                                                                                                                                         |
+| `Locations`       | `ember-hollow` (`questId=lantern-hollow`)                                                                                                                                    |
+| `Villains`        | `shadow-fox`                                                                                                                                                                 |
+| `Prompts`         | `lantern-scene` (`style=pixel-art`)                                                                                                                                          |
+| `Campaign`        | `ember-arc`                                                                                                                                                                  |
+| `Revisions`       | `revision-lantern-hollow-1` (`entityId=lantern-hollow`, `schemaVersion=3`, snapshot with date-only `updatedAt`)                                                              |
+| `Assets`          | `lantern-crest` (`purpose=crest`, `style=any`, disabled); `lantern-map` (`purpose=map`, `style=pixel-art`, disabled); `lantern-card` (`purpose=card`, `style=rpg`, disabled) |
+
+The fixture also includes synthetic `Members` (`member-robin`,
+`member-sage`), historical `Invitations` (`invitation-prod-1`, no recipient
+binding), `GuideBlocks` (`guide-block-1`) and exact `Meta` values (with the
+new schema digest). All fixture rows are synthetic and data-free; enabled
+assets are intentionally absent so no private Drive file or URL is implied.
 
 ## Environment workflow
 
@@ -100,20 +175,23 @@ For each environment separately:
    repository with access restricted to the owner/ChatGPT maintainer.
 2. Record backup timestamp, workbook identity and a checksum/manifest of the
    pre-change tables in private notes.
-3. Verify the backup opens and contains all 17 existing tabs and rows. Keep the
-   backup until post-reconciliation acceptance is complete.
+3. Verify the backup opens and contains all existing tabs and rows (17 for a
+   production baseline workbook, 18 for already-reconciled V3 staging). Keep
+   the backup until post-reconciliation acceptance is complete.
 
 ### Step 2 — Staging first (dry-run/validation before production)
 
-1. Update only the staging workbook:
-   - add the exact appended headers above and the `Meta` tab;
-   - populate/reconcile only verified staging-only identity values according to
-     the preservation rules;
-   - set `Meta` values with the exact staging schema digest and an actual UTC
-     `initializedAt` timestamp;
-   - write `Meta` last, after all tabs/headers/rows are ready.
-2. Update the staging environment-local Drive `schema.json` mirror with the
-   exact canonical bytes and verify its SHA-256 equals the digest.
+1. Staging already has the 18-tab header/Meta structure from the initial V3
+   reconciliation. After a fresh private backup:
+   - verify the existing headers/Meta structure is unchanged;
+   - add only the staging-only synthetic compatibility rows above (or confirm
+     equivalent existing rows) without rewriting existing values;
+   - preserve historical date-only values and accepted content vocabulary;
+   - update `Meta.schemaDigest` to the new digest above using the exact
+     unchanged `schemaVersion=3` and `layoutName=family-quest`, preserving
+     `initializedAt` (or recording the actual reconciliation timestamp).
+2. Replace the staging environment-local Drive `schema.json` mirror with the
+   exact new canonical bytes and verify its SHA-256 equals the digest above.
 3. Validate the staging workbook with the released runtime verifier/schema
    validator (for example an explicitly authorized staging-only run of
    `pnpm family-quest:dev:staging` after owner-approved staging credentials are
@@ -132,12 +210,13 @@ For each environment separately:
 ### Step 3 — Production only after staging evidence
 
 1. Repeat the backup step for production independently.
-2. Apply the identical additive header/Meta/verified-identity reconciliation to
-   the production workbook, preserving all historical values and leaving
-   unknown provenance blank. Do not copy staging-only synthetic identities into
-   production.
-3. Update the production Drive `schema.json` mirror with the exact same
-   canonical bytes and verify the digest.
+2. Apply the additive header/Meta reconciliation and revised V3 compatibility
+   rules to the production workbook, preserving all production IDs,
+   relationships, historical date-only values, episodes, event vocabulary,
+   asset metadata and unknown provenance blanks. Do not copy staging-only
+   synthetic identities or fixture rows into production.
+3. Update the production Drive `schema.json` mirror with the exact same new
+   canonical bytes and verify the digest above.
 4. Validate production with the same runtime verifier in a separately
    authorized production-only check and review readback evidence. No
    application live writes are enabled by this reconciliation.
