@@ -136,7 +136,7 @@ interface TabCase {
   readonly name: FamilyQuestV2SheetName;
   readonly row: string[];
   readonly decode: (row: readonly string[]) => unknown;
-  readonly reencode: (value: unknown) => string[];
+  readonly encodeRoundTrip: (value: unknown) => string[];
   readonly expected: unknown;
 }
 
@@ -150,7 +150,7 @@ function tabCase<T>(
     name,
     row: encode(expected),
     decode,
-    reencode: (value: unknown) => encode(value as T),
+    encodeRoundTrip: (value: unknown) => encode(value as T),
     expected,
   };
 }
@@ -537,7 +537,7 @@ describe('Family Quest v2 schema integration', () => {
       expect(entry.row.every((cell) => cell !== '')).toBe(true);
       const decoded = entry.decode(entry.row);
       expect(decoded).toEqual(entry.expected);
-      expect(entry.reencode(decoded)).toEqual(entry.row);
+      expect(entry.encodeRoundTrip(decoded)).toEqual(entry.row);
     }
   });
 
