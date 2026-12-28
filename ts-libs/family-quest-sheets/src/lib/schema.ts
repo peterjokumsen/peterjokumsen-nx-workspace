@@ -7,6 +7,7 @@ import {
 import type { WriteSerializer } from './serializer';
 import type {
   GoogleSheetsTransport,
+  SheetCellValue,
   SheetsTransportDataUpdate,
 } from './transport';
 
@@ -357,7 +358,7 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
 };
 
 export function sheetReadRange(name: FamilyQuestSheetName): string {
-  return `${name}!A1:Z`;
+  return name;
 }
 
 export function sheetWriteRange(name: FamilyQuestSheetName): string {
@@ -383,9 +384,28 @@ function rangeSheetName(range: string): string {
   return range.split('!')[0] as string;
 }
 
+function normalizeFamilyQuestSheetCell(
+  name: FamilyQuestSheetName,
+  cell: SheetCellValue,
+): string {
+  if (typeof cell === 'string') {
+    return cell;
+  }
+  if (typeof cell === 'boolean') {
+    return cell ? 'true' : 'false';
+  }
+  if (Number.isSafeInteger(cell)) {
+    return String(cell);
+  }
+  throw new DomainValidationError(
+    `Family Quest sheet ${name} contains an unsupported numeric value.`,
+    { field: `${name}.row` },
+  );
+}
+
 export function normalizeFamilyQuestSheetRows(
   name: FamilyQuestSheetName,
-  values: readonly (readonly string[])[],
+  values: readonly (readonly SheetCellValue[])[],
 ): string[][] {
   const width = FAMILY_QUEST_SHEET_HEADERS[name].length;
   return values
@@ -396,7 +416,10 @@ export function normalizeFamilyQuestSheetRows(
           { field: `${name}.row` },
         );
       }
-      return [...row, ...new Array<string>(width - row.length).fill('')];
+      return [
+        ...row.map((cell) => normalizeFamilyQuestSheetCell(name, cell)),
+        ...new Array<string>(width - row.length).fill(''),
+      ];
     })
     .filter((row) => row.some((cell) => cell !== ''));
 }

@@ -34,10 +34,10 @@ import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
   loadCanonicalFamilyQuestSchemaContract,
 } from './schema-contract';
-import type { GoogleSheetsTransport } from './transport';
+import type { GoogleSheetsTransport, SheetCellValue } from './transport';
 
 const V2_ROW_DECODERS: Readonly<
-  Record<FamilyQuestV2SheetName, (row: readonly string[]) => unknown>
+  Record<FamilyQuestV2SheetName, (row: readonly SheetCellValue[]) => unknown>
 > = {
   Characters: decodeCharacterRowV2,
   Abilities: decodeAbilityRowV2,
@@ -69,12 +69,22 @@ const META_REQUIRED_KEYS = [
 
 const TARGET_LAYOUT_NAME = 'family-quest';
 
-function trimTrailingEmpty(values: readonly string[]): string[] {
+function trimTrailingEmpty(
+  values: readonly SheetCellValue[],
+): SheetCellValue[] {
   const result = [...values];
   while (result.length > 0 && result[result.length - 1] === '') {
     result.pop();
   }
   return result;
+}
+
+function isSupportedCellValue(cell: unknown): cell is SheetCellValue {
+  return (
+    typeof cell === 'string' ||
+    typeof cell === 'boolean' ||
+    (typeof cell === 'number' && Number.isFinite(cell))
+  );
 }
 
 function sameStringSet(
@@ -105,14 +115,30 @@ export interface FamilyQuestHeaderIssue {
 export function inspectFamilyQuestHeader(
   sheet: string,
   expected: readonly string[],
-  headerRow: readonly string[] | undefined,
+  headerRow: readonly SheetCellValue[] | undefined,
 ): FamilyQuestHeaderIssue | null {
   if (headerRow === undefined) {
     return { sheet, kind: 'missing-header' };
   }
-  const actual = trimTrailingEmpty(headerRow);
+  const trimmedHeader = trimTrailingEmpty(headerRow);
+  const nonStringColumns = trimmedHeader.filter(
+    (cell) => typeof cell !== 'string',
+  );
+  if (nonStringColumns.length > 0) {
+    return {
+      sheet,
+      kind: 'unexpected-column',
+      unexpectedColumns: nonStringColumns.map(
+        (cell) => `<non-string ${typeof cell}>`,
+      ),
+    };
+  }
+  const actual = trimmedHeader as string[];
   const counts = new Map<string, number>();
   for (const column of actual) {
+    if (column === '') {
+      continue;
+    }
     counts.set(column, (counts.get(column) ?? 0) + 1);
   }
   const duplicateColumns = [...counts.entries()]
@@ -121,8 +147,11 @@ export function inspectFamilyQuestHeader(
   if (duplicateColumns.length > 0) {
     return { sheet, kind: 'duplicate-column', duplicateColumns };
   }
-  const missingColumns = expected.filter((column) => !actual.includes(column));
-  const unexpectedColumns = actual.filter(
+  const populatedColumns = actual.filter((column) => column !== '');
+  const missingColumns = expected.filter(
+    (column) => !populatedColumns.includes(column),
+  );
+  const unexpectedColumns = populatedColumns.filter(
     (column) => !expected.includes(column),
   );
   if (missingColumns.length > 0) {
@@ -154,7 +183,7 @@ export function inspectFamilyQuestHeader(
 
 export function assertFamilyQuestV2SheetHeader(
   sheet: FamilyQuestV2SheetName,
-  headerRow: readonly string[] | undefined,
+  headerRow: readonly SheetCellValue[] | undefined,
 ): void {
   const issue = inspectFamilyQuestHeader(
     sheet,
@@ -171,8 +200,8 @@ export function assertFamilyQuestV2SheetHeader(
 
 function normalizeTableRows(
   sheet: FamilyQuestV2SheetName,
-  rows: readonly (readonly string[])[],
-): string[][] {
+  rows: readonly (readonly SheetCellValue[])[],
+): SheetCellValue[][] {
   if (rows.length === 0) {
     throw new DomainValidationError(
       `Family Quest v2 sheet ${sheet} is missing headers.`,
@@ -181,12 +210,12 @@ function normalizeTableRows(
   }
   assertFamilyQuestV2SheetHeader(sheet, rows[0]);
   const width = FAMILY_QUEST_V2_SHEET_HEADERS[sheet].length;
-  const normalized: string[][] = [];
+  const normalized: SheetCellValue[][] = [];
   rows.forEach((rawRow, index) => {
     for (const cell of rawRow) {
-      if (typeof cell !== 'string') {
+      if (!isSupportedCellValue(cell)) {
         throw new DomainValidationError(
-          `Family Quest v2 sheet ${sheet} row ${index + 1} has a non-string cell.`,
+          `Family Quest v2 sheet ${sheet} row ${index + 1} has an unsupported cell type.`,
           { field: `${sheet}.row` },
         );
       }
@@ -206,7 +235,7 @@ function normalizeTableRows(
     const row = rawRow.slice(0, width);
     normalized.push([
       ...row,
-      ...new Array<string>(width - row.length).fill(''),
+      ...new Array<SheetCellValue>(width - row.length).fill(''),
     ]);
   });
   return normalized;
@@ -223,7 +252,7 @@ function primaryKeyFor(sheet: FamilyQuestV2SheetName): string {
 
 export function validateFamilyQuestV2Table(
   sheet: FamilyQuestV2SheetName,
-  rows: readonly (readonly string[])[],
+  rows: readonly (readonly SheetCellValue[])[],
 ): ValidatedFamilyQuestV2Table {
   const allRows = normalizeTableRows(sheet, rows);
   const [header, ...dataRows] = allRows;
@@ -312,7 +341,9 @@ function validateMetaRows(
 
 export function validateFamilyQuestV2Tables(
   tables: Readonly<
-    Partial<Record<FamilyQuestV2SheetName, readonly (readonly string[])[]>>
+    Partial<
+      Record<FamilyQuestV2SheetName, readonly (readonly SheetCellValue[])[]>
+    >
   >,
 ): Record<FamilyQuestV2SheetName, readonly unknown[]> {
   for (const key of Object.keys(tables)) {
@@ -372,10 +403,10 @@ export async function validateFamilyQuestV2Schema(
   }
   const valueRanges = await transport.batchGetValues(
     spreadsheetId,
-    FAMILY_QUEST_V2_SHEET_NAMES.map((name) => `${name}!A1:Z`),
+    FAMILY_QUEST_V2_SHEET_NAMES.map((name) => name),
   );
   const tables: Partial<
-    Record<FamilyQuestV2SheetName, readonly (readonly string[])[]>
+    Record<FamilyQuestV2SheetName, readonly (readonly SheetCellValue[])[]>
   > = {};
   for (const range of valueRanges) {
     const name = range.range.split('!')[0] as FamilyQuestV2SheetName;
@@ -419,7 +450,7 @@ export interface FamilyQuestSchemaDetectionReport {
 }
 
 function collectMetaValues(
-  rows: readonly (readonly string[])[],
+  rows: readonly (readonly SheetCellValue[])[],
   issues: string[],
 ): Map<string, string> {
   const values = new Map<string, string>();
@@ -428,16 +459,20 @@ function collectMetaValues(
     if (row.every((cell) => cell === '')) {
       continue;
     }
-    const key = row[0] ?? '';
-    const value = row[1] ?? '';
-    if (key === '') {
+    const rawKey = row[0] ?? '';
+    const rawValue = row[1] ?? '';
+    if (typeof rawKey !== 'string' || rawKey === '') {
       issues.push('invalid-row');
       continue;
     }
-    if (values.has(key)) {
-      duplicateKeys.add(key);
+    if (typeof rawValue !== 'string') {
+      issues.push('invalid-value');
+      continue;
+    }
+    if (values.has(rawKey)) {
+      duplicateKeys.add(rawKey);
     } else {
-      values.set(key, value);
+      values.set(rawKey, rawValue);
     }
   }
   for (const key of duplicateKeys) {
@@ -447,14 +482,14 @@ function collectMetaValues(
 }
 
 function parseMetaSchemaVersion(
-  rawVersion: string | undefined,
+  rawVersion: SheetCellValue | undefined,
   issues: string[],
 ): number | null {
   if (rawVersion === undefined) {
     issues.push('missing-schemaVersion');
     return null;
   }
-  if (!/^(?:0|[1-9]\d*)$/.test(rawVersion)) {
+  if (typeof rawVersion !== 'string' || !/^(?:0|[1-9]\d*)$/.test(rawVersion)) {
     issues.push('invalid-schemaVersion');
     return null;
   }
@@ -462,7 +497,7 @@ function parseMetaSchemaVersion(
 }
 
 function inspectMetaValues(
-  metaRows: readonly (readonly string[])[] | undefined,
+  metaRows: readonly (readonly SheetCellValue[])[] | undefined,
 ): FamilyQuestMetaDetection {
   const issues: string[] = [];
   if (metaRows === undefined) {
@@ -584,7 +619,7 @@ function layoutDefinitions(): readonly LayoutDefinition[] {
 
 function scoreLayout(
   definition: LayoutDefinition,
-  headers: Readonly<Record<string, readonly string[] | undefined>>,
+  headers: Readonly<Record<string, readonly SheetCellValue[] | undefined>>,
   observedSet: ReadonlySet<string>,
 ): {
   readonly score: number;
@@ -608,8 +643,8 @@ function scoreLayout(
 
 interface DetectionInputs {
   readonly observed: string[];
-  readonly headers: Record<string, readonly string[] | undefined>;
-  readonly metaRows: readonly (readonly string[])[] | undefined;
+  readonly headers: Record<string, readonly SheetCellValue[] | undefined>;
+  readonly metaRows: readonly (readonly SheetCellValue[])[] | undefined;
 }
 
 async function readDetectionInputs(
@@ -619,19 +654,17 @@ async function readDetectionInputs(
 ): Promise<DetectionInputs> {
   const headerRanges = await transport.batchGetValues(
     spreadsheetId,
-    observed.map((name) => `${name}!A1:ZZ1`),
+    observed.map((name) => `${name}!1:1`),
   );
-  const headers: Record<string, readonly string[] | undefined> = {};
-  for (const range of headerRanges) {
-    const name = range.range.split('!')[0] as string;
+  const headers: Record<string, readonly SheetCellValue[] | undefined> = {};
+  headerRanges.forEach((range, index) => {
+    const name = observed[index] ?? (range.range.split('!')[0] as string);
     const firstRow = range.values?.[0];
     headers[name] = firstRow === undefined ? undefined : [...firstRow];
-  }
-  let metaRows: readonly (readonly string[])[] | undefined;
+  });
+  let metaRows: readonly (readonly SheetCellValue[])[] | undefined;
   if (observed.includes('Meta')) {
-    const metaRanges = await transport.batchGetValues(spreadsheetId, [
-      'Meta!A1:Z',
-    ]);
+    const metaRanges = await transport.batchGetValues(spreadsheetId, ['Meta']);
     metaRows = metaRanges[0]?.values;
   }
   return { observed, headers, metaRows };
@@ -639,7 +672,7 @@ async function readDetectionInputs(
 
 function findMatchedLayout(
   definitions: readonly LayoutDefinition[],
-  headers: Readonly<Record<string, readonly string[] | undefined>>,
+  headers: Readonly<Record<string, readonly SheetCellValue[] | undefined>>,
   observedSet: ReadonlySet<string>,
 ): LayoutDefinition | undefined {
   for (const definition of definitions) {

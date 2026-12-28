@@ -2,6 +2,7 @@ import {
   DomainValidationError,
   parseIsoDateTime,
 } from '@peterjokumsen/family-quest/domain';
+import { decodeAbilityRowV2, decodeAssetRowV2 } from './rows';
 import {
   FAMILY_QUEST_SHEET_HEADERS,
   FAMILY_QUEST_SHEET_NAMES,
@@ -21,7 +22,7 @@ import {
   validateFamilyQuestV2Table,
   validateFamilyQuestV2Tables,
 } from './schema-v2-validation';
-import { FakeGoogleSheetsTransport } from './transport';
+import { FakeGoogleSheetsTransport, type SheetCellValue } from './transport';
 
 const spreadsheetId = 'v2-validation-test-sheet';
 const T0 = parseIsoDateTime('2026-01-10T00:00:00.000Z');
@@ -186,6 +187,156 @@ describe('Family Quest v2 schema validation', () => {
     expect(
       validateFamilyQuestV2Tables(paddedExtraBlank).Abilities,
     ).toHaveLength(1);
+  });
+
+  it('detects populated columns beyond column Z across the full used range', async () => {
+    const extraRowTransport = seedTargetTransport();
+    const extraRow = new Array<string>(27).fill('');
+    extraRow.splice(
+      0,
+      8,
+      'ability-beacon',
+      'character-luna',
+      'Beacon',
+      'Lights the way',
+      'true',
+      'false',
+      '0',
+      '1',
+    );
+    extraRow[26] = 'beyond-z';
+    extraRowTransport.setSheetValues('Abilities', [
+      [...FAMILY_QUEST_V2_SHEET_HEADERS.Abilities],
+      extraRow,
+    ]);
+    await expect(
+      validateFamilyQuestV2Schema(extraRowTransport, spreadsheetId),
+    ).rejects.toThrow(/extra populated columns/);
+
+    const extraHeaderTransport = seedTargetTransport();
+    const extraHeader = new Array<string>(27).fill('');
+    extraHeader.splice(0, 8, ...FAMILY_QUEST_V2_SHEET_HEADERS.Abilities);
+    extraHeader[26] = 'beyond-z-header';
+    extraHeaderTransport.setSheetValues('Abilities', [extraHeader]);
+    await expect(
+      validateFamilyQuestV2Schema(extraHeaderTransport, spreadsheetId),
+    ).rejects.toThrow(/unexpected column/);
+    const report = await detectFamilyQuestSchemaLayout(
+      extraHeaderTransport,
+      spreadsheetId,
+    );
+    expect(report.headerIssues).toContainEqual({
+      sheet: 'Abilities',
+      kind: 'unexpected-column',
+      unexpectedColumns: ['beyond-z-header'],
+    });
+  });
+
+  it('accepts native provider booleans and integers without unsafe coercion', () => {
+    const tables = targetTables() as unknown as Record<
+      FamilyQuestV2SheetName,
+      SheetCellValue[][]
+    >;
+    tables.Abilities.push([
+      'ability-beacon',
+      'character-luna',
+      'Beacon',
+      'Lights the way',
+      true,
+      false,
+      0,
+      1,
+    ]);
+    const decoded = validateFamilyQuestV2Tables(tables);
+    expect(decoded.Abilities).toEqual([
+      {
+        id: 'ability-beacon',
+        characterId: 'character-luna',
+        name: 'Beacon',
+        description: 'Lights the way',
+        isUltimate: true,
+        isSignature: false,
+        sortOrder: 0,
+        revision: 1,
+      },
+    ]);
+    const asset = decodeAssetRowV2([
+      'asset-native',
+      'quest',
+      'quest-library-map',
+      '',
+      'cover',
+      'pixel',
+      'dark',
+      'drive-file-1',
+      2,
+      'Synthetic alt',
+      0,
+      true,
+      'cover.png',
+      'assets',
+      '',
+      '',
+      'b'.repeat(64),
+      'member-rowan',
+      'image',
+      'image/png',
+      1024,
+      'google-drive',
+      'private',
+      T0,
+    ]);
+    expect(asset).toMatchObject({
+      id: 'asset-native',
+      version: 2,
+      sortOrder: 0,
+      enabled: true,
+      byteSize: 1024,
+    });
+    const invalidBooleanRows: readonly unknown[][] = [
+      [1],
+      ['TRUE'],
+      ['1'],
+      [null],
+    ];
+    for (const [invalid] of invalidBooleanRows) {
+      expect(() =>
+        decodeAbilityRowV2([
+          'ability-beacon',
+          'character-luna',
+          'Beacon',
+          'Lights the way',
+          invalid as SheetCellValue,
+          false,
+          0,
+          1,
+        ]),
+      ).toThrow(DomainValidationError);
+    }
+    const invalidIntegerRows: readonly unknown[][] = [
+      [true],
+      [1.5],
+      [-1],
+      ['01'],
+      [' 1'],
+      ['1.0'],
+      [Number.MAX_SAFE_INTEGER + 1],
+      [Number.NaN],
+    ];
+    for (const [invalid] of invalidIntegerRows) {
+      expect(() =>
+        decodeAbilityRowV2([
+          'ability-beacon',
+          'character-luna',
+          'Beacon',
+          'Lights the way',
+          true,
+          false,
+          invalid as SheetCellValue,
+          1,
+        ]),
+      ).toThrow(DomainValidationError);
+    }
   });
 
   it('rejects malformed v2 rows, duplicate primary keys and invalid Meta', () => {

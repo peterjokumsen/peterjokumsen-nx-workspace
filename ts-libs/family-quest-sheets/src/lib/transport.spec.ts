@@ -142,6 +142,190 @@ describe('FakeGoogleSheetsTransport', () => {
     expect(error.status).toBe(500);
   });
 
+  it('models A1 range boundaries, native value types and trailing-empty normalization', async () => {
+    const transport = new FakeGoogleSheetsTransport(sheetId);
+    transport.setSheetValues('Data', [
+      ['id', 'flag', 'count', '', ''],
+      ['row-1', true, 7, '', ''],
+      ['row-2', false, 0, '', ''],
+    ]);
+
+    const bounded = await transport.batchGetValues(sheetId, [
+      'Data!A1:C2',
+      'Data!B2:C3',
+      'Data!1:1',
+      'Data!A:A',
+      'Data',
+    ]);
+    expect(bounded[0]).toEqual({
+      range: 'Data!A1:C2',
+      majorDimension: 'ROWS',
+      values: [
+        ['id', 'flag', 'count'],
+        ['row-1', true, 7],
+      ],
+    });
+    expect(bounded[1]).toEqual({
+      range: 'Data!B2:C3',
+      majorDimension: 'ROWS',
+      values: [
+        [true, 7],
+        [false, 0],
+      ],
+    });
+    expect(bounded[2]?.values).toEqual([['id', 'flag', 'count']]);
+    expect(bounded[3]?.values).toEqual([['id'], ['row-1'], ['row-2']]);
+    expect(bounded[4]?.values).toEqual([
+      ['id', 'flag', 'count'],
+      ['row-1', true, 7],
+      ['row-2', false, 0],
+    ]);
+    expect(await transport.batchGetValues(sheetId, ['Data!A5:C6'])).toEqual([
+      { range: 'Data!A5:C6', majorDimension: 'ROWS' },
+    ]);
+
+    transport.setSheetValues('Native', [
+      ['bool', 'int', 'text'],
+      [true, 42, 'hello'],
+      [false, 0, ''],
+      ['', '', ''],
+    ]);
+    expect(await transport.batchGetValues(sheetId, ['Native'])).toEqual([
+      {
+        range: 'Native',
+        majorDimension: 'ROWS',
+        values: [
+          ['bool', 'int', 'text'],
+          [true, 42, 'hello'],
+          [false, 0],
+        ],
+      },
+    ]);
+  });
+
+  it('writes range-scoped updates preserving omitted values and clearing explicit blanks', async () => {
+    const transport = new FakeGoogleSheetsTransport(sheetId);
+    transport.setSheetValues('Data', [
+      ['a', 'b', 'c'],
+      ['d', 'e', 'f'],
+      ['g', 'h', 'i'],
+    ]);
+
+    await transport.batchUpdateValues(sheetId, [
+      {
+        range: 'Data!A2:B3',
+        majorDimension: 'ROWS',
+        values: [
+          ['changed', null],
+          [undefined, 'updated'],
+        ],
+      },
+    ]);
+    expect(transport.readSheet('Data')).toEqual([
+      ['a', 'b', 'c'],
+      ['changed', 'e', 'f'],
+      ['g', 'updated', 'i'],
+    ]);
+
+    await transport.batchUpdateValues(sheetId, [
+      {
+        range: 'Data!B1',
+        majorDimension: 'ROWS',
+        values: [['']],
+      },
+    ]);
+    expect(transport.readSheet('Data')[0]).toEqual(['a', '', 'c']);
+
+    await expect(
+      transport.batchUpdateValues(sheetId, [
+        {
+          range: 'Data!A1:B1',
+          majorDimension: 'ROWS',
+          values: [['one', 'two', 'three']],
+        },
+      ]),
+    ).rejects.toThrow(/exceeds range columns/);
+
+    await transport.batchUpdateValues(sheetId, [
+      {
+        range: 'Data!A1',
+        majorDimension: 'ROWS',
+        values: [['']],
+      },
+    ]);
+    expect(await transport.batchGetValues(sheetId, ['Data!A1:Z'])).toEqual([
+      {
+        range: 'Data!A1:Z',
+        majorDimension: 'ROWS',
+        values: [
+          ['', '', 'c'],
+          ['changed', 'e', 'f'],
+          ['g', 'updated', 'i'],
+        ],
+      },
+    ]);
+    expect(transport.readSheet('Data')[0]).toEqual(['', '', 'c']);
+
+    await transport.batchUpdateValues(sheetId, [
+      {
+        range: 'Data!A1',
+        majorDimension: 'COLUMNS',
+        values: [['x', 'y'], ['z']],
+      },
+    ]);
+    expect(transport.readSheet('Data').slice(0, 2)).toEqual([
+      ['x', 'z', 'c'],
+      ['y', 'e', 'f'],
+    ]);
+
+    await transport.batchUpdateValues(sheetId, [
+      {
+        range: 'Data!A1:C3',
+        majorDimension: 'ROWS',
+        values: [
+          ['n1', 'n2', 'n3'],
+          ['', '', ''],
+          ['', '', ''],
+        ],
+      },
+    ]);
+    expect(transport.readSheet('Data')).toEqual([
+      ['n1', 'n2', 'n3'],
+      ['', '', ''],
+      ['', '', ''],
+    ]);
+    expect(await transport.batchGetValues(sheetId, ['Data'])).toEqual([
+      {
+        range: 'Data',
+        majorDimension: 'ROWS',
+        values: [['n1', 'n2', 'n3']],
+      },
+    ]);
+
+    await transport.batchUpdateSpreadsheet(sheetId, [
+      { addSheet: { properties: { title: 'Temp' } } },
+      { addSheet: { properties: { title: 'Keep' } } },
+    ]);
+    const metadata = await transport.getSpreadsheet(sheetId);
+    const tempId = metadata.sheets.find(
+      (sheet) => sheet.properties.title === 'Temp',
+    )?.properties.sheetId;
+    expect(tempId).toBeDefined();
+    await transport.batchUpdateSpreadsheet(sheetId, [
+      { deleteSheet: { sheetId: tempId as number } },
+    ]);
+    expect(
+      (await transport.getSpreadsheet(sheetId)).sheets.map(
+        (sheet) => sheet.properties.title,
+      ),
+    ).toEqual(['Data', 'Keep']);
+    await expect(
+      transport.batchUpdateSpreadsheet(sheetId, [
+        { deleteSheet: { sheetId: tempId as number } },
+      ]),
+    ).rejects.toThrow(/Sheet id not found/);
+  });
+
   it('supports queued before, partial and after write failures', async () => {
     const transport = new FakeGoogleSheetsTransport(sheetId);
     transport.setSheetValues('First', [['h']]);
