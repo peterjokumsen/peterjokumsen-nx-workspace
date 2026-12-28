@@ -10,6 +10,7 @@ import {
   SYNTHETIC_PREVIEW_ACTOR,
   SYNTHETIC_QUEST_REVISIONS,
   parseIdempotencyKey,
+  parseInvitationId,
   parseIsoDateTime,
   parseMemberId,
   parseQuestId,
@@ -91,7 +92,13 @@ function v1Tables(): Record<string, string[][]> {
     'Revisions',
     SYNTHETIC_QUEST_REVISIONS.map((r) => encodeQuestRevisionRow(r)),
   );
-  add('Invitations', [encodeInvitationRow(SYNTHETIC_INVITATIONS[0])]);
+  add('Invitations', [
+    encodeInvitationRow({
+      ...SYNTHETIC_INVITATIONS[0],
+      issuedAt: T0,
+      expiresAt: T3,
+    }),
+  ]);
   add('Assets', []);
   add('Requests', []);
   return tables;
@@ -363,6 +370,111 @@ describe('Family Quest v2 repository integration with verifier and migrated jour
     await expect(
       freshRepository.listQuests(SYNTHETIC_PREVIEW_ACTOR),
     ).rejects.toThrow(FamilyQuestRuntimeConfigurationError);
+  });
+  it('recovers a partially completed invitation claim through strict verification', async () => {
+    const transport = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'V1 Partial Claim Sheet',
+      'staging',
+    );
+    for (const [name, rows] of Object.entries(v1Tables())) {
+      transport.setSheetValues(name, rows);
+    }
+    const stores = createInMemoryMigrationStores();
+    await migrateFamilyQuestToV2({
+      transport,
+      spreadsheetId,
+      environment: 'staging',
+      backupStore: stores.backupStore,
+      stateStore: stores.stateStore,
+      serializer: createInMemoryWriteSerializer(),
+      clock: { now: () => T0 },
+    });
+    const repoOptions = {
+      transport,
+      spreadsheetId,
+      environment: 'staging' as const,
+      activation: 'enabled' as const,
+      serializer: createInMemoryWriteSerializer(),
+      clock: { now: () => T0 },
+    };
+    const verifier = createFamilyQuestRuntimeVerifier({
+      config: runtimeConfig(),
+      sheetsTransport: transport,
+      driveTransport: createDrive(),
+      clock: { now: () => T0 },
+    });
+    const repository = createVerifiedFamilyQuestRepositoryV2(
+      repoOptions,
+      verifier,
+    );
+    const claimInput = {
+      invitationId: parseInvitationId('invitation-synthetic-1'),
+      idempotencyKey: parseIdempotencyKey('partial-claim-recovery'),
+      tokenHash: 'a'.repeat(64),
+      memberId: parseMemberId('member-recruit'),
+      displayName: 'Recruit',
+    };
+    const identity = {
+      provider: 'github' as const,
+      subject: 'synthetic-new-member',
+    };
+    transport.queueBatchUpdateValuesFailure('partial', {
+      applyCount: 1,
+      match: (data) => data.some((item) => item.range === 'Members!A1'),
+    });
+    await expect(
+      repository.claimInvitation(identity, claimInput),
+    ).rejects.toThrow();
+    expect(
+      transport.readSheet('Members').some((row) => row[0] === 'member-recruit'),
+    ).toBe(true);
+    expect(
+      transport
+        .readSheet('Invitations')
+        .some(
+          (row) => row[0] === 'invitation-synthetic-1' && row[5] === 'pending',
+        ),
+    ).toBe(true);
+
+    const freshRepository = createVerifiedFamilyQuestRepositoryV2(
+      {
+        ...repoOptions,
+        clock: { now: () => T1 },
+      },
+      createFamilyQuestRuntimeVerifier({
+        config: runtimeConfig(),
+        sheetsTransport: transport,
+        driveTransport: createDrive(),
+        clock: { now: () => T1 },
+      }),
+    );
+    const recovered = await freshRepository.claimInvitation(
+      identity,
+      claimInput,
+    );
+    expect(recovered.invitation).toMatchObject({
+      id: 'invitation-synthetic-1',
+      status: 'accepted',
+      acceptedByMemberId: 'member-recruit',
+    });
+    expect(recovered.member).toMatchObject({
+      id: 'member-recruit',
+      identityProvider: 'github',
+      identitySubject: 'synthetic-new-member',
+    });
+    expect(
+      transport
+        .readSheet('MutationJournal')
+        .slice(1)
+        .every((row) => row[5] === 'completed'),
+    ).toBe(true);
+    await expect(freshRepository.listInvitations(adminSage)).resolves.toEqual([
+      expect.objectContaining({
+        id: 'invitation-synthetic-1',
+        status: 'accepted',
+      }),
+    ]);
   });
 });
 
