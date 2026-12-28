@@ -13,12 +13,15 @@ import {
   parseInvitationId,
   parseIsoDateTime,
   parseMemberId,
+  parseQuestId,
   toApiError,
   type AuthenticatedActor,
   type FamilyQuestRepository,
+  type FamilyQuestRequest,
   type Invitation,
   type Member,
   type MemberRole,
+  type RevisionRecord,
 } from '@peterjokumsen/family-quest/domain';
 import type { ApiRequest, ApiResponse, FamilyQuestApi } from './api-types';
 import {
@@ -33,6 +36,7 @@ import {
 } from './tokens';
 
 const REVOKE_INVITATION_PATH = /^\/api\/invitations\/([^/]+)\/revoke$/;
+const QUEST_REVISIONS_PATH = /^\/api\/quests\/([^/]+)\/revisions$/;
 
 export interface FamilyQuestApiOptions {
   readonly repository: FamilyQuestRepository;
@@ -55,6 +59,86 @@ export interface InvitationView {
   readonly status: Invitation['status'];
   readonly acceptedByMemberId?: string;
   readonly revokedAt?: string;
+}
+
+export interface RequestView {
+  readonly id: string;
+  readonly type: string;
+  readonly payload: Record<string, unknown>;
+  readonly requesterId: string;
+  readonly requestedAt: string;
+  readonly targetEntityId?: string;
+  readonly targetVersion?: number;
+  readonly status: FamilyQuestRequest['status'];
+  readonly resultReferences: readonly Record<string, unknown>[] | null;
+  readonly errorSummary?: string;
+  readonly updatedAt?: string;
+  readonly processedAt?: string;
+  readonly processorId?: string;
+}
+
+export interface RevisionView {
+  readonly id: string;
+  readonly entityType: string;
+  readonly entityId: string;
+  readonly revision: number;
+  readonly previousRevision?: number;
+  readonly operation: string;
+  readonly actorMemberId?: string;
+  readonly recordedAt?: string;
+  readonly reason?: string;
+  readonly revertible: boolean;
+}
+
+function toRequestView(request: FamilyQuestRequest): RequestView {
+  return {
+    id: request.id,
+    type: request.type,
+    payload: request.payload,
+    requesterId: request.requesterId,
+    requestedAt: request.requestedAt,
+    status: request.status,
+    resultReferences: request.resultReferences,
+    ...(request.targetEntityId === undefined
+      ? {}
+      : { targetEntityId: request.targetEntityId }),
+    ...(request.targetVersion === undefined
+      ? {}
+      : { targetVersion: request.targetVersion }),
+    ...(request.errorSummary === undefined
+      ? {}
+      : { errorSummary: request.errorSummary }),
+    ...(request.updatedAt === undefined
+      ? {}
+      : { updatedAt: request.updatedAt }),
+    ...(request.processedAt === undefined
+      ? {}
+      : { processedAt: request.processedAt }),
+    ...(request.processorId === undefined
+      ? {}
+      : { processorId: request.processorId }),
+  };
+}
+
+function toRevisionView(revision: RevisionRecord): RevisionView {
+  return {
+    id: revision.id,
+    entityType: revision.entityType,
+    entityId: revision.entityId,
+    revision: revision.newVersion,
+    operation: revision.operation,
+    revertible: revision.snapshot !== null,
+    ...(revision.previousVersion === undefined
+      ? {}
+      : { previousRevision: revision.previousVersion }),
+    ...(revision.actorId === undefined
+      ? {}
+      : { actorMemberId: revision.actorId }),
+    ...(revision.occurredAt === undefined
+      ? {}
+      : { recordedAt: revision.occurredAt }),
+    ...(revision.reason === undefined ? {} : { reason: revision.reason }),
+  };
 }
 
 function getHeader(
@@ -251,25 +335,43 @@ export function createFamilyQuestApi(
     };
   }
 
+  async function submitRequest(
+    actor: Member,
+    body: unknown,
+  ): Promise<ApiResponse> {
+    const request = await repository.submitRequest(
+      { memberId: actor.id },
+      requireBody(body),
+    );
+    return { status: 201, body: { request: toRequestView(request) } };
+  }
+
   async function dispatchMemberRoute(
     actor: Member,
     method: string,
     path: string,
     body: unknown,
   ): Promise<ApiResponse> {
+    const actorContext = { memberId: actor.id };
     if (method === 'GET') {
       switch (path) {
         case '/api/me':
           return { status: 200, body: { member: actor } };
         case '/api/guild': {
-          const actorContext = { memberId: actor.id };
           const members = await repository.listMembers(actorContext);
           const characters = await repository.listCharacters(actorContext);
           return { status: 200, body: { members, characters } };
         }
         case '/api/quests': {
-          const quests = await repository.listQuests({ memberId: actor.id });
+          const quests = await repository.listQuests(actorContext);
           return { status: 200, body: { quests } };
+        }
+        case '/api/requests': {
+          const requests = await repository.listRequests(actorContext);
+          return {
+            status: 200,
+            body: { requests: requests.map(toRequestView) },
+          };
         }
         case '/api/invitations': {
           const invitations = await listInvitations(actor);
@@ -279,8 +381,22 @@ export function createFamilyQuestApi(
           };
         }
       }
+      const revisionsMatch = QUEST_REVISIONS_PATH.exec(path);
+      if (revisionsMatch !== null) {
+        const revisions = await repository.listQuestRevisions(
+          actorContext,
+          parseQuestId(revisionsMatch[1] as string),
+        );
+        return {
+          status: 200,
+          body: { revisions: revisions.map(toRevisionView) },
+        };
+      }
     }
     if (method === 'POST') {
+      if (path === '/api/requests') {
+        return submitRequest(actor, body);
+      }
       if (path === '/api/invitations') {
         return createInvitation(actor, body);
       }
