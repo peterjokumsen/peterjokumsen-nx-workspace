@@ -193,10 +193,20 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
 - **Before every commit:** run `pnpm run prep-commit` (format write and
   affected uncommitted lint/test). Include new files in the intended staged
   change, then review the formatter's changes and stage only the intended diff.
+  The Husky `pre-commit` hook also runs the staged secret guard before and after
+  formatting staged, non-ignored Prettier-supported files with `lint-staged`
+  (configured in `.lintstagedrc.json`); it is lightweight and does not replace
+  `prep-commit` or run Nx lint/test/build.
 - **Before every push:** fetch the latest base (`git fetch origin main`) and
   run `pnpm run prep-push` (format check, affected lint/test against
   `origin/main` without cache, and affected build against `origin/main`).
-  Review the committed diff against the intended base before pushing.
+  Review the committed diff against the intended base before pushing. CI
+  remains the authoritative gate.
+- **Hook setup/troubleshooting:** `pnpm install --frozen-lockfile` runs
+  `.husky/install.mjs`, which installs hooks locally and in linked worktrees
+  while skipping CI/non-Git/production contexts. For a new worktree, run the
+  install/prepare step there to create `.husky/_`. See the README local
+  development section for details.
 - Run any other applicable scope-specific checks as described in the
   [validation playbook](.agents/workflows/validate.md). These scripts do not
   replace required CI checks. Fix failures before proceeding. If a check

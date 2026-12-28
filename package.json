@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "license": "MIT",
   "scripts": {
-    "prepare": "husky || true",
+    "prepare": "node .husky/install.mjs",
     "update-peer-dependencies": "node update-peer-dependencies.js",
     "lint:repo": "concurrently --names markdown,spell,copy-paste,shell,actions,yaml,secrets \"pnpm run lint:markdown\" \"pnpm run lint:spell\" \"pnpm run lint:copy-paste\" \"pnpm run lint:shell\" \"pnpm run lint:actions\" \"pnpm run lint:yaml\" \"pnpm run lint:secrets\"",
     "lint:markdown": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#dist\" \"#coverage\" \"#.nx\" \"#.angular\" \"#ts-libs/md-parser/test-mds\"",
@@ -44,7 +44,7 @@
     "test:affected": "nx affected --target=test --base=origin/main",
     "test:uncommitted": "nx affected --target=test --uncommitted",
     "test:family-quest-deploy": "node --test scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs",
-    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs"
+    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs scripts/git-hooks.test.mjs"
   },
   "packageManager": "pnpm@10.33.0",
   "private": true,
@@ -125,6 +125,7 @@
     "jest-util": "30.5.1",
     "jscpd": "4.0.8",
     "jsonc-eslint-parser": "^2.4.0",
+    "lint-staged": "^17.7.1",
     "markdownlint-cli2": "0.25.0",
     "ng-mocks": "^14.18.7",
     "ng-packagr": "~22.3.0",

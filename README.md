@@ -173,6 +173,49 @@ act -w <path-to-workflow>
 Use pnpm for workspace commands. See [AGENTS.md](AGENTS.md) for the required
 `prep-commit` and `prep-push` checks before committing or pushing changes.
 
+### Git hooks and formatting
+
+`pnpm install --frozen-lockfile` runs the `prepare` script, which installs the
+existing Husky hooks for local Git repositories and linked worktrees. Setup is
+idempotent and is skipped in CI, production installs, non-Git directories and
+when `HUSKY=0` is set.
+
+The `pre-commit` hook is intentionally staged-only and lightweight:
+
+1. It runs the staged secret guard before formatting.
+2. It runs `lint-staged` with Prettier (`--write --ignore-unknown`) on staged
+   files. Prettier uses the existing `.prettierrc` and `.prettierignore`, so
+   ignored files, generated artifacts, the lockfile, binaries unsupported by
+   Prettier and unrelated unstaged files are not reformatted. Formatting changes
+   are staged, while unstaged edits outside the staged diff are preserved.
+3. It runs the staged secret guard again on the formatted index.
+
+Any guard, formatter or `lint-staged` failure blocks the commit and preserves
+the working tree changes.
+
+The hook does **not** replace the required validation workflow:
+
+- Run `pnpm run prep-commit` before committing (workspace formatting plus
+  affected uncommitted lint/test).
+- Run `pnpm run prep-push` before pushing (format check plus uncached affected
+  lint/test and build against `origin/main`).
+- CI remains the authoritative gate, including formatting checks, affected Nx
+  lint/test/build, repository/security checks and configured code-quality
+  checks.
+
+Troubleshooting:
+
+- If commits do not run the hook, confirm you are in a local Git checkout and
+  run `pnpm run prepare`. In a new linked worktree, run
+  `pnpm install --frozen-lockfile` (or `pnpm run prepare`) in that worktree so
+  its ignored `.husky/_` runner files are created.
+- If formatting or a secret check fails, fix the reported file, re-stage only
+  the intended changes and commit again. Do not use `--no-verify` to bypass
+  required validation.
+- For partially staged files whose unstaged edits conflict with formatter
+  changes, `lint-staged` restores the original state and blocks the commit;
+  stage or unstage the conflicting edits and retry.
+
 This repo currently has `swa:{application}` scripts, to run application as a SWA. But it is not really kept in play at this time, as no backend necessary yet.
 
 When running `swa:{application}`, open `http://localhost:4280` in browser to view application via SWA.
