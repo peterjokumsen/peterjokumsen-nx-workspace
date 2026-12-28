@@ -620,11 +620,7 @@ describe('Family Quest v2 schema integration', () => {
       encodeMemberRow,
       decodeMemberRow,
     );
-    roundTrip(
-      SYNTHETIC_CHARACTERS,
-      encodeCharacterRow,
-      decodeCharacterRow,
-    );
+    roundTrip(SYNTHETIC_CHARACTERS, encodeCharacterRow, decodeCharacterRow);
     roundTrip(SYNTHETIC_FAMILY_QUESTS, encodeQuestRow, decodeQuestRow);
     roundTrip(
       SYNTHETIC_PROGRESS_EVENTS,
@@ -636,11 +632,7 @@ describe('Family Quest v2 schema integration', () => {
       encodeQuestRevisionRow,
       decodeQuestRevisionRow,
     );
-    roundTrip(
-      SYNTHETIC_INVITATIONS,
-      encodeInvitationRow,
-      decodeInvitationRow,
-    );
+    roundTrip(SYNTHETIC_INVITATIONS, encodeInvitationRow, decodeInvitationRow);
     roundTrip(SYNTHETIC_ASSETS, encodeAssetRow, decodeAssetRow);
     const durable: DurableRequestRecord = {
       requestKey: '["member:member-robin","key-1"]',
