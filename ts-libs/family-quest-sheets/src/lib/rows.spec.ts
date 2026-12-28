@@ -16,22 +16,18 @@ import {
 import {
   decodeAssetRow,
   decodeCharacterRow,
-  decodeCharacterRowV2,
   decodeEntityRows,
   decodeInvitationRow,
   decodeMemberRow,
-  decodeMemberRowV2,
   decodeProgressEventRow,
   decodeQuestRevisionRow,
   decodeQuestRow,
   decodeRequestRow,
   encodeAssetRow,
   encodeCharacterRow,
-  encodeCharacterRowV2,
   encodeEntityTable,
   encodeInvitationRow,
   encodeMemberRow,
-  encodeMemberRowV2,
   encodeProgressEventRow,
   encodeQuestRevisionRow,
   encodeQuestRow,
@@ -50,15 +46,11 @@ describe('Family Quest Sheets row mappers', () => {
         identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
       };
       expect(decodeMemberRow(encodeMemberRow(stored))).toEqual(stored);
-      expect(() => decodeMemberRowV2(encodeMemberRowV2(stored))).not.toThrow();
     }
     for (const character of SYNTHETIC_CHARACTERS) {
       expect(decodeCharacterRow(encodeCharacterRow(character))).toEqual(
         character,
       );
-      expect(() =>
-        decodeCharacterRowV2(encodeCharacterRowV2(character)),
-      ).not.toThrow();
     }
     for (const quest of SYNTHETIC_FAMILY_QUESTS) {
       expect(decodeQuestRow(encodeQuestRow(quest))).toEqual(quest);

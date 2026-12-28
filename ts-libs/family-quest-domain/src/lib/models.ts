@@ -14,8 +14,16 @@ export type IsoDateTime = string & {
   readonly [isoDateTimeBrand]: 'IsoDateTime';
 };
 
+declare const isoDateBrand: unique symbol;
+
+export type IsoDate = string & {
+  readonly [isoDateBrand]: 'IsoDate';
+};
+
 export const FAMILY_QUEST_SCHEMA_VERSION = 2 as const;
-export type FamilyQuestSchemaVersion = typeof FAMILY_QUEST_SCHEMA_VERSION;
+export const FAMILY_QUEST_SCHEMA_VERSIONS = [1, 2] as const;
+export type FamilyQuestSchemaVersion =
+  (typeof FAMILY_QUEST_SCHEMA_VERSIONS)[number];
 
 export const QUEST_STATUSES = [
   'open',
@@ -112,8 +120,8 @@ export interface Quest {
   readonly description: string;
   readonly status: QuestStatus;
   readonly reward?: string;
-  readonly dueDate?: IsoDateTime;
-  readonly completedDate?: IsoDateTime;
+  readonly dueDate?: IsoDate;
+  readonly completedDate?: IsoDate;
   readonly completedByMemberId?: MemberId;
   readonly revision: number;
   readonly createdAt: IsoDateTime;
@@ -135,6 +143,11 @@ export interface ProgressEvent {
   readonly actorMemberId: MemberId;
   readonly occurredAt: IsoDateTime;
   readonly note?: string;
+  readonly previousStatus?: QuestStatus;
+  readonly newStatus?: QuestStatus;
+  readonly reason?: string;
+  readonly relatedEventId?: ProgressEventId;
+  readonly sourceBlockId?: string;
 }
 
 export interface Invitation {
@@ -181,6 +194,9 @@ export interface QuestRevision {
   readonly actorMemberId: MemberId;
   readonly recordedAt: IsoDateTime;
   readonly snapshot: Quest;
+  readonly reason?: string;
+  readonly previousSnapshot?: Quest | null;
+  readonly idempotencyKey?: string;
 }
 
 export const QUEST_ACTION_TYPES = [

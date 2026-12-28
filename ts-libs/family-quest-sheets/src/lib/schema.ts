@@ -25,8 +25,6 @@ export const FAMILY_QUEST_SHEET_NAMES = [
 ] as const;
 
 export const FAMILY_QUEST_V2_SHEET_NAMES = [
-  'Meta',
-  'Members',
   'Characters',
   'Abilities',
   'Quests',
@@ -38,15 +36,19 @@ export const FAMILY_QUEST_V2_SHEET_NAMES = [
   'Villains',
   'Prompts',
   'Campaign',
+  'Members',
   'Invitations',
   'Revisions',
   'Requests',
   'Assets',
   'GuideBlocks',
+  'Meta',
   'MutationJournal',
 ] as const;
 
 export type FamilyQuestSheetName = (typeof FAMILY_QUEST_SHEET_NAMES)[number];
+export type FamilyQuestV2SheetName =
+  (typeof FAMILY_QUEST_V2_SHEET_NAMES)[number];
 
 export const FAMILY_QUEST_SHEET_HEADERS: Readonly<
   Record<FamilyQuestSheetName, readonly string[]>
@@ -136,18 +138,8 @@ export const FAMILY_QUEST_SHEET_HEADERS: Readonly<
 };
 
 export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
-  Record<(typeof FAMILY_QUEST_V2_SHEET_NAMES)[number], readonly string[]>
+  Record<FamilyQuestV2SheetName, readonly string[]>
 > = {
-  Meta: ['key', 'value'],
-  Members: [
-    'id',
-    'identityProviderSubject',
-    'displayName',
-    'role',
-    'status',
-    'createdAt',
-    'updatedAt',
-  ],
   Characters: [
     'id',
     'name',
@@ -163,6 +155,17 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'revision',
     'updatedAt',
     'sourceBlockId',
+    'memberId',
+  ],
+  Abilities: [
+    'id',
+    'characterId',
+    'name',
+    'description',
+    'isUltimate',
+    'isSignature',
+    'sortOrder',
+    'revision',
   ],
   Quests: [
     'id',
@@ -178,16 +181,12 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'updatedAt',
     'sourceBlockId',
     'sourceNote',
-  ],
-  Abilities: [
-    'id',
-    'characterId',
-    'name',
-    'description',
-    'isUltimate',
-    'isSignature',
-    'sortOrder',
-    'revision',
+    'createdAt',
+    'createdByMemberId',
+    'completion',
+    'completionHistory',
+    'dispute',
+    'disputeResolution',
   ],
   QuestProgress: [
     'id',
@@ -201,6 +200,7 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'relatedEventId',
     'revision',
     'sourceBlockId',
+    'note',
   ],
   QuestMilestones: [
     'id',
@@ -248,6 +248,17 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
   Villains: ['id', 'name', 'description', 'revision', 'sourceBlockId'],
   Prompts: ['id', 'name', 'style', 'prompt', 'sourceBlockId'],
   Campaign: ['id', 'title', 'content', 'revision', 'sourceBlockId'],
+  Members: [
+    'id',
+    'identityProviderSubject',
+    'displayName',
+    'role',
+    'status',
+    'createdAt',
+    'updatedAt',
+    'identityProvider',
+    'identitySubject',
+  ],
   Invitations: [
     'id',
     'recipientReference',
@@ -259,6 +270,9 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'claimedBy',
     'createdAt',
     'claimedAt',
+    'recipientIdentityProvider',
+    'recipientIdentitySubject',
+    'revokedAt',
   ],
   Revisions: [
     'id',
@@ -271,6 +285,9 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'newVersion',
     'reason',
     'idempotencyKey',
+    'schemaVersion',
+    'snapshot',
+    'previousSnapshot',
   ],
   Requests: [
     'id',
@@ -290,6 +307,7 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'updatedAt',
     'revision',
     'idempotencyKey',
+    'processorId',
   ],
   Assets: [
     'id',
@@ -309,6 +327,13 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'sourceBlockId',
     'sourceReference',
     'sha256',
+    'ownerMemberId',
+    'kind',
+    'mediaType',
+    'byteSize',
+    'storageProvider',
+    'visibility',
+    'createdAt',
   ],
   GuideBlocks: [
     'blockId',
@@ -317,6 +342,7 @@ export const FAMILY_QUEST_V2_SHEET_HEADERS: Readonly<
     'sourcePage',
     'sourceSequence',
   ],
+  Meta: ['key', 'value'],
   MutationJournal: [
     'requestKey',
     'actorKey',
