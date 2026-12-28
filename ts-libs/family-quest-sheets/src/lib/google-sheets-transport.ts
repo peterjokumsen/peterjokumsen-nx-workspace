@@ -16,11 +16,13 @@ export interface GoogleSheetsTransportOptions {
 }
 
 export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
+  readonly environment: 'staging' | 'production';
   private readonly spreadsheetId: string;
   private readonly fetchImpl: typeof fetch;
   private readonly accessTokenFactory: () => Promise<string>;
 
   constructor(options: GoogleSheetsTransportOptions) {
+    this.environment = options.environment;
     this.spreadsheetId = options.spreadsheetId;
     this.fetchImpl = options.fetchImpl ?? fetch;
     if (options.accessTokenFactory) {
