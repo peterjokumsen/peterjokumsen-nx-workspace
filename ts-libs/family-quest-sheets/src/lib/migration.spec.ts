@@ -7,12 +7,22 @@ import {
   SYNTHETIC_QUEST_REVISIONS,
   parseIsoDateTime,
 } from '@peterjokumsen/family-quest/domain';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   migrateFamilyQuestToV2,
   planFamilyQuestMigration,
   rollbackFamilyQuestMigration,
+  type FamilyQuestMigrationApplyOptions,
   type FamilyQuestMigrationBackup,
 } from './migration';
+import {
+  FileFamilyQuestMigrationBackupStore,
+  FileFamilyQuestMigrationStateStore,
+  type FamilyQuestMigrationBackupStore,
+  type FamilyQuestMigrationStateStore,
+} from './migration-storage';
 import {
   encodeCharacterRow,
   encodeInvitationRow,
@@ -37,7 +47,7 @@ import {
   validateFamilyQuestV2Tables,
 } from './schema-v2-validation';
 import { createInMemoryWriteSerializer } from './serializer';
-import { FakeGoogleSheetsTransport } from './transport';
+import { FakeGoogleSheetsTransport, type SheetCellValue } from './transport';
 
 const spreadsheetId = 'migration-test-sheet';
 const T0 = parseIsoDateTime('2026-01-10T00:00:00.000Z');
@@ -136,15 +146,71 @@ function legacySourceTables(): Record<string, string[][]> {
 function seedTransport(
   tables: Record<string, string[][]>,
 ): FakeGoogleSheetsTransport {
-  const transport = new FakeGoogleSheetsTransport(spreadsheetId);
+  const transport = new FakeGoogleSheetsTransport(
+    spreadsheetId,
+    'Migration Test Sheet',
+    'staging',
+  );
   for (const [name, rows] of Object.entries(tables)) {
     transport.setSheetValues(name, rows);
   }
   return transport;
 }
 
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories
+      .splice(0)
+      .map((directory) => rm(directory, { recursive: true, force: true })),
+  );
+});
+
+async function createStores(): Promise<{
+  readonly directory: string;
+  readonly backupStore: FileFamilyQuestMigrationBackupStore;
+  readonly stateStore: FileFamilyQuestMigrationStateStore;
+  readonly fresh: () => {
+    readonly backupStore: FileFamilyQuestMigrationBackupStore;
+    readonly stateStore: FileFamilyQuestMigrationStateStore;
+  };
+}> {
+  const directory = await mkdtemp(join(tmpdir(), 'fq-migration-'));
+  temporaryDirectories.push(directory);
+  return {
+    directory,
+    backupStore: new FileFamilyQuestMigrationBackupStore(directory),
+    stateStore: new FileFamilyQuestMigrationStateStore(directory),
+    fresh: () => ({
+      backupStore: new FileFamilyQuestMigrationBackupStore(directory),
+      stateStore: new FileFamilyQuestMigrationStateStore(directory),
+    }),
+  };
+}
+
+function applyOptions(
+  transport: FakeGoogleSheetsTransport,
+  stores: {
+    readonly backupStore: FamilyQuestMigrationBackupStore;
+    readonly stateStore: FamilyQuestMigrationStateStore;
+  },
+  overrides: Partial<FamilyQuestMigrationApplyOptions> = {},
+): FamilyQuestMigrationApplyOptions {
+  return {
+    transport,
+    spreadsheetId,
+    environment: 'staging',
+    backupStore: stores.backupStore,
+    stateStore: stores.stateStore,
+    serializer: createInMemoryWriteSerializer(),
+    clock: { now: () => T0 },
+    ...overrides,
+  };
+}
+
 function serializeTables(
-  tables: Readonly<Record<string, readonly (readonly string[])[]>>,
+  tables: Readonly<Record<string, readonly (readonly SheetCellValue[])[]>>,
 ): string {
   return JSON.stringify(
     Object.keys(tables)
@@ -156,23 +222,25 @@ function serializeTables(
 function readNormalizedSource(
   transport: FakeGoogleSheetsTransport,
   headers: Readonly<Record<string, readonly string[]>>,
-): Promise<Record<string, string[][]>> {
+): Promise<Record<string, SheetCellValue[][]>> {
   return transport
     .batchGetValues(
       spreadsheetId,
-      Object.keys(headers).map((n) => `${n}!A1:Z`),
+      Object.keys(headers).map((n) => n),
     )
     .then((ranges) => {
-      const result: Record<string, string[][]> = {};
-      for (const range of ranges) {
-        const name = range.range.split('!')[0] as string;
+      const result: Record<string, SheetCellValue[][]> = {};
+      ranges.forEach((range, index) => {
+        const name = Object.keys(headers)[index] as string;
         const width = headers[name]?.length ?? 0;
         const rows = (range.values ?? []).map((row) => [
           ...row.slice(0, width),
-          ...new Array<string>(Math.max(0, width - row.length)).fill(''),
+          ...new Array<SheetCellValue>(Math.max(0, width - row.length)).fill(
+            '',
+          ),
         ]);
         result[name] = rows;
-      }
+      });
       return result;
     });
 }
@@ -256,13 +324,8 @@ describe('Family Quest offline v2 migration', () => {
   it('applies migration idempotently, writes Meta last and can roll back to the backup', async () => {
     const sourceTables = v1SourceTables();
     const transport = seedTransport(sourceTables);
-    const serializer = createInMemoryWriteSerializer();
-    const options = {
-      transport,
-      spreadsheetId,
-      serializer,
-      clock: { now: () => T0 },
-    };
+    const stores = await createStores();
+    const options = applyOptions(transport, stores);
     const plan = await planFamilyQuestMigration({
       transport,
       spreadsheetId,
@@ -359,9 +422,9 @@ describe('Family Quest offline v2 migration', () => {
         ]),
       ),
     );
-    const serializer = createInMemoryWriteSerializer();
+    const stores = await createStores();
     await expect(
-      migrateFamilyQuestToV2({ transport, spreadsheetId, serializer }),
+      migrateFamilyQuestToV2(applyOptions(transport, stores)),
     ).rejects.toThrow(/unresolved legacy row/);
     const after = serializeTables(
       Object.fromEntries(
@@ -399,24 +462,15 @@ describe('Family Quest offline v2 migration', () => {
       ]),
     );
     await expect(
-      migrateFamilyQuestToV2({
-        transport: progressTransport,
-        spreadsheetId,
-        serializer,
-      }),
+      migrateFamilyQuestToV2(applyOptions(progressTransport, stores)),
     ).rejects.toThrow(/unresolved legacy row/);
   });
 
   it('rejects tampered backups and rolls back partial write failures', async () => {
     const sourceTables = v1SourceTables();
     const transport = seedTransport(sourceTables);
-    const serializer = createInMemoryWriteSerializer();
-    const options = {
-      transport,
-      spreadsheetId,
-      serializer,
-      clock: { now: () => T0 },
-    };
+    const stores = await createStores();
+    const options = applyOptions(transport, stores);
     const result = await migrateFamilyQuestToV2(options);
     const backup = result.backup as FamilyQuestMigrationBackup;
     const tampered: FamilyQuestMigrationBackup = {
@@ -436,12 +490,7 @@ describe('Family Quest offline v2 migration', () => {
     ).toBe('target-v2');
 
     const partialTransport = seedTransport(sourceTables);
-    const partialOptions = {
-      transport: partialTransport,
-      spreadsheetId,
-      serializer: createInMemoryWriteSerializer(),
-      clock: { now: () => T0 },
-    };
+    const partialOptions = applyOptions(partialTransport, stores);
     partialTransport.queueBatchUpdateValuesFailure('partial', {
       applyCount: 1,
     });
@@ -453,12 +502,7 @@ describe('Family Quest offline v2 migration', () => {
     expect(partialRolledBack.layout).toBe('repository-v1');
 
     const metaTransport = seedTransport(sourceTables);
-    const metaOptions = {
-      transport: metaTransport,
-      spreadsheetId,
-      serializer: createInMemoryWriteSerializer(),
-      clock: { now: () => T0 },
-    };
+    const metaOptions = applyOptions(metaTransport, stores);
     metaTransport.queueBatchUpdateValuesFailure('after', {
       match: (updates) => updates.some((update) => update.range === 'Meta!A1'),
     });
@@ -468,6 +512,290 @@ describe('Family Quest offline v2 migration', () => {
       spreadsheetId,
     );
     expect(metaRolledBack.layout).toBe('repository-v1');
+  });
+
+  it('validates relationships during dry-run and requires a durable private backup before mutation', async () => {
+    const broken = v1SourceTables();
+    const characters = broken['Characters'] as string[][];
+    const brokenCharacter = [...(characters[1] as string[])];
+    brokenCharacter[1] = 'member-missing';
+    characters[1] = brokenCharacter;
+    const brokenTransport = seedTransport(broken);
+    const brokenWrites = jest.spyOn(brokenTransport, 'batchUpdateValues');
+    const brokenSheets = jest.spyOn(brokenTransport, 'batchUpdateSpreadsheet');
+    const brokenPlan = await planFamilyQuestMigration({
+      transport: brokenTransport,
+      spreadsheetId,
+      clock: { now: () => T0 },
+    });
+    expect(brokenPlan.unresolved).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          tab: 'Characters',
+          code: 'validation-failure',
+          field: 'Characters.memberId',
+        }),
+      ]),
+    );
+    const brokenStores = await createStores();
+    await expect(
+      migrateFamilyQuestToV2(applyOptions(brokenTransport, brokenStores)),
+    ).rejects.toThrow(/unresolved legacy row/);
+    expect(brokenWrites).not.toHaveBeenCalled();
+    expect(brokenSheets).not.toHaveBeenCalled();
+
+    const sourceTables = v1SourceTables();
+    const transport = seedTransport(sourceTables);
+    const writeSpy = jest.spyOn(transport, 'batchUpdateValues');
+    const sheetSpy = jest.spyOn(transport, 'batchUpdateSpreadsheet');
+    const failingStores = {
+      backupStore: {
+        save: jest.fn(async () => {
+          throw new Error('backup storage unavailable');
+        }),
+        load: jest.fn(async () => undefined),
+      },
+      stateStore: {
+        load: jest.fn(async () => undefined),
+        save: jest.fn(async () => undefined),
+        clear: jest.fn(async () => undefined),
+      },
+    };
+    await expect(
+      migrateFamilyQuestToV2({
+        transport,
+        spreadsheetId,
+        environment: 'staging',
+        backupStore: failingStores.backupStore,
+        stateStore: failingStores.stateStore,
+        serializer: createInMemoryWriteSerializer(),
+        clock: { now: () => T0 },
+      }),
+    ).rejects.toThrow(/backup storage unavailable/);
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(sheetSpy).not.toHaveBeenCalled();
+    expect(failingStores.stateStore.save).not.toHaveBeenCalled();
+
+    const tamperingStores = await createStores();
+    const tamperBackupStore: FamilyQuestMigrationBackupStore = {
+      save: (backupId, backup) =>
+        tamperingStores.backupStore.save(backupId, backup),
+      load: async (backupId) => {
+        const loaded = await tamperingStores.backupStore.load(backupId);
+        if (loaded === undefined) {
+          return undefined;
+        }
+        return {
+          ...loaded,
+          tables: {
+            ...loaded.tables,
+            Members: [...(loaded.tables['Members'] ?? []), ['tampered']],
+          },
+        };
+      },
+    };
+    await expect(
+      migrateFamilyQuestToV2({
+        transport,
+        spreadsheetId,
+        environment: 'staging',
+        backupStore: tamperBackupStore,
+        stateStore: tamperingStores.stateStore,
+        serializer: createInMemoryWriteSerializer(),
+        clock: { now: () => T0 },
+      }),
+    ).rejects.toThrow(/checksum does not match/);
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(sheetSpy).not.toHaveBeenCalled();
+
+    const privateStores = await createStores();
+    const privateTransport = seedTransport(v1SourceTables());
+    const result = await migrateFamilyQuestToV2(
+      applyOptions(privateTransport, privateStores),
+    );
+    expect(result.backup).toMatchObject({
+      environment: 'staging',
+      spreadsheetId,
+    });
+    expect(result.backup?.backupId).toBeTruthy();
+    const files = await readdir(privateStores.directory);
+    const backupFile = files.find((name) => name.startsWith('backup-'));
+    const stateFile = files.find((name) => name.startsWith('state-'));
+    expect(backupFile).toBeDefined();
+    expect(stateFile).toBeDefined();
+    for (const file of [backupFile, stateFile]) {
+      const info = await stat(join(privateStores.directory, file as string));
+      expect(info.mode & 0o077).toBe(0);
+    }
+  });
+
+  it('rejects cross-environment and cross-spreadsheet backups and protects unrelated or later changes', async () => {
+    const stores = await createStores();
+    const transport = seedTransport(v1SourceTables());
+    const options = applyOptions(transport, stores);
+    const migrated = await migrateFamilyQuestToV2(options);
+    const backup = migrated.backup as FamilyQuestMigrationBackup;
+
+    const productionTransport = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'Migration Production Sheet',
+      'production',
+    );
+    for (const [name, rows] of Object.entries(v1SourceTables())) {
+      productionTransport.setSheetValues(name, rows);
+    }
+    const productionWrites = jest.spyOn(
+      productionTransport,
+      'batchUpdateValues',
+    );
+    await expect(
+      rollbackFamilyQuestMigration(
+        applyOptions(productionTransport, stores, {
+          environment: 'production',
+        }),
+        backup,
+      ),
+    ).rejects.toThrow(/different environment or spreadsheet/);
+    expect(productionWrites).not.toHaveBeenCalled();
+
+    await expect(
+      rollbackFamilyQuestMigration(
+        applyOptions(transport, stores, { spreadsheetId: 'other-sheet' }),
+        backup,
+      ),
+    ).rejects.toThrow(/different environment or spreadsheet/);
+
+    transport.setSheetValues('Notes', [['note'], ['Keep this unrelated tab']]);
+    await rollbackFamilyQuestMigration(options, backup);
+    expect(transport.readSheet('Notes')).toEqual([
+      ['note'],
+      ['Keep this unrelated tab'],
+    ]);
+    expect(
+      (await detectFamilyQuestSchemaLayout(transport, spreadsheetId)).layout,
+    ).toBe('repository-v1');
+
+    const modifiedStores = await createStores();
+    const modifiedTransport = seedTransport(v1SourceTables());
+    const modifiedOptions = applyOptions(modifiedTransport, modifiedStores);
+    const modifiedMigration = await migrateFamilyQuestToV2(modifiedOptions);
+    const questRows = modifiedTransport.readSheet('Quests');
+    const changedRow = [...(questRows[1] as SheetCellValue[])];
+    changedRow[1] = 'Subsequent title';
+    questRows[1] = changedRow;
+    modifiedTransport.setSheetValues('Quests', questRows);
+    await expect(
+      rollbackFamilyQuestMigration(
+        modifiedOptions,
+        modifiedMigration.backup as FamilyQuestMigrationBackup,
+      ),
+    ).rejects.toThrow(/rollback conflict on sheet Quests/);
+    expect(modifiedTransport.readSheet('Quests')[1]?.[1]).toBe(
+      'Subsequent title',
+    );
+    expect(
+      (await detectFamilyQuestSchemaLayout(modifiedTransport, spreadsheetId))
+        .layout,
+    ).toBe('target-v2');
+
+    const introducedStores = await createStores();
+    const introducedTransport = seedTransport(v1SourceTables());
+    const introducedOptions = applyOptions(
+      introducedTransport,
+      introducedStores,
+    );
+    const introducedMigration = await migrateFamilyQuestToV2(introducedOptions);
+    const guideRows = introducedTransport.readSheet('GuideBlocks');
+    introducedTransport.setSheetValues('GuideBlocks', [
+      ...guideRows,
+      ['guide-later', 1, '# Later', 'page', 1],
+    ]);
+    await expect(
+      rollbackFamilyQuestMigration(
+        introducedOptions,
+        introducedMigration.backup as FamilyQuestMigrationBackup,
+      ),
+    ).rejects.toThrow(/rollback conflict on sheet GuideBlocks/);
+    expect(introducedTransport.readSheet('GuideBlocks')).toHaveLength(2);
+  });
+
+  it('recovers interrupted migrations from fresh instances after rollback failures and ambiguous writes', async () => {
+    const stores = await createStores();
+    const transport = seedTransport(v1SourceTables());
+    transport.queueBatchUpdateValuesFailure('partial', {
+      applyCount: 3,
+      match: (data) => data.some((item) => item.range === 'QuestMilestones!A1'),
+    });
+    transport.queueBatchUpdateValuesFailure('before');
+    const options = applyOptions(transport, stores);
+    await expect(migrateFamilyQuestToV2(options)).rejects.toThrow(
+      /rollback could not be verified/,
+    );
+    const failedState = await stores.stateStore.load('staging', spreadsheetId);
+    expect(failedState?.phase).toBe('rollback-failed');
+    expect(failedState?.backupId).toBeTruthy();
+
+    const freshStores = stores.fresh();
+    const freshOptions = applyOptions(transport, freshStores);
+    const recovered = await migrateFamilyQuestToV2(freshOptions);
+    expect(recovered.migrated).toBe(true);
+    expect(recovered.fromLayout).toBe('repository-v1');
+    await expect(
+      validateFamilyQuestV2Schema(transport, spreadsheetId),
+    ).resolves.toMatchObject({ schemaVersion: 2 });
+    expect(
+      (await freshStores.stateStore.load('staging', spreadsheetId))?.phase,
+    ).toBe('completed');
+
+    const ambiguousStores = await createStores();
+    const ambiguousTransport = seedTransport(v1SourceTables());
+    ambiguousTransport.queueBatchUpdateValuesFailure('after', {
+      match: (data) => data.some((item) => item.range === 'Characters!A1'),
+    });
+    const ambiguousOptions = applyOptions(ambiguousTransport, ambiguousStores);
+    await expect(migrateFamilyQuestToV2(ambiguousOptions)).rejects.toThrow(
+      /ambiguous/,
+    );
+    expect(
+      (await detectFamilyQuestSchemaLayout(ambiguousTransport, spreadsheetId))
+        .layout,
+    ).toBe('repository-v1');
+    await expect(
+      ambiguousStores.stateStore.load('staging', spreadsheetId),
+    ).resolves.toBeUndefined();
+    const retried = await migrateFamilyQuestToV2(
+      applyOptions(ambiguousTransport, ambiguousStores),
+    );
+    expect(retried.migrated).toBe(true);
+
+    const rollbackStores = await createStores();
+    const rollbackTransport = seedTransport(v1SourceTables());
+    const rollbackOptions = applyOptions(rollbackTransport, rollbackStores);
+    const migration = await migrateFamilyQuestToV2(rollbackOptions);
+    rollbackTransport.queueBatchUpdateValuesFailure('before', {
+      match: (data) => data.some((item) => item.range === 'Members!A1'),
+    });
+    await expect(
+      rollbackFamilyQuestMigration(
+        rollbackOptions,
+        migration.backup as FamilyQuestMigrationBackup,
+      ),
+    ).rejects.toThrow(/failed before apply/);
+    expect(
+      (await rollbackStores.stateStore.load('staging', spreadsheetId))?.phase,
+    ).toBe('rollback-failed');
+    const retryStores = rollbackStores.fresh();
+    await rollbackFamilyQuestMigration(
+      applyOptions(rollbackTransport, retryStores),
+      migration.backup as FamilyQuestMigrationBackup,
+    );
+    expect(
+      (await detectFamilyQuestSchemaLayout(rollbackTransport, spreadsheetId))
+        .layout,
+    ).toBe('repository-v1');
+    expect(
+      await retryStores.stateStore.load('staging', spreadsheetId),
+    ).toBeUndefined();
   });
 
   it('refuses non-migratable layouts and requires a serializer', async () => {
@@ -494,8 +822,11 @@ describe('Family Quest offline v2 migration', () => {
     ).rejects.toThrow(/not a migratable source/);
 
     const v1Transport = seedTransport(v1SourceTables());
+    const stores = await createStores();
     await expect(
-      migrateFamilyQuestToV2({ transport: v1Transport, spreadsheetId }),
+      migrateFamilyQuestToV2(
+        applyOptions(v1Transport, stores, { serializer: undefined }),
+      ),
     ).rejects.toThrow(/single-writer serializer/);
   });
 });

@@ -34,6 +34,7 @@ import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
   loadCanonicalFamilyQuestSchemaContract,
 } from './schema-contract';
+import { assertFamilyQuestV2Relationships } from './schema-relationships';
 import type { GoogleSheetsTransport, SheetCellValue } from './transport';
 
 const V2_ROW_DECODERS: Readonly<
@@ -247,7 +248,7 @@ export interface ValidatedFamilyQuestV2Table {
 
 export function decodeFamilyQuestV2Row(
   sheet: FamilyQuestV2SheetName,
-  row: readonly string[],
+  row: readonly SheetCellValue[],
 ): unknown {
   return V2_ROW_DECODERS[sheet](row);
 }
@@ -423,12 +424,25 @@ export async function validateFamilyQuestV2Schema(
     tables[name] = range.values ?? [];
   }
   const validatedTables = validateFamilyQuestV2Tables(tables);
+  assertFamilyQuestV2Relationships(validatedTables);
   return {
     schemaVersion: 2,
     schemaDigest: FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
     layoutName: TARGET_LAYOUT_NAME,
     tables: validatedTables,
   };
+}
+
+export function validateFamilyQuestV2RelationshipIntegrity(
+  tables: Readonly<
+    Partial<
+      Record<FamilyQuestV2SheetName, readonly (readonly SheetCellValue[])[]>
+    >
+  >,
+): Record<FamilyQuestV2SheetName, readonly unknown[]> {
+  const decoded = validateFamilyQuestV2Tables(tables);
+  assertFamilyQuestV2Relationships(decoded);
+  return decoded;
 }
 
 export type FamilyQuestSchemaLayout =
