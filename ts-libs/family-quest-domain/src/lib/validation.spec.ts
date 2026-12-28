@@ -8,11 +8,12 @@ import {
   SYNTHETIC_PROGRESS_EVENTS,
   SYNTHETIC_QUEST_REVISIONS,
 } from './fixtures';
-import { parseMemberId } from './ids';
+import { parseMemberId, parseProgressEventId } from './ids';
 import type { Quest } from './models';
 import { applyQuestTransition } from './transitions';
 import {
   assertEnum,
+  assertNonNegativeInteger,
   assertOptionalText,
   assertPositiveInteger,
   assertRecord,
@@ -20,6 +21,7 @@ import {
   assertText,
   assertValidAssetMetadata,
   assertValidCharacter,
+  assertValidEditorialRequest,
   assertValidInvitation,
   assertValidMember,
   assertValidProgressEvent,
@@ -27,6 +29,7 @@ import {
   assertValidQuestAction,
   assertValidQuestRevision,
   assertValidQuestTransitionRequest,
+  parseIsoDate,
   parseIsoDateTime,
   validateIdentity,
 } from './validation';
@@ -807,5 +810,214 @@ describe('model validation', () => {
     expectInvalid(() =>
       validateIdentity({ provider: 'github', subject: 'a'.repeat(161) }),
     );
+  });
+});
+
+describe('v2 schema validation primitives and extended contracts', () => {
+  it('validates non-negative integers and date-only values', () => {
+    expect(assertNonNegativeInteger(0, 'count')).toBe(0);
+    expect(assertNonNegativeInteger(4, 'count')).toBe(4);
+    expectInvalid(() => assertNonNegativeInteger('1', 'count'));
+    expectInvalid(() => assertNonNegativeInteger(-1, 'count'));
+    expectInvalid(() => assertNonNegativeInteger(1.5, 'count'));
+    expect(parseIsoDate('2026-02-28')).toBe('2026-02-28');
+    expect(parseIsoDate('2026-02-28', 'field')).toBe('2026-02-28');
+    expectInvalid(() => parseIsoDate(1));
+    expectInvalid(() => parseIsoDate('2026-2-1'));
+    expectInvalid(() => parseIsoDate('2026-02-30'));
+    expectInvalid(() => parseIsoDate('2026-13-01'));
+  });
+
+  it('preserves extended member, character, quest and progress event fields', () => {
+    const member = {
+      ...SYNTHETIC_MEMBERS[0],
+      updatedAt: T4,
+      identityProvider: 'github' as const,
+      identitySubject: 'synthetic-robin',
+    };
+    expect(assertValidMember(member)).toEqual(member);
+    expectInvalid(() => assertValidMember({ ...member, updatedAt: 'bad' }));
+    expectInvalid(() =>
+      assertValidMember({
+        ...SYNTHETIC_MEMBERS[0],
+        identityProvider: 'github',
+      }),
+    );
+
+    const character = {
+      ...SYNTHETIC_CHARACTERS[0],
+      memberId: null,
+      characterClass: 'Keeper',
+      summary: 'Summary',
+      signatureAbility: 'Beacon',
+      equipment: 'Lamp',
+      comicWeakness: 'Naps',
+      visualContinuity: 'Cloak',
+      personalQuest: 'Quest',
+      canonStatus: 'canon',
+      revision: 2,
+      updatedAt: T4,
+      sourceBlockId: 'block-character',
+    };
+    expect(assertValidCharacter(character)).toEqual(character);
+    expectInvalid(() => assertValidCharacter({ ...character, revision: 0 }));
+    expectInvalid(() =>
+      assertValidCharacter({ ...character, updatedAt: 'bad' }),
+    );
+    expectInvalid(() =>
+      assertValidCharacter({ ...character, sourceBlockId: ' ' }),
+    );
+
+    const quest = {
+      ...openQuest,
+      objective: 'Objective',
+      reward: 'Reward',
+      dueDate: parseIsoDate('2026-02-01'),
+      completedDate: parseIsoDate('2026-02-02'),
+      completedByMemberId: sageId,
+      sourceBlockId: 'block-quest',
+      sourceNote: 'Note',
+    };
+    expect(assertValidQuest(quest)).toEqual(quest);
+    expectInvalid(() => assertValidQuest({ ...quest, dueDate: 'bad' }));
+    expectInvalid(() =>
+      assertValidQuest({ ...quest, completedDate: '2026-02-30' }),
+    );
+    expectInvalid(() =>
+      assertValidQuest({ ...quest, completedByMemberId: 'Bad' }),
+    );
+    expectInvalid(() => assertValidQuest({ ...quest, objective: ' ' }));
+    expectInvalid(() => assertValidQuest({ ...quest, sourceNote: ' ' }));
+
+    const event = {
+      ...SYNTHETIC_PROGRESS_EVENTS[0],
+      previousStatus: 'open' as const,
+      newStatus: 'in-progress' as const,
+      reason: 'Synthetic reason',
+      relatedEventId: parseProgressEventId('progress-other'),
+      sourceBlockId: 'block-progress',
+    };
+    expect(assertValidProgressEvent(event)).toEqual(event);
+    expectInvalid(() =>
+      assertValidProgressEvent({ ...event, previousStatus: 'bad' }),
+    );
+    expectInvalid(() =>
+      assertValidProgressEvent({ ...event, newStatus: 'bad' }),
+    );
+    expectInvalid(() => assertValidProgressEvent({ ...event, reason: ' ' }));
+    expectInvalid(() =>
+      assertValidProgressEvent({ ...event, relatedEventId: 'Bad' }),
+    );
+    expectInvalid(() =>
+      assertValidProgressEvent({ ...event, sourceBlockId: ' ' }),
+    );
+  });
+
+  it('validates invitations with optional labels/claimed timestamps and historic revisions', () => {
+    const invitation = {
+      ...SYNTHETIC_INVITATIONS[0],
+      claimedAt: T4,
+    };
+    expect(assertValidInvitation(invitation)).toEqual(invitation);
+    const withoutLabel = { ...SYNTHETIC_INVITATIONS[0] };
+    delete (withoutLabel as { recipientLabel?: string }).recipientLabel;
+    expect(assertValidInvitation(withoutLabel)).not.toHaveProperty(
+      'recipientLabel',
+    );
+    expectInvalid(() =>
+      assertValidInvitation({ ...invitation, claimedAt: 'bad' }),
+    );
+
+    const revision = {
+      ...SYNTHETIC_QUEST_REVISIONS[0],
+      schemaVersion: 1 as const,
+      reason: 'Synthetic reason',
+      previousSnapshot: openQuest,
+      idempotencyKey: 'synthetic-key',
+    };
+    expect(assertValidQuestRevision(revision)).toEqual(revision);
+    expectInvalid(() => assertValidQuestRevision({ ...revision, reason: ' ' }));
+    expectInvalid(() =>
+      assertValidQuestRevision({ ...revision, schemaVersion: '1' }),
+    );
+    expectInvalid(() =>
+      assertValidQuestRevision({ ...revision, idempotencyKey: ' ' }),
+    );
+    expectInvalid(() =>
+      assertValidQuestRevision({
+        ...revision,
+        previousSnapshot: { invalid: true },
+      }),
+    );
+  });
+
+  it('validates editorial requests and rejects malformed or conflicting fields', () => {
+    const request = {
+      id: 'request-editorial-1',
+      type: 'update-character',
+      payload: { field: 'summary' },
+      requesterId: robinId,
+      requestedAt: T4,
+      targetEntityId: 'character-luna',
+      targetVersion: 0,
+      status: 'processing' as const,
+      attemptId: 'attempt-1',
+      attemptCount: 1,
+      claimedAt: T4,
+      leaseUntil: T5,
+      resultReferences: [{ assetId: 'asset-synthetic-map' }],
+      errorSummary: 'Retry scheduled',
+      updatedAt: T5,
+      revision: 1,
+      idempotencyKey: 'editorial-key-1',
+      processorId: 'worker-1',
+    };
+    expect(assertValidEditorialRequest(request)).toEqual(request);
+    const minimal = {
+      id: 'request-editorial-2',
+      type: 'create-note',
+      payload: {},
+      requesterId: sageId,
+      requestedAt: T4,
+      status: 'pending' as const,
+      attemptCount: 0,
+      resultReferences: null,
+      updatedAt: T4,
+      revision: 1,
+      idempotencyKey: 'editorial-key-2',
+    };
+    expect(assertValidEditorialRequest(minimal)).toEqual(minimal);
+
+    const invalidRequests: readonly unknown[] = [
+      null,
+      { ...request, payload: [] },
+      { ...request, payload: 'not-an-object' },
+      { ...request, resultReferences: 'not-an-array' },
+      { ...request, resultReferences: [null] },
+      { ...request, resultReferences: [[]] },
+      { ...request, targetEntityId: ' ' },
+      { ...request, targetVersion: -1 },
+      { ...request, targetVersion: 1.5 },
+      { ...request, attemptId: ' ' },
+      { ...request, claimedAt: 'bad' },
+      { ...request, leaseUntil: 'bad' },
+      { ...request, errorSummary: ' ' },
+      { ...request, processorId: robinId },
+      { ...request, processorId: ' ' },
+      { ...request, id: 'Bad' },
+      { ...request, id: `request-${'a'.repeat(80)}` },
+      { ...request, type: '' },
+      { ...request, requesterId: 'Bad' },
+      { ...request, requestedAt: 'bad' },
+      { ...request, status: 'unknown' },
+      { ...request, attemptCount: -1 },
+      { ...request, attemptCount: 1.5 },
+      { ...request, updatedAt: 'bad' },
+      { ...request, revision: 0 },
+      { ...request, idempotencyKey: 'bad key' },
+    ];
+    for (const invalid of invalidRequests) {
+      expectInvalid(() => assertValidEditorialRequest(invalid));
+    }
   });
 });
