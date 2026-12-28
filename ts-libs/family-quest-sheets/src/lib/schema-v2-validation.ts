@@ -34,6 +34,7 @@ import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
   loadCanonicalFamilyQuestSchemaContract,
 } from './schema-contract';
+import { assertFamilyQuestV2Relationships } from './schema-relationships';
 import type { GoogleSheetsTransport, SheetCellValue } from './transport';
 
 const V2_ROW_DECODERS: Readonly<
@@ -245,6 +246,13 @@ export interface ValidatedFamilyQuestV2Table {
   readonly rows: readonly unknown[];
 }
 
+export function decodeFamilyQuestV2Row(
+  sheet: FamilyQuestV2SheetName,
+  row: readonly SheetCellValue[],
+): unknown {
+  return V2_ROW_DECODERS[sheet](row);
+}
+
 function primaryKeyFor(sheet: FamilyQuestV2SheetName): string {
   return loadCanonicalFamilyQuestSchemaContract().contract.target.sheets[sheet]
     .primaryKey;
@@ -264,7 +272,10 @@ export function validateFamilyQuestV2Table(
   const decoded: unknown[] = [];
   for (const row of dataRows) {
     const record = V2_ROW_DECODERS[sheet](row);
-    const key = (record as Record<string, unknown>)[primaryKey];
+    const key =
+      sheet === 'Members'
+        ? (record as { readonly member?: { readonly id?: unknown } }).member?.id
+        : (record as Record<string, unknown>)[primaryKey];
     if (typeof key !== 'string' || key === '') {
       throw new DomainValidationError(
         `Family Quest v2 sheet ${sheet} row is missing primary key ${primaryKey}.`,
@@ -413,12 +424,25 @@ export async function validateFamilyQuestV2Schema(
     tables[name] = range.values ?? [];
   }
   const validatedTables = validateFamilyQuestV2Tables(tables);
+  assertFamilyQuestV2Relationships(validatedTables);
   return {
     schemaVersion: 2,
     schemaDigest: FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
     layoutName: TARGET_LAYOUT_NAME,
     tables: validatedTables,
   };
+}
+
+export function validateFamilyQuestV2RelationshipIntegrity(
+  tables: Readonly<
+    Partial<
+      Record<FamilyQuestV2SheetName, readonly (readonly SheetCellValue[])[]>
+    >
+  >,
+): Record<FamilyQuestV2SheetName, readonly unknown[]> {
+  const decoded = validateFamilyQuestV2Tables(tables);
+  assertFamilyQuestV2Relationships(decoded);
+  return decoded;
 }
 
 export type FamilyQuestSchemaLayout =
