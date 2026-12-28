@@ -4,6 +4,8 @@ export * from './lib/google-drive-transport';
 export * from './lib/google-sheets-transport';
 export * from './lib/rows';
 export * from './lib/schema';
+export * from './lib/schema-contract';
+export * from './lib/schema-v2-validation';
 export * from './lib/seed';
 export * from './lib/serializer';
 export * from './lib/sheets-repository';
