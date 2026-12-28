@@ -158,6 +158,53 @@ async function readProviderResource<T>(
   }
 }
 
+interface AssetFolderQueueEntry {
+  readonly folderId: string;
+  readonly depth: number;
+}
+
+async function loadUsableAssetFolder(
+  driveTransport: GoogleDriveTransport,
+  folderId: string,
+  folderMetadataCache: Map<string, DriveFileMetadata>,
+): Promise<DriveFileMetadata | null> {
+  let metadata = folderMetadataCache.get(folderId);
+  if (metadata === undefined) {
+    metadata = await readProviderResource(() =>
+      driveTransport.getFileMetadata(folderId),
+    );
+    folderMetadataCache.set(folderId, metadata);
+  }
+  if (
+    metadata.id !== folderId ||
+    metadata.mimeType !== 'application/vnd.google-apps.folder' ||
+    metadata.trashed === true
+  ) {
+    return null;
+  }
+  return metadata;
+}
+
+function enqueueParentFolders(
+  metadata: DriveFileMetadata,
+  assetsFolderId: string,
+  visited: Set<string>,
+  queue: AssetFolderQueueEntry[],
+  nextDepth: number,
+): boolean {
+  if ((metadata.parents ?? []).includes(assetsFolderId)) {
+    return true;
+  }
+  for (const parentId of metadata.parents ?? []) {
+    if (visited.has(parentId)) {
+      continue;
+    }
+    visited.add(parentId);
+    queue.push({ folderId: parentId, depth: nextDepth });
+  }
+  return false;
+}
+
 async function isInsideConfiguredAssetsFolder(
   driveTransport: GoogleDriveTransport,
   parentIds: readonly string[],
@@ -168,39 +215,31 @@ async function isInsideConfiguredAssetsFolder(
     return true;
   }
   const visited = new Set<string>(parentIds);
-  let frontier = [...parentIds];
-  for (
-    let depth = 0;
-    depth < MAX_ASSET_FOLDER_DEPTH && frontier.length > 0;
-    depth += 1
-  ) {
-    const next: string[] = [];
-    for (const folderId of frontier) {
-      let metadata = folderMetadataCache.get(folderId);
-      if (metadata === undefined) {
-        metadata = await readProviderResource(() =>
-          driveTransport.getFileMetadata(folderId),
-        );
-        folderMetadataCache.set(folderId, metadata);
-      }
-      if (
-        metadata.id !== folderId ||
-        metadata.mimeType !== 'application/vnd.google-apps.folder' ||
-        metadata.trashed === true
-      ) {
-        continue;
-      }
-      for (const parentId of metadata.parents ?? []) {
-        if (parentId === assetsFolderId) {
-          return true;
-        }
-        if (!visited.has(parentId)) {
-          visited.add(parentId);
-          next.push(parentId);
-        }
-      }
+  const queue: AssetFolderQueueEntry[] = parentIds.map((folderId) => ({
+    folderId,
+    depth: 0,
+  }));
+  let current = queue.shift();
+  while (current !== undefined) {
+    const metadata = await loadUsableAssetFolder(
+      driveTransport,
+      current.folderId,
+      folderMetadataCache,
+    );
+    if (
+      metadata !== null &&
+      current.depth < MAX_ASSET_FOLDER_DEPTH &&
+      enqueueParentFolders(
+        metadata,
+        assetsFolderId,
+        visited,
+        queue,
+        current.depth + 1,
+      )
+    ) {
+      return true;
     }
-    frontier = next;
+    current = queue.shift();
   }
   return false;
 }

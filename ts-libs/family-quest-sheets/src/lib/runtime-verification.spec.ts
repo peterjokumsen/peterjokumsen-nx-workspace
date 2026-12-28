@@ -430,7 +430,7 @@ describe('Family Quest runtime schema and digest verification', () => {
     );
   });
 
-  it('accepts enabled private assets in nested subfolders of the assets folder', async () => {
+  it('accepts enabled private assets in nested folders of the assets folder', async () => {
     const imagesFolderId = 'synthetic-images-folder';
     const charactersFolderId = 'synthetic-characters-folder';
     const drive = createDriveTransport();
