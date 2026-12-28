@@ -14,6 +14,10 @@
     "lint:actions": "node scripts/run-optional-tool.mjs actionlint $(git ls-files --cached --others --exclude-standard '.github/workflows/*.yml' '.github/workflows/*.yaml')",
     "lint:yaml": "node scripts/run-optional-tool.mjs yamllint --format standard -c .yamllint.yml $(git ls-files --cached --others --exclude-standard '*.yml' '*.yaml' | grep -v '^pnpm-lock.yaml$')",
     "lint:secrets": "node scripts/run-optional-tool.mjs gitleaks detect --redact --verbose --source .",
+    "lint:staged-secrets": "node scripts/check-staged-secrets.mjs",
+    "family-quest:setup:staging": "node scripts/family-quest-setup-staging.mjs",
+    "family-quest:check:staging": "node -r @swc-node/register ts-libs/family-quest-local-dev/src/cli/local-staging.ts --check",
+    "family-quest:dev:staging": "node scripts/family-quest-dev.mjs",
     "format": "nx format:write",
     "format:check": "nx format:check",
     "prep-commit": "nx format:write && nx affected --uncommitted -t lint test --parallel=5",
@@ -39,8 +43,8 @@
     "test:all": "nx run-many --target=test --all",
     "test:affected": "nx affected --target=test --base=origin/main",
     "test:uncommitted": "nx affected --target=test --uncommitted",
-    "test:family-quest-deploy": "node --test scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs",
-    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs"
+    "test:family-quest-deploy": "node --test scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs",
+    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs"
   },
   "packageManager": "pnpm@10.33.0",
   "private": true,

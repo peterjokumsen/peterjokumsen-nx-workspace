@@ -10,6 +10,7 @@ credentials, changes workflows or authorizes paid services.
 - [Domain contracts, transitions, authorization and error contract](domain-contracts.md)
 - [Identity, authorization and invitation API](identity-api.md)
 - [Google Sheets repository adapter and recovery design](sheets-repository.md)
+- [Operational runbook and local staging setup](operations-runbook.md)
 
 Related work: epic
 [#239](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/239),

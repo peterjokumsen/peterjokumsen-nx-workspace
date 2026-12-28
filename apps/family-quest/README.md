@@ -9,8 +9,15 @@ credentials or assets belong in this public repository.
 ## Local commands
 
 ```bash
-# serve the app locally
+# serve the synthetic mock app locally (credential-free default)
 pnpm exec nx serve family-quest
+
+# one-time staging-only local setup (prompts; writes gitignored .env.local + external trusted policy)
+pnpm family-quest:setup:staging
+# validate local staging configuration offline (no Google network call)
+pnpm family-quest:check:staging
+# start Angular + loopback staging backend together (loopback-only, read-only, no-store)
+pnpm family-quest:dev:staging
 
 # production build (includes the shell-only service worker)
 pnpm exec nx build family-quest
@@ -28,9 +35,35 @@ pnpm exec nx run-many -t test --projects=family-quest,family-quest-data-access,f
 pnpm exec nx run family-quest:e2e
 CI=true pnpm exec nx run family-quest:e2e
 
-# deployment gate/artifact dry-run checks
+# deployment gate/artifact dry-run checks and local dev tooling tests
 pnpm run test:family-quest-deploy
 ```
+
+## Staging-only local development (#314)
+
+Default development, production/staging static builds and CI remain synthetic
+and credential-free. The explicit `staging-local` Angular configuration swaps
+only the data source to the same-origin HTTP repository (`/api`) served through
+the dev proxy at `http://127.0.0.1:4200`; the backend runs on loopback and
+uses the real Google Sheets/Drive read adapters through the existing API
+composition root, runtime verifier and verified v2 repository. Local staging
+is read-only (no write serializer), loopback-only, non-cacheable and fails
+closed on missing, malformed, wrong-environment, production or untrusted
+configuration. Browser code never receives Google credentials or direct
+provider access.
+
+One-time setup stores the existing staging service-account JSON key outside
+the worktree with `0600` permissions, writes the explicitly gitignored
+backend-only `.env.local` (see `.env.local.example`) and an external trusted
+staging allowlist at `~/.config/family-quest/staging-trust.json`. Startup and
+configuration errors are actionable but redacted; `pnpm
+family-quest:dev:staging` prints the ready URL and stops both processes
+together on `Ctrl+C`/failure. If the staging workbook schema is still the
+legacy 17-tab layout it fails closed at runtime verification without
+migrating or fabricating data. See
+[`docs/family-quest/operations-runbook.md`](../../docs/family-quest/operations-runbook.md)
+for exact setup/start/stop, troubleshooting, offline-vs-live limits and
+owner-authorized staging smoke-test steps.
 
 ## Structure
 

@@ -7,11 +7,9 @@ import {
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { provideRouter } from '@angular/router';
 import { provideServiceWorker } from '@angular/service-worker';
-import {
-  FAMILY_QUEST_REPOSITORY,
-  SyntheticQuestRepository,
-} from '@peterjokumsen/family-quest/data-access';
+import { environment } from '../environments/environment';
 import { appRoutes } from './app.routes';
+import { createFamilyQuestDataSourceProvider } from './data-source.provider';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -23,9 +21,6 @@ export const appConfig: ApplicationConfig = {
       enabled: !isDevMode(),
       registrationStrategy: 'registerWhenStable:30000',
     }),
-    {
-      provide: FAMILY_QUEST_REPOSITORY,
-      useClass: SyntheticQuestRepository,
-    },
+    createFamilyQuestDataSourceProvider(environment.repositoryMode),
   ],
 };

@@ -1,0 +1,9 @@
+{
+  "environment": "staging",
+  "serviceAccountEmail": "replace-with-staging-service-account@replace-with-staging-project.iam.gserviceaccount.com",
+  "projectId": "replace-with-staging-project",
+  "spreadsheetIds": ["replace-with-staging-spreadsheet-id"],
+  "schemaAssetFileIds": ["replace-with-staging-schema-file-id"],
+  "schemaAssetFolderIds": ["replace-with-staging-schema-folder-id"],
+  "assetsFolderIds": ["replace-with-staging-assets-folder-id"]
+}

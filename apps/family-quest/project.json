@@ -48,6 +48,17 @@
           "extractLicenses": false,
           "sourceMap": true
         },
+        "staging-local": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "fileReplacements": [
+            {
+              "replace": "apps/family-quest/src/environments/environment.ts",
+              "with": "apps/family-quest/src/environments/environment.staging-local.ts"
+            }
+          ]
+        },
         "staging": {
           "budgets": [
             {
@@ -79,6 +90,15 @@
         },
         "development": {
           "buildTarget": "family-quest:build:development"
+        },
+        "staging-local": {
+          "buildTarget": "family-quest:build:staging-local",
+          "host": "127.0.0.1",
+          "port": 4200,
+          "proxyConfig": "apps/family-quest/proxy.staging-local.json",
+          "headers": {
+            "Cache-Control": "no-store"
+          }
         }
       }
     },

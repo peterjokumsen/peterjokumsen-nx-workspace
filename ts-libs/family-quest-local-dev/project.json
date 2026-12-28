@@ -1,0 +1,28 @@
+{
+  "name": "family-quest-local-dev",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "ts-libs/family-quest-local-dev/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/ts-libs/family-quest-local-dev",
+        "main": "ts-libs/family-quest-local-dev/src/index.ts",
+        "tsConfig": "ts-libs/family-quest-local-dev/tsconfig.lib.json",
+        "assets": ["ts-libs/family-quest-local-dev/*.md"]
+      }
+    },
+    "serve-local-staging": {
+      "executor": "nx:run-commands",
+      "continuous": true,
+      "cache": false,
+      "options": {
+        "cwd": "{workspaceRoot}",
+        "command": "node -r @swc-node/register ts-libs/family-quest-local-dev/src/cli/local-staging.ts"
+      }
+    }
+  }
+}
