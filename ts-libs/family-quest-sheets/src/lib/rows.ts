@@ -1,6 +1,8 @@
 import {
   DomainValidationError,
+  IDENTITY_PROVIDERS,
   assertEnum,
+  assertPositiveInteger,
   assertRecord,
   assertText,
   assertValidAssetMetadata,
@@ -11,21 +13,29 @@ import {
   assertValidQuest,
   assertValidQuestRevision,
   assertVerifiedIdentity,
+  parseIdempotencyKey,
+  parseIsoDate,
   parseIsoDateTime,
   type AssetMetadata,
   type Character,
+  type CharacterId,
   type Invitation,
+  type IsoDate,
   type IsoDateTime,
   type Member,
   type MemberId,
   type ProgressEvent,
   type Quest,
+  type QuestId,
   type QuestRevision,
+  type RevisionId,
   type VerifiedIdentity,
 } from '@peterjokumsen/family-quest/domain';
 import {
   FAMILY_QUEST_SHEET_HEADERS,
+  FAMILY_QUEST_V2_SHEET_HEADERS,
   type FamilyQuestSheetName,
+  type FamilyQuestV2SheetName,
 } from './schema';
 
 export function encodeEntityTable(
@@ -48,9 +58,208 @@ export function decodeEntityRows<T>(
     .map((row) => decode(row));
 }
 
+const MAX_SHEET_TEXT_LENGTH = 50000;
+const MAX_SHEET_JSON_LENGTH = 100000;
+const V2_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+function normalizeV2Row(
+  sheet: FamilyQuestV2SheetName,
+  row: readonly string[],
+): string[] {
+  const width = FAMILY_QUEST_V2_SHEET_HEADERS[sheet].length;
+  if (row.length > width) {
+    throw new DomainValidationError(
+      `Family Quest v2 sheet ${sheet} row has too many columns.`,
+      { field: `${sheet}.row` },
+    );
+  }
+  for (const cell of row) {
+    if (typeof cell !== 'string') {
+      throw new DomainValidationError(
+        `Family Quest v2 sheet ${sheet} cells must be strings.`,
+        { field: `${sheet}.row` },
+      );
+    }
+  }
+  return [...row, ...new Array<string>(width - row.length).fill('')];
+}
+
+export function parseV2Id<T extends string>(
+  value: unknown,
+  prefix: string,
+  field: string,
+): T {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 80) {
+    throw new DomainValidationError(
+      `${field} must be between 1 and 80 characters.`,
+      { field },
+    );
+  }
+  if (
+    !V2_ID_PATTERN.test(value) ||
+    !value.startsWith(`${prefix}-`) ||
+    value.slice(prefix.length + 1).length === 0
+  ) {
+    throw new DomainValidationError(
+      `${field} must be a ${prefix}-* stable lowercase identifier.`,
+      { field },
+    );
+  }
+  return value as T;
+}
+
+export function parseV2OptionalId<T extends string>(
+  value: string,
+  prefix: string,
+  field: string,
+): T | undefined {
+  return value === '' ? undefined : parseV2Id<T>(value, prefix, field);
+}
+
+export function parseV2RequiredText(
+  value: unknown,
+  field: string,
+  maxLength = MAX_SHEET_TEXT_LENGTH,
+): string {
+  return assertText(value, field, 1, maxLength);
+}
+
+export function parseV2OptionalText(
+  value: string,
+  field: string,
+  maxLength = MAX_SHEET_TEXT_LENGTH,
+): string | undefined {
+  return value === '' ? undefined : assertText(value, field, 1, maxLength);
+}
+
+export function parseV2Boolean(value: string, field: string): boolean {
+  if (value === 'true') {
+    return true;
+  }
+  if (value === 'false') {
+    return false;
+  }
+  throw new DomainValidationError(`${field} must be 'true' or 'false'.`, {
+    field,
+  });
+}
+
+export function parseV2Integer(
+  value: string,
+  field: string,
+  minimum: number,
+): number {
+  if (!/^(?:0|[1-9]\d*)$/.test(value)) {
+    throw new DomainValidationError(
+      `${field} must be a canonical non-negative integer.`,
+      { field },
+    );
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < minimum) {
+    throw new DomainValidationError(
+      `${field} must be an integer >= ${minimum}.`,
+      { field },
+    );
+  }
+  return parsed;
+}
+
+export function parseV2OptionalInteger(
+  value: string,
+  field: string,
+  minimum: number,
+): number | undefined {
+  return value === '' ? undefined : parseV2Integer(value, field, minimum);
+}
+
+export function parseV2Date(value: string, field: string): IsoDate {
+  return parseIsoDate(value, field);
+}
+
+export function parseV2OptionalDate(
+  value: string,
+  field: string,
+): IsoDate | undefined {
+  return value === '' ? undefined : parseIsoDate(value, field);
+}
+
+export function parseV2DateTime(value: string, field: string): IsoDateTime {
+  return parseIsoDateTime(value, field);
+}
+
+export function parseV2OptionalDateTime(
+  value: string,
+  field: string,
+): IsoDateTime | undefined {
+  return value === '' ? undefined : parseIsoDateTime(value, field);
+}
+
+export function parseV2Json(value: string, field: string): unknown {
+  if (value.length > MAX_SHEET_JSON_LENGTH) {
+    throw new DomainValidationError(`${field} is too large.`, { field });
+  }
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    throw new DomainValidationError(`${field} must contain valid JSON.`, {
+      field,
+    });
+  }
+}
+
+export function parseV2JsonObjectOrNull(
+  value: string,
+  field: string,
+): Record<string, unknown> | null {
+  if (value === '') {
+    return null;
+  }
+  const parsed = parseV2Json(value, field);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new DomainValidationError(`${field} must be a JSON object or null.`, {
+      field,
+    });
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export function parseV2JsonObject(
+  value: string,
+  field: string,
+): Record<string, unknown> {
+  const parsed = parseV2Json(value, field);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new DomainValidationError(`${field} must be a JSON object.`, {
+      field,
+    });
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export function parseV2JsonArray(value: string, field: string): unknown[] {
+  if (value === '') {
+    throw new DomainValidationError(`${field} must be a JSON array.`, {
+      field,
+    });
+  }
+  const parsed = parseV2Json(value, field);
+  if (!Array.isArray(parsed)) {
+    throw new DomainValidationError(`${field} must be a JSON array.`, {
+      field,
+    });
+  }
+  return parsed;
+}
+
+function encodeV2Json(value: unknown): string {
+  return value === null || value === undefined ? '' : JSON.stringify(value);
+}
+
 export interface StoredMember {
   readonly member: Member;
   readonly identity: VerifiedIdentity;
+  readonly identityProviderSubject?: string;
 }
 
 export function encodeMemberRow(value: StoredMember): string[] {
@@ -80,6 +289,70 @@ export function decodeMemberRow(row: readonly string[]): StoredMember {
   return { member, identity };
 }
 
+export function encodeMemberRowV2(value: StoredMember): string[] {
+  const member = assertValidMember(value.member);
+  const identity = assertVerifiedIdentity(value.identity);
+  if (
+    member.identityProvider !== undefined &&
+    (member.identityProvider !== identity.provider ||
+      member.identitySubject !== identity.subject)
+  ) {
+    throw new DomainValidationError(
+      'member identity fields must match the verified identity binding.',
+      { field: 'member.identityProvider' },
+    );
+  }
+  const legacy =
+    value.identityProviderSubject === undefined
+      ? ''
+      : parseV2RequiredText(
+          value.identityProviderSubject,
+          'member.identityProviderSubject',
+          400,
+        );
+  return [
+    member.id,
+    legacy,
+    member.displayName,
+    member.role,
+    member.status,
+    member.createdAt,
+    member.updatedAt ?? '',
+    identity.provider,
+    identity.subject,
+  ];
+}
+
+export function decodeMemberRowV2(row: readonly string[]): StoredMember {
+  const r = normalizeV2Row('Members', row);
+  const legacy = parseV2OptionalText(
+    r[1],
+    'member.identityProviderSubject',
+    400,
+  );
+  const identity = assertVerifiedIdentity({
+    provider: assertEnum(r[7], IDENTITY_PROVIDERS, 'member.identityProvider'),
+    subject: parseV2RequiredText(r[8], 'member.identitySubject', 160),
+  });
+  const member = assertValidMember({
+    id: parseV2Id<MemberId>(r[0], 'member', 'member.id'),
+    displayName: parseV2RequiredText(r[2], 'member.displayName', 80),
+    role: r[3],
+    status: r[4],
+    createdAt: parseV2DateTime(r[5], 'member.createdAt'),
+    ...(r[6] === ''
+      ? {}
+      : { updatedAt: parseV2DateTime(r[6], 'member.updatedAt') }),
+    identityProvider: identity.provider,
+    identitySubject: identity.subject,
+  });
+  return {
+    member,
+    identity,
+    ...(legacy === undefined ? {} : { identityProviderSubject: legacy }),
+  };
+}
+
 export function encodeCharacterRow(character: Character): string[] {
   return [
     character.id,
@@ -95,6 +368,376 @@ export function decodeCharacterRow(row: readonly string[]): Character {
     memberId: row[1] === '' ? null : (row[1] as MemberId),
     name: row[2],
     title: row[3],
+  });
+}
+
+export function encodeCharacterRowV2(character: Character): string[] {
+  const validated = assertValidCharacter(character);
+  if (validated.revision === undefined) {
+    throw new DomainValidationError(
+      'character.revision is required for a v2 row.',
+      { field: 'character.revision' },
+    );
+  }
+  return [
+    validated.id,
+    validated.name,
+    validated.title,
+    validated.characterClass ?? '',
+    validated.summary ?? '',
+    validated.signatureAbility ?? '',
+    validated.equipment ?? '',
+    validated.comicWeakness ?? '',
+    validated.visualContinuity ?? '',
+    validated.personalQuest ?? '',
+    validated.canonStatus ?? '',
+    String(assertPositiveInteger(validated.revision, 'character.revision')),
+    validated.updatedAt ?? '',
+    validated.sourceBlockId ?? '',
+    validated.memberId ?? '',
+  ];
+}
+
+export function decodeCharacterRowV2(row: readonly string[]): Character {
+  const r = normalizeV2Row('Characters', row);
+  const memberId = parseV2OptionalId<MemberId>(
+    r[14],
+    'member',
+    'character.memberId',
+  );
+  return assertValidCharacter({
+    id: parseV2Id<CharacterId>(r[0], 'character', 'character.id'),
+    memberId: memberId ?? null,
+    name: parseV2RequiredText(r[1], 'character.name', 80),
+    title: parseV2RequiredText(r[2], 'character.title', 80),
+    ...(r[3] === ''
+      ? {}
+      : { characterClass: parseV2RequiredText(r[3], 'character.class') }),
+    ...(r[4] === ''
+      ? {}
+      : { summary: parseV2RequiredText(r[4], 'character.summary') }),
+    ...(r[5] === ''
+      ? {}
+      : {
+          signatureAbility: parseV2RequiredText(
+            r[5],
+            'character.signatureAbility',
+          ),
+        }),
+    ...(r[6] === ''
+      ? {}
+      : { equipment: parseV2RequiredText(r[6], 'character.equipment') }),
+    ...(r[7] === ''
+      ? {}
+      : {
+          comicWeakness: parseV2RequiredText(r[7], 'character.comicWeakness'),
+        }),
+    ...(r[8] === ''
+      ? {}
+      : {
+          visualContinuity: parseV2RequiredText(
+            r[8],
+            'character.visualContinuity',
+          ),
+        }),
+    ...(r[9] === ''
+      ? {}
+      : {
+          personalQuest: parseV2RequiredText(r[9], 'character.personalQuest'),
+        }),
+    ...(r[10] === ''
+      ? {}
+      : { canonStatus: parseV2RequiredText(r[10], 'character.canonStatus') }),
+    revision: parseV2Integer(r[11], 'character.revision', 1),
+    ...(r[12] === ''
+      ? {}
+      : { updatedAt: parseV2DateTime(r[12], 'character.updatedAt') }),
+    ...(r[13] === ''
+      ? {}
+      : {
+          sourceBlockId: parseV2RequiredText(r[13], 'character.sourceBlockId'),
+        }),
+  });
+}
+
+export function encodeQuestRowV2(quest: Quest): string[] {
+  const validated = assertValidQuest(quest);
+  return [
+    validated.id,
+    validated.title,
+    validated.objective ?? '',
+    validated.description,
+    validated.dueDate ?? '',
+    validated.status,
+    validated.reward ?? '',
+    validated.completedDate ?? '',
+    validated.completedByMemberId ?? '',
+    String(assertPositiveInteger(validated.revision, 'quest.revision')),
+    validated.updatedAt,
+    validated.sourceBlockId ?? '',
+    validated.sourceNote ?? '',
+    validated.createdAt,
+    validated.createdByMemberId,
+    encodeV2Json(validated.completion),
+    JSON.stringify(validated.completionHistory),
+    encodeV2Json(validated.dispute),
+    encodeV2Json(validated.disputeResolution),
+  ];
+}
+
+export function decodeQuestRowV2(row: readonly string[]): Quest {
+  const r = normalizeV2Row('Quests', row);
+  const completion = parseV2JsonObjectOrNull(r[15], 'quest.completion');
+  const completionHistory = parseV2JsonArray(r[16], 'quest.completionHistory');
+  const dispute = parseV2JsonObjectOrNull(r[17], 'quest.dispute');
+  const disputeResolution = parseV2JsonObjectOrNull(
+    r[18],
+    'quest.disputeResolution',
+  );
+  return assertValidQuest({
+    id: parseV2Id<QuestId>(r[0], 'quest', 'quest.id'),
+    title: parseV2RequiredText(r[1], 'quest.title', 120),
+    ...(r[2] === ''
+      ? {}
+      : { objective: parseV2RequiredText(r[2], 'quest.objective', 2000) }),
+    description: parseV2RequiredText(r[3], 'quest.description', 2000),
+    ...(r[4] === '' ? {} : { dueDate: parseV2Date(r[4], 'quest.dueDate') }),
+    status: r[5],
+    ...(r[6] === ''
+      ? {}
+      : { reward: parseV2RequiredText(r[6], 'quest.reward', 2000) }),
+    ...(r[7] === ''
+      ? {}
+      : { completedDate: parseV2Date(r[7], 'quest.completedDate') }),
+    ...(r[8] === ''
+      ? {}
+      : {
+          completedByMemberId: parseV2Id<MemberId>(
+            r[8],
+            'member',
+            'quest.completedByMemberId',
+          ),
+        }),
+    revision: parseV2Integer(r[9], 'quest.revision', 1),
+    updatedAt: parseV2DateTime(r[10], 'quest.updatedAt'),
+    ...(r[11] === ''
+      ? {}
+      : {
+          sourceBlockId: parseV2RequiredText(r[11], 'quest.sourceBlockId', 200),
+        }),
+    ...(r[12] === ''
+      ? {}
+      : { sourceNote: parseV2RequiredText(r[12], 'quest.sourceNote', 2000) }),
+    createdAt: parseV2DateTime(r[13], 'quest.createdAt'),
+    createdByMemberId: parseV2Id<MemberId>(
+      r[14],
+      'member',
+      'quest.createdByMemberId',
+    ),
+    completion,
+    completionHistory,
+    dispute,
+    disputeResolution,
+  });
+}
+
+export interface RevisionRecordV2 {
+  readonly id: RevisionId;
+  readonly entityType: string;
+  readonly entityId: string;
+  readonly actorId: MemberId;
+  readonly occurredAt: IsoDateTime;
+  readonly operation: string;
+  readonly previousVersion?: number;
+  readonly newVersion: number;
+  readonly reason?: string;
+  readonly idempotencyKey?: string;
+  readonly schemaVersion?: number;
+  readonly snapshot: Record<string, unknown> | null;
+  readonly previousSnapshot: Record<string, unknown> | null;
+}
+
+function encodeV2Snapshot(
+  value: Record<string, unknown> | null,
+  field: string,
+): string {
+  if (value === null) {
+    return '';
+  }
+  const parsed = parseV2JsonObject(JSON.stringify(value), field);
+  return JSON.stringify(parsed);
+}
+
+export function encodeRevisionRowV2(record: RevisionRecordV2): string[] {
+  const id = parseV2Id<RevisionId>(record.id, 'revision', 'revision.id');
+  const entityType = parseV2RequiredText(
+    record.entityType,
+    'revision.entityType',
+    200,
+  );
+  const entityId = parseV2RequiredText(
+    record.entityId,
+    'revision.entityId',
+    200,
+  );
+  const actorId = parseV2Id<MemberId>(
+    record.actorId,
+    'member',
+    'revision.actorId',
+  );
+  const occurredAt = parseV2DateTime(record.occurredAt, 'revision.occurredAt');
+  const operation = parseV2RequiredText(
+    record.operation,
+    'revision.operation',
+    200,
+  );
+  const previousVersion =
+    record.previousVersion === undefined
+      ? ''
+      : String(
+          parseV2Integer(
+            String(record.previousVersion),
+            'revision.previousVersion',
+            0,
+          ),
+        );
+  const newVersion = parseV2Integer(
+    String(record.newVersion),
+    'revision.newVersion',
+    1,
+  );
+  const reason =
+    record.reason === undefined
+      ? ''
+      : parseV2RequiredText(record.reason, 'revision.reason', 1000);
+  const idempotencyKey =
+    record.idempotencyKey === undefined
+      ? ''
+      : String(parseIdempotencyKey(record.idempotencyKey));
+  const schemaVersion =
+    record.schemaVersion === undefined
+      ? ''
+      : String(
+          parseV2Integer(
+            String(record.schemaVersion),
+            'revision.schemaVersion',
+            1,
+          ),
+        );
+  return [
+    id,
+    entityType,
+    entityId,
+    actorId,
+    occurredAt,
+    operation,
+    previousVersion,
+    String(newVersion),
+    reason,
+    idempotencyKey,
+    schemaVersion,
+    encodeV2Snapshot(record.snapshot, 'revision.snapshot'),
+    encodeV2Snapshot(record.previousSnapshot, 'revision.previousSnapshot'),
+  ];
+}
+
+export function decodeRevisionRowV2(row: readonly string[]): RevisionRecordV2 {
+  const r = normalizeV2Row('Revisions', row);
+  const reason = parseV2OptionalText(r[8], 'revision.reason', 1000);
+  const idempotencyKey =
+    r[9] === '' ? undefined : String(parseIdempotencyKey(r[9]));
+  const schemaVersion = parseV2OptionalInteger(
+    r[10],
+    'revision.schemaVersion',
+    1,
+  );
+  const previousVersion = parseV2OptionalInteger(
+    r[6],
+    'revision.previousVersion',
+    0,
+  );
+  return {
+    id: parseV2Id<RevisionId>(r[0], 'revision', 'revision.id'),
+    entityType: parseV2RequiredText(r[1], 'revision.entityType', 200),
+    entityId: parseV2RequiredText(r[2], 'revision.entityId', 200),
+    actorId: parseV2Id<MemberId>(r[3], 'member', 'revision.actorId'),
+    occurredAt: parseV2DateTime(r[4], 'revision.occurredAt'),
+    operation: parseV2RequiredText(r[5], 'revision.operation', 200),
+    ...(previousVersion === undefined ? {} : { previousVersion }),
+    newVersion: parseV2Integer(r[7], 'revision.newVersion', 1),
+    ...(reason === undefined ? {} : { reason }),
+    ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+    ...(schemaVersion === undefined ? {} : { schemaVersion }),
+    snapshot: parseV2JsonObjectOrNull(r[11], 'revision.snapshot'),
+    previousSnapshot: parseV2JsonObjectOrNull(
+      r[12],
+      'revision.previousSnapshot',
+    ),
+  };
+}
+
+export function encodeQuestRevisionRowV2(revision: QuestRevision): string[] {
+  const validated = assertValidQuestRevision(revision);
+  return encodeRevisionRowV2({
+    id: validated.id,
+    entityType: 'quest',
+    entityId: validated.questId,
+    actorId: validated.actorMemberId,
+    occurredAt: validated.recordedAt,
+    operation: validated.action,
+    newVersion: validated.revision,
+    ...(validated.reason === undefined ? {} : { reason: validated.reason }),
+    ...(validated.idempotencyKey === undefined
+      ? {}
+      : { idempotencyKey: validated.idempotencyKey }),
+    schemaVersion: validated.schemaVersion,
+    snapshot: validated.snapshot as unknown as Record<string, unknown>,
+    previousSnapshot:
+      (validated.previousSnapshot as unknown as Record<
+        string,
+        unknown
+      > | null) ?? null,
+  });
+}
+
+export function decodeQuestRevisionRowV2(
+  row: readonly string[],
+): QuestRevision {
+  const record = decodeRevisionRowV2(row);
+  if (record.entityType !== 'quest') {
+    throw new DomainValidationError(
+      'revision.entityType must be quest for a QuestRevision.',
+      { field: 'revision.entityType' },
+    );
+  }
+  if (record.schemaVersion === undefined) {
+    throw new DomainValidationError(
+      'revision.schemaVersion is required for a quest revision.',
+      { field: 'revision.schemaVersion' },
+    );
+  }
+  if (record.snapshot === null) {
+    throw new DomainValidationError(
+      'revision.snapshot is required for a quest revision.',
+      { field: 'revision.snapshot' },
+    );
+  }
+  return assertValidQuestRevision({
+    id: record.id,
+    schemaVersion: record.schemaVersion,
+    questId: record.entityId,
+    revision: record.newVersion,
+    action: record.operation,
+    actorMemberId: record.actorId,
+    recordedAt: record.occurredAt,
+    snapshot: record.snapshot,
+    ...(record.reason === undefined ? {} : { reason: record.reason }),
+    ...(record.previousSnapshot === null
+      ? {}
+      : { previousSnapshot: record.previousSnapshot }),
+    ...(record.idempotencyKey === undefined
+      ? {}
+      : { idempotencyKey: record.idempotencyKey }),
   });
 }
 
