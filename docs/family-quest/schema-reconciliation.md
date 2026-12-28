@@ -154,7 +154,9 @@ to force validation to pass.
 
 ## Manual request-processing procedure for ChatGPT
 
-Process `Requests` rows in order (oldest `requestedAt` first), one at a time:
+Process `Requests` rows in order (oldest `requestedAt` first), one at a time.
+ChatGPT is the only processor; no application-side processor or automated
+worker exists.
 
 1. Select a `pending` request; verify `requesterId` is an active member and the
    type is in the supported allowlist. Do not rely on client-supplied roles.
@@ -170,20 +172,48 @@ Process `Requests` rows in order (oldest `requestedAt` first), one at a time:
      and linked character title when provided;
    - stale, invalid-transition, missing-target and unsupported requests fail
      with a clear safe `errorSummary` and no canonical changes.
-3. For valid requests, apply the change once in canonical tabs:
-   - update authoritative rows (`Quests` or `Characters`/`Members`) with the
-     next revision and current timestamp;
-   - append matching `Revisions` rows (with `schemaVersion=3` and full snapshot
-     for new quest revisions) and `QuestProgress` history rows for quest
+3. Prepare every write for the request before sending anything. A valid
+   request is applied as **one atomic Sheets `spreadsheets.values:batchUpdate`
+   call** containing all of:
+   - the updated canonical row(s) in `Quests`, `Characters` or `Members` with
+     the next revision and processing timestamp;
+   - the matching `Revisions` row(s) (with `schemaVersion=3` and full snapshot
+     for new quest revisions) and `QuestProgress` history row(s) for quest
      actions;
-   - create a stable new quest ID for `quest.create`; do not rewrite old rows
-     or snapshots.
-4. Verify readback of the changed rows and relationships.
-5. Mark the request `completed` with `processorId`, `processedAt`,
-   `resultReferences`, incremented `revision`, `updatedAt`, and a blank
-   `errorSummary`; on failure mark `failed` with safe `errorSummary`,
-   `processorId`, `processedAt`, `updatedAt` and incremented `revision`.
-6. Never reprocess an already `completed` or `failed` row. After processing,
-   the app refreshes canonical content and the pending indicator clears; if
-   canonical content does not reflect the change, do not mark the request
-   completed.
+   - the same-request `Requests` row update marking it `completed` with
+     `processorId`, `processedAt`, `resultReferences`, incremented `revision`,
+     `updatedAt`, and blank `errorSummary`.
+     A stable new quest ID is created for `quest.create`; old rows/snapshots are
+     never rewritten. For a failure/unsupported request, the single atomic batch
+     contains only the `Requests` row update to `failed` with safe
+     `errorSummary`, `processorId`, `processedAt`, `updatedAt` and incremented
+     `revision`; no canonical content or history rows are included.
+4. Verify readback after the batch response: read back every changed canonical
+   row, `Revisions`/`QuestProgress` row and the `Requests` row, and validate
+   relationships and expected values/revisions. Only readback-confirmed
+   completion counts as applied.
+5. **Ambiguous failure recovery:** if the batch request times out, returns a
+   transport/5xx error, or otherwise has an uncertain outcome, do not blindly
+   resubmit content changes:
+   - Read back the affected canonical row(s), history row(s) and the `Requests`
+     row first.
+   - If all intended content/history updates and the `completed`/`failed`
+     request update are present and valid, the atomic batch was applied; accept
+     readback and do not write anything again.
+   - If none of the intended changes are present and the request row is still
+     unchanged `pending` (with the target revision unchanged), the batch did
+     not apply. Recheck validation and retry the same prepared atomic batch.
+   - If readback shows a partial or inconsistent state (for example content
+     changed without matching history/request completion, or completion without
+     the expected content/history), do not apply the content changes or append
+     history again. Halt that request for owner-safe reconciliation; never
+     compute a second revision or duplicate records.
+6. Retrying a request must never apply it twice. Before preparing a batch,
+   never process a request already marked `completed` or `failed`. For a
+   `pending` request, if readback shows its intended content/history changes
+   are already present, verify they match the prepared outcome exactly and only
+   complete the missing `Requests` status if needed; do not re-apply content or
+   append duplicate history. A failed/completed request is never reprocessed.
+   After processing, the app refreshes canonical content and the pending
+   indicator clears; if canonical readback does not reflect the change, do not
+   mark the request completed.

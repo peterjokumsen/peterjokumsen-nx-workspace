@@ -113,23 +113,35 @@ Supported request types and payloads:
 Lifecycle:
 
 1. The app validates the authenticated actor, supported action, target pattern
-   and bounded payload. For a new request it appends exactly one `pending` row
-   to `Requests`; it never updates canonical content tabs.
+   and bounded payload. For a new request it appends one `pending` row to
+   `Requests` using Google Sheets' native `values.append` operation with a
+   deterministic request ID/idempotency key and post-append duplicate/readback
+   reconciliation; simultaneous submissions cannot overwrite each other and it
+   never updates canonical content tabs.
 2. Duplicate submission with the same actor and idempotency key returns the
-   existing request (no second row). Reusing the key for a different
+   existing request (no second row). Concurrent identical submissions rely on
+   native append plus deterministic request IDs and post-append readback
+   reconciliation, collapsing duplicate rows to the earliest record; ambiguous
+   append failures are reconciled by request-ID readback before retry so a
+   retry does not create another row. Reusing the key for a different
    type/target/version/payload fails with `409 idempotency-conflict`.
 3. The UI shows pending/processing/failed status on the affected entity and in
    the request inbox until canonical data is refreshed after processing.
    Submission success means submitted, not applied.
 4. ChatGPT manually processes pending rows in order: verify the requester and
-   current canonical state, validate target revision/state, apply the change
-   once to canonical rows/progress/revisions/history, verify readback, then set
-   `status=completed`, `processorId`, `processedAt`, `resultReferences`,
-   `errorSummary` blank, `updatedAt` and incremented `revision`.
+   current canonical state, validate target revision/state, then apply
+   canonical rows/progress/revisions/history and the `Requests` completion row
+   update (`processorId`, `processedAt`, `resultReferences`, blank
+   `errorSummary`, incremented `revision`, `updatedAt`) in one atomic Sheets
+   `values:batchUpdate` call. Read back all changed ranges and validate before
+   accepting completion; recover ambiguous failures by readback without
+   reapplying changes (see
+   [`schema-reconciliation.md`](schema-reconciliation.md#manual-request-processing-procedure-for-chatgpt)).
 5. Stale targets, invalid transitions, unsupported request types and historical
    reverts without snapshots are not applied; ChatGPT records `status=failed`
-   with a safe `errorSummary`, timestamp and processor, leaving canonical
-   content unchanged. A failed or completed request is never applied twice.
+   with a safe `errorSummary`, timestamp and processor in a single request-row
+   update batch, leaving canonical content unchanged. A failed or completed
+   request is never applied twice.
 6. New requests always start `pending`; `processing`/`completed`/`failed`/
    `cancelled` are processor-controlled states. No lease/worker orchestration
    is required for the manual MVP.
