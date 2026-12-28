@@ -2,7 +2,6 @@ import type {
   Character,
   Quest as DomainQuest,
   Member,
-  RequestStatus,
 } from '@peterjokumsen/family-quest/domain';
 import {
   mapGuildProfiles,
@@ -102,10 +101,7 @@ function validateRequest(body: unknown): RequestSummary {
   ) {
     throw new TypeError('Family Quest API returned an invalid request.');
   }
-  return {
-    ...request,
-    status: request.status as RequestStatus,
-  };
+  return request;
 }
 
 function validateRevisions(body: unknown): readonly RevisionSummary[] {
