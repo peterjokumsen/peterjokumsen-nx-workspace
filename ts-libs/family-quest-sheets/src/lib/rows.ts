@@ -1,4 +1,5 @@
 import {
+  ASSET_STORAGE_PROVIDERS,
   DomainValidationError,
   IDENTITY_PROVIDERS,
   PROGRESS_EVENT_TYPES,
@@ -10,6 +11,7 @@ import {
   assertText,
   assertValidAssetMetadata,
   assertValidCharacter,
+  assertValidEditorialRequest,
   assertValidInvitation,
   assertValidMember,
   assertValidProgressEvent,
@@ -22,12 +24,15 @@ import {
   type Ability,
   type Adventure,
   type AssetMetadata,
+  type AssetStorageProvider,
   type Campaign,
   type Character,
   type CharacterId,
+  type EditorialRequest,
   type GuideBlock,
   type InventoryItem,
   type Invitation,
+  type InvitationId,
   type IsoDate,
   type IsoDateTime,
   type Location,
@@ -988,7 +993,7 @@ export function decodeQuestRevisionRow(row: readonly string[]): QuestRevision {
 export function encodeInvitationRow(invitation: Invitation): string[] {
   return [
     invitation.id,
-    invitation.recipientLabel,
+    invitation.recipientLabel ?? '',
     invitation.recipientIdentityProvider,
     invitation.recipientIdentitySubject,
     invitation.role,
@@ -1451,61 +1456,444 @@ export function decodeGuideBlockRowV2(row: readonly string[]): GuideBlock {
   };
 }
 
-export function encodeMetaRowV2(key: string, value: string): string[] {
-  return [key, value];
+function assertInvitationLifecycle(invitation: Invitation): void {
+  if (
+    invitation.status === 'accepted' &&
+    (invitation.acceptedByMemberId === undefined ||
+      invitation.claimedAt === undefined)
+  ) {
+    throw new DomainValidationError(
+      'Accepted invitations require acceptedByMemberId and claimedAt.',
+      { field: 'invitation.claimedAt' },
+    );
+  }
+  if (invitation.status === 'revoked' && invitation.revokedAt === undefined) {
+    throw new DomainValidationError('Revoked invitations require revokedAt.', {
+      field: 'invitation.revokedAt',
+    });
+  }
 }
 
-export function decodeMetaRowV2(row: readonly string[]): {
-  key: string;
-  value: string;
-} {
-  return { key: row[0], value: row[1] };
-}
-
-export function encodeMutationJournalRowV2(entry: {
-  requestKey: string;
-  actorKey: string;
-  idempotencyKey: string;
-  operation: string;
-  fingerprint: string;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  result: string;
-}): string[] {
+export function encodeInvitationRowV2(invitation: Invitation): string[] {
+  const validated = assertValidInvitation(invitation);
+  assertInvitationLifecycle(validated);
   return [
-    entry.requestKey,
-    entry.actorKey,
-    entry.idempotencyKey,
-    entry.operation,
-    entry.fingerprint,
-    entry.status,
-    entry.createdAt,
-    entry.updatedAt,
-    entry.result,
+    parseV2Id<InvitationId>(validated.id, 'invitation', 'invitation.id'),
+    encodeV2OptionalText(
+      validated.recipientLabel,
+      'invitation.recipientReference',
+      80,
+    ),
+    parseV2RequiredText(validated.tokenHash, 'invitation.tokenHash', 64),
+    validated.role,
+    parseV2DateTime(validated.expiresAt, 'invitation.expiresAt'),
+    validated.status,
+    parseV2Id<MemberId>(
+      validated.issuedByMemberId,
+      'member',
+      'invitation.issuerId',
+    ),
+    validated.acceptedByMemberId === undefined
+      ? ''
+      : parseV2Id<MemberId>(
+          validated.acceptedByMemberId,
+          'member',
+          'invitation.claimedBy',
+        ),
+    parseV2DateTime(validated.issuedAt, 'invitation.createdAt'),
+    encodeV2OptionalDateTime(validated.claimedAt, 'invitation.claimedAt'),
+    validated.recipientIdentityProvider,
+    parseV2RequiredText(
+      validated.recipientIdentitySubject,
+      'invitation.recipientIdentitySubject',
+      160,
+    ),
+    encodeV2OptionalDateTime(validated.revokedAt, 'invitation.revokedAt'),
   ];
 }
 
-export function decodeMutationJournalRowV2(row: readonly string[]): {
-  requestKey: string;
-  actorKey: string;
-  idempotencyKey: string;
-  operation: string;
-  fingerprint: string;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  result: string;
-} {
+export function decodeInvitationRowV2(row: readonly string[]): Invitation {
+  const r = normalizeV2Row('Invitations', row);
+  const recipientLabel = parseV2OptionalText(
+    r[1],
+    'invitation.recipientReference',
+    80,
+  );
+  const claimedBy = parseV2OptionalId<MemberId>(
+    r[7],
+    'member',
+    'invitation.claimedBy',
+  );
+  const claimedAt = parseV2OptionalDateTime(r[9], 'invitation.claimedAt');
+  const revokedAt = parseV2OptionalDateTime(r[12], 'invitation.revokedAt');
+  const invitation = assertValidInvitation({
+    id: parseV2Id<InvitationId>(r[0], 'invitation', 'invitation.id'),
+    ...(recipientLabel === undefined ? {} : { recipientLabel }),
+    tokenHash: parseV2RequiredText(r[2], 'invitation.tokenHash', 64),
+    role: r[3],
+    expiresAt: parseV2DateTime(r[4], 'invitation.expiresAt'),
+    status: r[5],
+    issuedByMemberId: parseV2Id<MemberId>(
+      r[6],
+      'member',
+      'invitation.issuerId',
+    ),
+    ...(claimedBy === undefined ? {} : { acceptedByMemberId: claimedBy }),
+    issuedAt: parseV2DateTime(r[8], 'invitation.createdAt'),
+    ...(claimedAt === undefined ? {} : { claimedAt }),
+    recipientIdentityProvider: r[10],
+    recipientIdentitySubject: parseV2RequiredText(
+      r[11],
+      'invitation.recipientIdentitySubject',
+      160,
+    ),
+    ...(revokedAt === undefined ? {} : { revokedAt }),
+  });
+  assertInvitationLifecycle(invitation);
+  return invitation;
+}
+
+export const ASSET_PURPOSES = [
+  'avatar',
+  'cover',
+  'comic',
+  'background',
+] as const;
+export const ASSET_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
+export const ASSET_THEMES = ['light', 'dark', 'any'] as const;
+export const ASSET_VISIBILITIES = ['private'] as const;
+export const ASSET_KINDS = ['image'] as const;
+
+export interface AssetRecordV2 {
+  readonly id: string;
+  readonly entityType?: string;
+  readonly entityId?: string;
+  readonly screen?: string;
+  readonly purpose: (typeof ASSET_PURPOSES)[number];
+  readonly style: (typeof ASSET_STYLES)[number];
+  readonly theme: (typeof ASSET_THEMES)[number];
+  readonly driveFileId?: string;
+  readonly version: number;
+  readonly altText?: string;
+  readonly sortOrder: number;
+  readonly enabled: boolean;
+  readonly fileName?: string;
+  readonly folder?: string;
+  readonly sourceBlockId?: string;
+  readonly sourceReference?: string;
+  readonly sha256?: string;
+  readonly ownerMemberId?: MemberId;
+  readonly kind?: (typeof ASSET_KINDS)[number];
+  readonly mediaType?: string;
+  readonly byteSize?: number;
+  readonly storageProvider?: AssetStorageProvider;
+  readonly visibility?: (typeof ASSET_VISIBILITIES)[number];
+  readonly createdAt?: IsoDateTime;
+}
+
+const SHA256_HEX_PATTERN = /^[a-fA-F0-9]{64}$/;
+
+function assertOptionalSha256(
+  value: string | undefined,
+  field: string,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!SHA256_HEX_PATTERN.test(value)) {
+    throw new DomainValidationError(
+      `${field} must be a 64-character SHA-256 hex digest.`,
+      { field },
+    );
+  }
+  return value;
+}
+
+export function encodeAssetRowV2(asset: AssetRecordV2): string[] {
+  const sha256 = assertOptionalSha256(asset.sha256, 'asset.sha256');
+  return [
+    parseV2Id(asset.id, 'asset', 'asset.id'),
+    encodeV2OptionalText(asset.entityType, 'asset.entityType', 200),
+    encodeV2OptionalText(asset.entityId, 'asset.entityId', 200),
+    encodeV2OptionalText(asset.screen, 'asset.screen', 200),
+    assertEnum(asset.purpose, ASSET_PURPOSES, 'asset.purpose'),
+    assertEnum(asset.style, ASSET_STYLES, 'asset.style'),
+    assertEnum(asset.theme, ASSET_THEMES, 'asset.theme'),
+    encodeV2OptionalText(asset.driveFileId, 'asset.driveFileId', 400),
+    encodeV2Integer(asset.version, 'asset.version', 1),
+    encodeV2OptionalText(asset.altText, 'asset.altText'),
+    encodeV2Integer(asset.sortOrder, 'asset.sortOrder', 0),
+    encodeV2Boolean(asset.enabled, 'asset.enabled'),
+    encodeV2OptionalText(asset.fileName, 'asset.fileName', 400),
+    encodeV2OptionalText(asset.folder, 'asset.folder', 400),
+    encodeV2OptionalText(asset.sourceBlockId, 'asset.sourceBlockId', 200),
+    encodeV2OptionalText(asset.sourceReference, 'asset.sourceReference', 400),
+    sha256 ?? '',
+    asset.ownerMemberId === undefined
+      ? ''
+      : parseV2Id<MemberId>(
+          asset.ownerMemberId,
+          'member',
+          'asset.ownerMemberId',
+        ),
+    asset.kind === undefined
+      ? ''
+      : assertEnum(asset.kind, ASSET_KINDS, 'asset.kind'),
+    encodeV2OptionalText(asset.mediaType, 'asset.mediaType', 100),
+    encodeV2OptionalInteger(asset.byteSize, 'asset.byteSize', 1),
+    asset.storageProvider === undefined
+      ? ''
+      : assertEnum(
+          asset.storageProvider,
+          ASSET_STORAGE_PROVIDERS,
+          'asset.storageProvider',
+        ),
+    asset.visibility === undefined
+      ? ''
+      : assertEnum(asset.visibility, ASSET_VISIBILITIES, 'asset.visibility'),
+    encodeV2OptionalDateTime(asset.createdAt, 'asset.createdAt'),
+  ];
+}
+
+export function decodeAssetRowV2(row: readonly string[]): AssetRecordV2 {
+  const r = normalizeV2Row('Assets', row);
+  const entityType = parseV2OptionalText(r[1], 'asset.entityType', 200);
+  const entityId = parseV2OptionalText(r[2], 'asset.entityId', 200);
+  const screen = parseV2OptionalText(r[3], 'asset.screen', 200);
+  const driveFileId = parseV2OptionalText(r[7], 'asset.driveFileId', 400);
+  const altText = parseV2OptionalText(r[9], 'asset.altText');
+  const fileName = parseV2OptionalText(r[12], 'asset.fileName', 400);
+  const folder = parseV2OptionalText(r[13], 'asset.folder', 400);
+  const sourceBlockId = parseV2OptionalText(r[14], 'asset.sourceBlockId', 200);
+  const sourceReference = parseV2OptionalText(
+    r[15],
+    'asset.sourceReference',
+    400,
+  );
+  const sha256 = assertOptionalSha256(
+    parseV2OptionalText(r[16], 'asset.sha256', 64),
+    'asset.sha256',
+  );
+  const ownerMemberId = parseV2OptionalId<MemberId>(
+    r[17],
+    'member',
+    'asset.ownerMemberId',
+  );
+  const kind = parseV2OptionalText(r[18], 'asset.kind', 20);
+  const mediaType = parseV2OptionalText(r[19], 'asset.mediaType', 100);
+  const byteSize = parseV2OptionalInteger(r[20], 'asset.byteSize', 1);
+  const storageProvider = parseV2OptionalText(
+    r[21],
+    'asset.storageProvider',
+    40,
+  );
+  const visibility = parseV2OptionalText(r[22], 'asset.visibility', 40);
+  const createdAt = parseV2OptionalDateTime(r[23], 'asset.createdAt');
   return {
-    requestKey: row[0],
-    actorKey: row[1],
-    idempotencyKey: row[2],
-    operation: row[3],
-    fingerprint: row[4],
-    status: row[5],
-    createdAt: row[6],
-    updatedAt: row[7],
-    result: row[8],
+    id: parseV2Id(r[0], 'asset', 'asset.id'),
+    ...(entityType === undefined ? {} : { entityType }),
+    ...(entityId === undefined ? {} : { entityId }),
+    ...(screen === undefined ? {} : { screen }),
+    purpose: assertEnum(r[4], ASSET_PURPOSES, 'asset.purpose'),
+    style: assertEnum(r[5], ASSET_STYLES, 'asset.style'),
+    theme: assertEnum(r[6], ASSET_THEMES, 'asset.theme'),
+    ...(driveFileId === undefined ? {} : { driveFileId }),
+    version: parseV2Integer(r[8], 'asset.version', 1),
+    ...(altText === undefined ? {} : { altText }),
+    sortOrder: parseV2Integer(r[10], 'asset.sortOrder', 0),
+    enabled: parseV2Boolean(r[11], 'asset.enabled'),
+    ...(fileName === undefined ? {} : { fileName }),
+    ...(folder === undefined ? {} : { folder }),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+    ...(sourceReference === undefined ? {} : { sourceReference }),
+    ...(sha256 === undefined ? {} : { sha256 }),
+    ...(ownerMemberId === undefined ? {} : { ownerMemberId }),
+    ...(kind === undefined
+      ? {}
+      : { kind: assertEnum(kind, ASSET_KINDS, 'asset.kind') }),
+    ...(mediaType === undefined ? {} : { mediaType }),
+    ...(byteSize === undefined ? {} : { byteSize }),
+    ...(storageProvider === undefined
+      ? {}
+      : {
+          storageProvider: assertEnum(
+            storageProvider,
+            ASSET_STORAGE_PROVIDERS,
+            'asset.storageProvider',
+          ),
+        }),
+    ...(visibility === undefined
+      ? {}
+      : {
+          visibility: assertEnum(
+            visibility,
+            ASSET_VISIBILITIES,
+            'asset.visibility',
+          ),
+        }),
+    ...(createdAt === undefined ? {} : { createdAt }),
+  };
+}
+
+export function encodeRequestRowV2(request: EditorialRequest): string[] {
+  const validated = assertValidEditorialRequest(request);
+  return [
+    parseV2Id(validated.id, 'request', 'request.id'),
+    parseV2RequiredText(validated.type, 'request.type', 120),
+    JSON.stringify(validated.payload),
+    parseV2Id<MemberId>(validated.requesterId, 'member', 'request.requesterId'),
+    parseV2DateTime(validated.requestedAt, 'request.requestedAt'),
+    encodeV2OptionalText(
+      validated.targetEntityId,
+      'request.targetEntityId',
+      200,
+    ),
+    encodeV2OptionalInteger(
+      validated.targetVersion,
+      'request.targetVersion',
+      0,
+    ),
+    validated.status,
+    encodeV2OptionalText(validated.attemptId, 'request.attemptId', 200),
+    encodeV2Integer(validated.attemptCount, 'request.attemptCount', 0),
+    encodeV2OptionalDateTime(validated.claimedAt, 'request.claimedAt'),
+    encodeV2OptionalDateTime(validated.leaseUntil, 'request.leaseUntil'),
+    validated.resultReferences === null
+      ? ''
+      : JSON.stringify(validated.resultReferences),
+    encodeV2OptionalText(validated.errorSummary, 'request.errorSummary', 2000),
+    parseV2DateTime(validated.updatedAt, 'request.updatedAt'),
+    encodeV2Integer(validated.revision, 'request.revision', 1),
+    String(parseIdempotencyKey(validated.idempotencyKey)),
+    encodeV2OptionalText(validated.processorId, 'request.processorId', 200),
+  ];
+}
+
+export function decodeRequestRowV2(row: readonly string[]): EditorialRequest {
+  const r = normalizeV2Row('Requests', row);
+  const targetEntityId = parseV2OptionalText(
+    r[5],
+    'request.targetEntityId',
+    200,
+  );
+  const targetVersion = parseV2OptionalInteger(
+    r[6],
+    'request.targetVersion',
+    0,
+  );
+  const attemptId = parseV2OptionalText(r[8], 'request.attemptId', 200);
+  const claimedAt = parseV2OptionalDateTime(r[10], 'request.claimedAt');
+  const leaseUntil = parseV2OptionalDateTime(r[11], 'request.leaseUntil');
+  const resultReferences =
+    r[12] === '' ? null : parseV2JsonArray(r[12], 'request.resultReferences');
+  const errorSummary = parseV2OptionalText(r[13], 'request.errorSummary', 2000);
+  const processorId = parseV2OptionalText(r[17], 'request.processorId', 200);
+  return assertValidEditorialRequest({
+    id: parseV2Id(r[0], 'request', 'request.id'),
+    type: parseV2RequiredText(r[1], 'request.type', 120),
+    payload: parseV2JsonObject(r[2], 'request.payload'),
+    requesterId: parseV2Id<MemberId>(r[3], 'member', 'request.requesterId'),
+    requestedAt: parseV2DateTime(r[4], 'request.requestedAt'),
+    ...(targetEntityId === undefined ? {} : { targetEntityId }),
+    ...(targetVersion === undefined ? {} : { targetVersion }),
+    status: r[7],
+    ...(attemptId === undefined ? {} : { attemptId }),
+    attemptCount: parseV2Integer(r[9], 'request.attemptCount', 0),
+    ...(claimedAt === undefined ? {} : { claimedAt }),
+    ...(leaseUntil === undefined ? {} : { leaseUntil }),
+    resultReferences,
+    ...(errorSummary === undefined ? {} : { errorSummary }),
+    updatedAt: parseV2DateTime(r[14], 'request.updatedAt'),
+    revision: parseV2Integer(r[15], 'request.revision', 1),
+    idempotencyKey: parseV2RequiredText(r[16], 'request.idempotencyKey', 128),
+    ...(processorId === undefined ? {} : { processorId }),
+  });
+}
+
+export function encodeMetaRowV2(key: string, value: string): string[] {
+  return [
+    parseV2RequiredText(key, 'meta.key', 200),
+    parseV2RequiredText(value, 'meta.value'),
+  ];
+}
+
+export function decodeMetaRowV2(row: readonly string[]): {
+  readonly key: string;
+  readonly value: string;
+} {
+  const r = normalizeV2Row('Meta', row);
+  return {
+    key: parseV2RequiredText(r[0], 'meta.key', 200),
+    value: parseV2RequiredText(r[1], 'meta.value'),
+  };
+}
+
+function validateV2MutationJournalResult(value: unknown): unknown {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new DomainValidationError(
+      'mutationJournal.result must be an object or null.',
+      { field: 'mutationJournal.result' },
+    );
+  }
+  return value;
+}
+
+export function encodeMutationJournalRowV2(
+  entry: DurableRequestRecord,
+): string[] {
+  const idempotencyKey = parseIdempotencyKey(entry.idempotencyKey);
+  if (!SHA256_HEX_PATTERN.test(entry.fingerprint)) {
+    throw new DomainValidationError(
+      'mutationJournal.fingerprint must be a 64-character SHA-256 hex digest.',
+      { field: 'mutationJournal.fingerprint' },
+    );
+  }
+  const result = validateV2MutationJournalResult(entry.result);
+  return [
+    parseV2RequiredText(entry.requestKey, 'mutationJournal.requestKey', 400),
+    parseV2RequiredText(entry.actorKey, 'mutationJournal.actorKey', 200),
+    String(idempotencyKey),
+    parseV2RequiredText(entry.operation, 'mutationJournal.operation', 80),
+    entry.fingerprint,
+    assertEnum(
+      entry.status,
+      DURABLE_REQUEST_STATUSES,
+      'mutationJournal.status',
+    ),
+    parseV2DateTime(entry.createdAt, 'mutationJournal.createdAt'),
+    parseV2DateTime(entry.updatedAt, 'mutationJournal.updatedAt'),
+    JSON.stringify(result),
+  ];
+}
+
+export function decodeMutationJournalRowV2(
+  row: readonly string[],
+): DurableRequestRecord {
+  const r = normalizeV2Row('MutationJournal', row);
+  if (!SHA256_HEX_PATTERN.test(r[4])) {
+    throw new DomainValidationError(
+      'mutationJournal.fingerprint must be a 64-character SHA-256 hex digest.',
+      { field: 'mutationJournal.fingerprint' },
+    );
+  }
+  const parsedResult = parseV2Json(r[8], 'mutationJournal.result');
+  const result = validateV2MutationJournalResult(parsedResult);
+  return {
+    requestKey: parseV2RequiredText(r[0], 'mutationJournal.requestKey', 400),
+    actorKey: parseV2RequiredText(r[1], 'mutationJournal.actorKey', 200),
+    idempotencyKey: String(parseIdempotencyKey(r[2])),
+    operation: parseV2RequiredText(r[3], 'mutationJournal.operation', 80),
+    fingerprint: r[4],
+    status: assertEnum(
+      r[5],
+      DURABLE_REQUEST_STATUSES,
+      'mutationJournal.status',
+    ),
+    createdAt: parseV2DateTime(r[6], 'mutationJournal.createdAt'),
+    updatedAt: parseV2DateTime(r[7], 'mutationJournal.updatedAt'),
+    result,
   };
 }

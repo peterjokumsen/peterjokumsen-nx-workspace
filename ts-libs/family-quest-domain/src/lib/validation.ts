@@ -2,6 +2,7 @@ import { DomainValidationError } from './errors';
 import {
   parseAssetId,
   parseCharacterId,
+  parseIdempotencyKey,
   parseInvitationId,
   parseMemberId,
   parseProgressEventId,
@@ -11,6 +12,7 @@ import {
 import {
   ASSET_STORAGE_PROVIDERS,
   DISPUTE_RESOLUTION_OUTCOMES,
+  EDITORIAL_REQUEST_STATUSES,
   IDENTITY_PROVIDERS,
   INVITATION_STATUSES,
   MEMBER_ROLES,
@@ -21,6 +23,7 @@ import {
   QUEST_STATUSES,
   type AssetMetadata,
   type Character,
+  type EditorialRequest,
   type FamilyQuestSchemaVersion,
   type IdentityProvider,
   type Invitation,
@@ -100,6 +103,36 @@ export function assertPositiveInteger(value: unknown, field: string): number {
     throw new DomainValidationError(`${field} must be a positive integer.`, {
       field,
     });
+  }
+  return value;
+}
+
+export function assertNonNegativeInteger(
+  value: unknown,
+  field: string,
+): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new DomainValidationError(
+      `${field} must be a non-negative integer.`,
+      { field },
+    );
+  }
+  return value;
+}
+
+const STABLE_STRING_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+function assertStableIdText(value: unknown, field: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 80 ||
+    !STABLE_STRING_ID_PATTERN.test(value)
+  ) {
+    throw new DomainValidationError(
+      `${field} must be a stable lowercase identifier.`,
+      { field },
+    );
   }
   return value;
 }
@@ -581,9 +614,19 @@ export function assertValidInvitation(value: unknown): Invitation {
     );
   }
 
+  const recipientLabel = assertOptionalText(
+    invitation['recipientLabel'],
+    'invitation.recipientLabel',
+    80,
+  );
   const rawAcceptedBy = invitation['acceptedByMemberId'];
   const acceptedByMemberId =
     rawAcceptedBy === undefined ? undefined : parseMemberId(rawAcceptedBy);
+  const rawClaimedAt = invitation['claimedAt'];
+  const claimedAt =
+    rawClaimedAt === undefined
+      ? undefined
+      : parseIsoDateTime(rawClaimedAt, 'invitation.claimedAt');
   const rawRevokedAt = invitation['revokedAt'];
   const revokedAt =
     rawRevokedAt === undefined
@@ -592,12 +635,6 @@ export function assertValidInvitation(value: unknown): Invitation {
 
   return {
     id: parseInvitationId(invitation['id']),
-    recipientLabel: assertText(
-      invitation['recipientLabel'],
-      'invitation.recipientLabel',
-      1,
-      80,
-    ),
     recipientIdentityProvider: assertEnum(
       invitation['recipientIdentityProvider'],
       IDENTITY_PROVIDERS,
@@ -619,8 +656,109 @@ export function assertValidInvitation(value: unknown): Invitation {
       INVITATION_STATUSES,
       'invitation.status',
     ),
+    ...(recipientLabel === undefined ? {} : { recipientLabel }),
     ...(acceptedByMemberId === undefined ? {} : { acceptedByMemberId }),
+    ...(claimedAt === undefined ? {} : { claimedAt }),
     ...(revokedAt === undefined ? {} : { revokedAt }),
+  };
+}
+
+function assertValidResultReference(
+  value: unknown,
+  field: string,
+): Record<string, unknown> {
+  const reference = assertRecord(value, field);
+  if (Array.isArray(value)) {
+    throw new DomainValidationError(`${field} must be an object.`, { field });
+  }
+  return reference;
+}
+
+export function assertValidEditorialRequest(value: unknown): EditorialRequest {
+  const request = assertRecord(value, 'request');
+  const payload = assertRecord(request['payload'], 'request.payload');
+  if (Array.isArray(request['payload'])) {
+    throw new DomainValidationError('request.payload must be an object.', {
+      field: 'request.payload',
+    });
+  }
+  const rawReferences = request['resultReferences'];
+  let resultReferences: readonly Record<string, unknown>[] | null;
+  if (rawReferences === null) {
+    resultReferences = null;
+  } else if (Array.isArray(rawReferences)) {
+    resultReferences = rawReferences.map((entry, index) =>
+      assertValidResultReference(entry, `request.resultReferences[${index}]`),
+    );
+  } else {
+    throw new DomainValidationError(
+      'request.resultReferences must be an array or null.',
+      { field: 'request.resultReferences' },
+    );
+  }
+  const items = assertRecord(request, 'request');
+  const requesterId = parseMemberId(items['requesterId']);
+  const targetEntityId = optionalText(
+    items['targetEntityId'],
+    'request.targetEntityId',
+    200,
+  );
+  const rawTargetVersion = items['targetVersion'];
+  const targetVersion =
+    rawTargetVersion === undefined
+      ? undefined
+      : assertNonNegativeInteger(rawTargetVersion, 'request.targetVersion');
+  const attemptId = optionalText(items['attemptId'], 'request.attemptId', 200);
+  const claimedAt =
+    items['claimedAt'] === undefined
+      ? undefined
+      : parseIsoDateTime(items['claimedAt'], 'request.claimedAt');
+  const leaseUntil =
+    items['leaseUntil'] === undefined
+      ? undefined
+      : parseIsoDateTime(items['leaseUntil'], 'request.leaseUntil');
+  const errorSummary = optionalText(
+    items['errorSummary'],
+    'request.errorSummary',
+    2000,
+  );
+  const processorId = optionalText(
+    items['processorId'],
+    'request.processorId',
+    200,
+  );
+  if (processorId !== undefined && processorId === requesterId) {
+    throw new DomainValidationError(
+      'request.processorId must be distinct from request.requesterId.',
+      { field: 'request.processorId' },
+    );
+  }
+  return {
+    id: assertStableIdText(items['id'], 'request.id'),
+    type: assertText(items['type'], 'request.type', 1, 120),
+    payload,
+    requesterId,
+    requestedAt: parseIsoDateTime(items['requestedAt'], 'request.requestedAt'),
+    ...(targetEntityId === undefined ? {} : { targetEntityId }),
+    ...(targetVersion === undefined ? {} : { targetVersion }),
+    status: assertEnum(
+      items['status'],
+      EDITORIAL_REQUEST_STATUSES,
+      'request.status',
+    ),
+    ...(attemptId === undefined ? {} : { attemptId }),
+    attemptCount: assertNonNegativeInteger(
+      items['attemptCount'],
+      'request.attemptCount',
+    ),
+    ...(claimedAt === undefined ? {} : { claimedAt }),
+    ...(leaseUntil === undefined ? {} : { leaseUntil }),
+    resultReferences,
+    ...(errorSummary === undefined ? {} : { errorSummary }),
+    updatedAt: parseIsoDateTime(items['updatedAt'], 'request.updatedAt'),
+    revision: assertPositiveInteger(items['revision'], 'request.revision'),
+    idempotencyKey: String(parseIdempotencyKey(items['idempotencyKey'])),
+    ...(processorId === undefined ? {} : { processorId }),
   };
 }
 
