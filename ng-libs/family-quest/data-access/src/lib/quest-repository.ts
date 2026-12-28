@@ -16,12 +16,13 @@ import {
   type FamilyQuestRevisionView,
   type Member,
   type QuestStatus,
+  type RecordedTimestamp,
 } from '@peterjokumsen/family-quest/domain';
 
 export interface QuestSummary {
   readonly id: string;
   readonly title: string;
-  readonly description: string;
+  readonly description?: string;
   readonly status: QuestStatus;
   readonly revision?: number;
   readonly objective?: string;
@@ -29,7 +30,7 @@ export interface QuestSummary {
   readonly reward?: string;
   readonly completedDate?: string;
   readonly completedByMemberId?: string;
-  readonly updatedAt?: string;
+  readonly updatedAt?: RecordedTimestamp;
 }
 
 export type RequestSummary = FamilyQuestRequestView;
@@ -73,10 +74,12 @@ export function toQuestSummary(quest: DomainQuest): QuestSummary {
   return {
     id: quest.id,
     title: quest.title,
-    description: quest.description,
     status: quest.status,
     ...(quest.revision === undefined ? {} : { revision: quest.revision }),
     ...(quest.objective === undefined ? {} : { objective: quest.objective }),
+    ...(quest.description === undefined
+      ? {}
+      : { description: quest.description }),
     ...(quest.dueDate === undefined ? {} : { dueDate: quest.dueDate }),
     ...(quest.reward === undefined ? {} : { reward: quest.reward }),
     ...(quest.completedDate === undefined

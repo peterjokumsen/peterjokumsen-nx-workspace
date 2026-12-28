@@ -10,6 +10,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import {
   FAMILY_QUEST_REPOSITORY,
+  formatRecordedTimestamp,
   type QuestRepository,
   type QuestStatus,
   type QuestSummary,
@@ -117,13 +118,16 @@ interface ActiveAction {
                     </span>
                   </div>
                   <p>{{ quest.description }}</p>
-                  @if (quest.dueDate || quest.reward) {
+                  @if (quest.dueDate || quest.reward || quest.updatedAt) {
                     <p class="meta">
                       @if (quest.dueDate) {
                         Due {{ quest.dueDate }}
                       }
                       @if (quest.reward) {
                         Reward: {{ quest.reward }}
+                      }
+                      @if (quest.updatedAt) {
+                        Updated: {{ formatTimestamp(quest.updatedAt) }}
                       }
                     </p>
                   }
@@ -551,6 +555,7 @@ export class FamilyQuestQuestsComponent implements OnInit {
     }
   });
 
+  protected readonly formatTimestamp = formatRecordedTimestamp;
   protected readonly statusLabels: Record<QuestStatus, string> = {
     open: 'Open',
     'in-progress': 'In progress',
@@ -596,7 +601,7 @@ export class FamilyQuestQuestsComponent implements OnInit {
     this.draftReason.set('');
     this.draftOutcome.set('upheld-completion');
     this.draftTitle.set(quest.title);
-    this.draftDescription.set(quest.description);
+    this.draftDescription.set(quest.description ?? '');
     this.revisions.set([]);
     if (kind === 'revert') {
       void this.loadRevisions(quest.id);

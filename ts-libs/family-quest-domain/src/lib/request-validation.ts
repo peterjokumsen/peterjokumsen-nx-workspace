@@ -123,7 +123,7 @@ function validateEditValue(
     );
   }
   if (key === 'memberId') {
-    return value === '' ? null : assertStableIdText(value, field);
+    return value === '' ? null : String(parseMemberId(value));
   }
   return value;
 }

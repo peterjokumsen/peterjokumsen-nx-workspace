@@ -34,7 +34,7 @@ const verifiedRuntime: VerifiedFamilyQuestRuntime = {
   schemaVersion: 3,
   layoutName: 'family-quest',
   schemaDigest:
-    '69cb9edba5f519527f436b933ed17eb7fd18fc477c162814b1acff7c58b003e9',
+    '43ad6d61d07cd7c501c337f4eb7ddc734612dd34085be35cd028e681afb05925',
   verifiedAt: parseIsoDateTime('2026-01-10T00:00:00.000Z'),
 };
 

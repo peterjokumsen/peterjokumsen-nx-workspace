@@ -9,42 +9,17 @@ import {
   parseIsoDateTime,
 } from '@peterjokumsen/family-quest/domain';
 import {
-  FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
-  FAMILY_QUEST_LAYOUT_NAME,
-  FAMILY_QUEST_SCHEMA_VERSION,
-  FAMILY_QUEST_SHEET_HEADERS,
-  FAMILY_QUEST_SHEET_NAMES,
-} from './schema';
+  appendCanonicalMetaRows,
+  createEmptyCanonicalTables,
+  rowFor,
+} from './schema-table-helpers';
 import type { SheetCellValue } from './transport';
 
 const T0 = parseIsoDateTime('2026-01-10T00:00:00.000Z');
 
-export function rowFor(
-  sheet: string,
-  values: Readonly<Record<string, SheetCellValue | undefined>>,
-): SheetCellValue[] {
-  return (FAMILY_QUEST_SHEET_HEADERS[sheet] as readonly string[]).map(
-    (header) => values[header] ?? '',
-  );
-}
-
 export function createCanonicalTables(): Record<string, SheetCellValue[][]> {
-  const tables: Record<string, SheetCellValue[][]> = {};
-  for (const name of FAMILY_QUEST_SHEET_NAMES) {
-    tables[name] = [[...FAMILY_QUEST_SHEET_HEADERS[name]]];
-  }
-  tables['Meta']?.push(
-    rowFor('Meta', {
-      key: 'schemaVersion',
-      value: String(FAMILY_QUEST_SCHEMA_VERSION),
-    }),
-    rowFor('Meta', { key: 'layoutName', value: FAMILY_QUEST_LAYOUT_NAME }),
-    rowFor('Meta', {
-      key: 'schemaDigest',
-      value: FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
-    }),
-    rowFor('Meta', { key: 'initializedAt', value: T0 }),
-  );
+  const tables = createEmptyCanonicalTables();
+  appendCanonicalMetaRows(tables, T0);
   for (const member of SYNTHETIC_MEMBERS) {
     tables['Members']?.push(
       rowFor('Members', {

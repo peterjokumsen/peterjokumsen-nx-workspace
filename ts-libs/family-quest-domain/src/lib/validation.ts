@@ -31,6 +31,7 @@ import {
   type Member,
   type ProgressEvent,
   type Quest,
+  type RecordedTimestamp,
   type RevisionRecord,
 } from './models';
 
@@ -173,6 +174,24 @@ export function parseIsoDateTime(
   return value as IsoDateTime;
 }
 
+export function parseRecordedTimestamp(
+  value: unknown,
+  field = 'timestamp',
+): RecordedTimestamp {
+  if (typeof value === 'string' && ISO_DATE_PATTERN.test(value)) {
+    return parseIsoDate(value, field);
+  }
+  return parseIsoDateTime(value, field);
+}
+
+export function isDateOnlyRecordedTimestamp(value: string): boolean {
+  return ISO_DATE_PATTERN.test(value);
+}
+
+export function formatRecordedTimestamp(value: RecordedTimestamp): string {
+  return isDateOnlyRecordedTimestamp(value) ? `${value} (date only)` : value;
+}
+
 export function parseIsoDate(value: unknown, field = 'date'): IsoDate {
   if (typeof value !== 'string' || !ISO_DATE_PATTERN.test(value)) {
     throw new DomainValidationError(`${field} must be a YYYY-MM-DD date.`, {
@@ -196,6 +215,13 @@ function optionalDateTime(
   field: string,
 ): IsoDateTime | undefined {
   return value === undefined ? undefined : parseIsoDateTime(value, field);
+}
+
+function optionalRecordedTimestamp(
+  value: unknown,
+  field: string,
+): RecordedTimestamp | undefined {
+  return value === undefined ? undefined : parseRecordedTimestamp(value, field);
 }
 
 function optionalDate(value: unknown, field: string): IsoDate | undefined {
@@ -226,6 +252,21 @@ function optionalText(
   return value === undefined
     ? undefined
     : assertText(value, field, 1, maxLength);
+}
+
+function optionalHistoricalText(
+  value: unknown,
+  field: string,
+  maxLength: number,
+): string | undefined {
+  if (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'string' && value.trim().length === 0)
+  ) {
+    return undefined;
+  }
+  return assertText(value, field, 1, maxLength);
 }
 
 function definedEntries(
@@ -309,7 +350,7 @@ export function assertValidCharacter(value: unknown): Character {
         character['revision'],
         'character.revision',
       ),
-      updatedAt: optionalDateTime(
+      updatedAt: optionalRecordedTimestamp(
         character['updatedAt'],
         'character.updatedAt',
       ),
@@ -329,11 +370,15 @@ export function assertValidQuest(value: unknown): Quest {
   return {
     id: parseQuestId(quest['id']),
     title: assertText(quest['title'], 'quest.title', 1, 120),
-    description: assertText(quest['description'], 'quest.description', 1, 2000),
     status,
     revision: assertPositiveInteger(quest['revision'], 'quest.revision'),
-    updatedAt: parseIsoDateTime(quest['updatedAt'], 'quest.updatedAt'),
+    updatedAt: parseRecordedTimestamp(quest['updatedAt'], 'quest.updatedAt'),
     ...definedEntries({
+      description: optionalHistoricalText(
+        quest['description'],
+        'quest.description',
+        2000,
+      ),
       objective: optionalText(quest['objective'], 'quest.objective', 2000),
       dueDate: optionalDate(quest['dueDate'], 'quest.dueDate'),
       reward: optionalText(quest['reward'], 'quest.reward', 2000),
@@ -372,7 +417,7 @@ export function assertValidProgressEvent(value: unknown): ProgressEvent {
         event['actorMemberId'] === undefined
           ? undefined
           : parseMemberId(event['actorMemberId']),
-      occurredAt: optionalDateTime(
+      occurredAt: optionalRecordedTimestamp(
         event['occurredAt'],
         'progressEvent.occurredAt',
       ),

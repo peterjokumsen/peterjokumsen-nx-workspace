@@ -22,12 +22,13 @@ import {
   type Quest,
   type RevisionRecord,
 } from './models';
-import { parseIsoDateTime } from './validation';
+import { parseIsoDate, parseIsoDateTime } from './validation';
 
 const T0 = parseIsoDateTime('2026-01-01T00:00:00.000Z', 'fixture');
 const T1 = parseIsoDateTime('2026-01-02T00:00:00.000Z', 'fixture');
 const T2 = parseIsoDateTime('2026-01-03T00:00:00.000Z', 'fixture');
 const T3 = parseIsoDateTime('2026-01-08T00:00:00.000Z', 'fixture');
+const D3 = parseIsoDate('2026-01-03', 'fixture');
 
 const memberRobinId = parseMemberId('member-robin');
 const memberSageId = parseMemberId('member-sage');
@@ -123,7 +124,7 @@ export const SYNTHETIC_FAMILY_QUESTS: readonly Quest[] = [
     description: 'Sort the bookshelf and choose the next bedtime adventure.',
     status: 'completed',
     revision: 1,
-    updatedAt: T2,
+    updatedAt: D3,
     completedDate: '2026-01-03' as Quest['completedDate'],
     completedByMemberId: memberSageId,
   },
