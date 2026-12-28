@@ -2,6 +2,7 @@ import {
   DomainValidationError,
   IDENTITY_PROVIDERS,
   PROGRESS_EVENT_TYPES,
+  PROMPT_STYLES,
   QUEST_STATUSES,
   assertEnum,
   assertPositiveInteger,
@@ -19,9 +20,13 @@ import {
   parseIsoDate,
   parseIsoDateTime,
   type Ability,
+  type Adventure,
   type AssetMetadata,
+  type Campaign,
   type Character,
   type CharacterId,
+  type GuideBlock,
+  type InventoryItem,
   type Invitation,
   type IsoDate,
   type IsoDateTime,
@@ -31,12 +36,15 @@ import {
   type ProgressEvent,
   type ProgressEventId,
   type ProgressEventType,
+  type Prompt,
   type Quest,
   type QuestId,
+  type QuestMilestone,
   type QuestRevision,
   type QuestStatus,
   type RevisionId,
   type VerifiedIdentity,
+  type Villain,
 } from '@peterjokumsen/family-quest/domain';
 import {
   FAMILY_QUEST_SHEET_HEADERS,
@@ -1090,52 +1098,355 @@ export function decodeRequestRow(row: readonly string[]): DurableRequestRecord {
   };
 }
 
+function encodeV2Boolean(value: unknown, field: string): string {
+  if (typeof value !== 'boolean') {
+    throw new DomainValidationError(`${field} must be a boolean.`, { field });
+  }
+  return value ? 'true' : 'false';
+}
+
+function encodeV2Integer(
+  value: unknown,
+  field: string,
+  minimum: number,
+): string {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new DomainValidationError(`${field} must be an integer.`, { field });
+  }
+  return String(parseV2Integer(String(value), field, minimum));
+}
+
+function encodeV2OptionalInteger(
+  value: number | undefined,
+  field: string,
+  minimum: number,
+): string {
+  return value === undefined ? '' : encodeV2Integer(value, field, minimum);
+}
+
+function encodeV2OptionalText(
+  value: string | undefined,
+  field: string,
+  maxLength = MAX_SHEET_TEXT_LENGTH,
+): string {
+  return value === undefined
+    ? ''
+    : parseV2RequiredText(value, field, maxLength);
+}
+
+function encodeV2OptionalDate(
+  value: IsoDate | undefined,
+  field: string,
+): string {
+  return value === undefined ? '' : parseV2Date(value, field);
+}
+
+function encodeV2OptionalDateTime(
+  value: IsoDateTime | undefined,
+  field: string,
+): string {
+  return value === undefined ? '' : parseV2DateTime(value, field);
+}
+
 export function encodeAbilityRowV2(ability: Ability): string[] {
   return [
-    ability.id,
-    ability.characterId,
-    ability.name,
-    ability.description ?? '',
-    String(ability.isUltimate ?? false),
-    String(ability.isSignature ?? false),
-    String(ability.sortOrder ?? ''),
-    String(ability.revision ?? ''),
+    parseV2Id(ability.id, 'ability', 'ability.id'),
+    parseV2Id(ability.characterId, 'character', 'ability.characterId'),
+    parseV2RequiredText(ability.name, 'ability.name'),
+    parseV2RequiredText(ability.description, 'ability.description'),
+    encodeV2Boolean(ability.isUltimate, 'ability.isUltimate'),
+    encodeV2Boolean(ability.isSignature, 'ability.isSignature'),
+    encodeV2Integer(ability.sortOrder, 'ability.sortOrder', 0),
+    encodeV2Integer(ability.revision, 'ability.revision', 1),
   ];
 }
 
 export function decodeAbilityRowV2(row: readonly string[]): Ability {
+  const r = normalizeV2Row('Abilities', row);
   return {
-    id: row[0],
-    characterId: row[1] as CharacterId,
-    name: row[2],
-    description: row[3] || undefined,
-    isUltimate: row[4] === 'true',
-    isSignature: row[5] === 'true',
-    sortOrder: row[6] ? Number(row[6]) : undefined,
-    revision: row[7] ? Number(row[7]) : undefined,
+    id: parseV2Id(r[0], 'ability', 'ability.id'),
+    characterId: parseV2Id<CharacterId>(
+      r[1],
+      'character',
+      'ability.characterId',
+    ),
+    name: parseV2RequiredText(r[2], 'ability.name'),
+    description: parseV2RequiredText(r[3], 'ability.description'),
+    isUltimate: parseV2Boolean(r[4], 'ability.isUltimate'),
+    isSignature: parseV2Boolean(r[5], 'ability.isSignature'),
+    sortOrder: parseV2Integer(r[6], 'ability.sortOrder', 0),
+    revision: parseV2Integer(r[7], 'ability.revision', 1),
+  };
+}
+
+export function encodeQuestMilestoneRowV2(milestone: QuestMilestone): string[] {
+  return [
+    parseV2Id(milestone.id, 'milestone', 'questMilestone.id'),
+    parseV2Id(milestone.questId, 'quest', 'questMilestone.questId'),
+    parseV2RequiredText(milestone.title, 'questMilestone.title'),
+    encodeV2OptionalText(milestone.description, 'questMilestone.description'),
+    encodeV2OptionalDate(milestone.dueDate, 'questMilestone.dueDate'),
+    encodeV2Boolean(milestone.isCompleted, 'questMilestone.isCompleted'),
+    encodeV2Integer(milestone.sortOrder, 'questMilestone.sortOrder', 0),
+    encodeV2OptionalText(
+      milestone.sourceBlockId,
+      'questMilestone.sourceBlockId',
+      200,
+    ),
+  ];
+}
+
+export function decodeQuestMilestoneRowV2(
+  row: readonly string[],
+): QuestMilestone {
+  const r = normalizeV2Row('QuestMilestones', row);
+  const description = parseV2OptionalText(r[3], 'questMilestone.description');
+  const dueDate = parseV2OptionalDate(r[4], 'questMilestone.dueDate');
+  const sourceBlockId = parseV2OptionalText(
+    r[7],
+    'questMilestone.sourceBlockId',
+    200,
+  );
+  return {
+    id: parseV2Id(r[0], 'milestone', 'questMilestone.id'),
+    questId: parseV2Id<QuestId>(r[1], 'quest', 'questMilestone.questId'),
+    title: parseV2RequiredText(r[2], 'questMilestone.title'),
+    ...(description === undefined ? {} : { description }),
+    ...(dueDate === undefined ? {} : { dueDate }),
+    isCompleted: parseV2Boolean(r[5], 'questMilestone.isCompleted'),
+    sortOrder: parseV2Integer(r[6], 'questMilestone.sortOrder', 0),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+  };
+}
+
+export function encodeAdventureRowV2(adventure: Adventure): string[] {
+  return [
+    parseV2Id(adventure.id, 'adventure', 'adventure.id'),
+    encodeV2OptionalInteger(adventure.episode, 'adventure.episode', 0),
+    parseV2RequiredText(adventure.title, 'adventure.title'),
+    adventure.questId === undefined
+      ? ''
+      : parseV2Id(adventure.questId, 'quest', 'adventure.questId'),
+    adventure.locationId === undefined
+      ? ''
+      : parseV2Id(adventure.locationId, 'location', 'adventure.locationId'),
+    encodeV2OptionalDate(adventure.occurredDate, 'adventure.occurredDate'),
+    encodeV2OptionalText(adventure.description, 'adventure.description'),
+    encodeV2OptionalText(adventure.newCanon, 'adventure.newCanon'),
+    encodeV2OptionalInteger(adventure.xp, 'adventure.xp', 0),
+    parseV2RequiredText(adventure.status, 'adventure.status'),
+    encodeV2Integer(adventure.revision, 'adventure.revision', 1),
+    encodeV2OptionalDateTime(adventure.updatedAt, 'adventure.updatedAt'),
+    encodeV2OptionalText(
+      adventure.sourceBlockId,
+      'adventure.sourceBlockId',
+      200,
+    ),
+  ];
+}
+
+export function decodeAdventureRowV2(row: readonly string[]): Adventure {
+  const r = normalizeV2Row('Adventures', row);
+  const episode = parseV2OptionalInteger(r[1], 'adventure.episode', 0);
+  const questId = parseV2OptionalId<QuestId>(
+    r[3],
+    'quest',
+    'adventure.questId',
+  );
+  const locationId = parseV2OptionalId(
+    r[4],
+    'location',
+    'adventure.locationId',
+  );
+  const occurredDate = parseV2OptionalDate(r[5], 'adventure.occurredDate');
+  const description = parseV2OptionalText(r[6], 'adventure.description');
+  const newCanon = parseV2OptionalText(r[7], 'adventure.newCanon');
+  const xp = parseV2OptionalInteger(r[8], 'adventure.xp', 0);
+  const updatedAt = parseV2OptionalDateTime(r[11], 'adventure.updatedAt');
+  const sourceBlockId = parseV2OptionalText(
+    r[12],
+    'adventure.sourceBlockId',
+    200,
+  );
+  return {
+    id: parseV2Id(r[0], 'adventure', 'adventure.id'),
+    ...(episode === undefined ? {} : { episode }),
+    title: parseV2RequiredText(r[2], 'adventure.title'),
+    ...(questId === undefined ? {} : { questId }),
+    ...(locationId === undefined ? {} : { locationId }),
+    ...(occurredDate === undefined ? {} : { occurredDate }),
+    ...(description === undefined ? {} : { description }),
+    ...(newCanon === undefined ? {} : { newCanon }),
+    ...(xp === undefined ? {} : { xp }),
+    status: parseV2RequiredText(r[9], 'adventure.status'),
+    revision: parseV2Integer(r[10], 'adventure.revision', 1),
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+  };
+}
+
+export function encodeInventoryRowV2(item: InventoryItem): string[] {
+  return [
+    parseV2Id(item.id, 'item', 'inventory.id'),
+    parseV2RequiredText(item.name, 'inventory.name'),
+    encodeV2OptionalText(item.rarity, 'inventory.rarity'),
+    encodeV2OptionalText(item.effect, 'inventory.effect'),
+    item.characterId === undefined
+      ? ''
+      : parseV2Id(item.characterId, 'character', 'inventory.characterId'),
+    encodeV2Integer(item.revision, 'inventory.revision', 1),
+    encodeV2OptionalText(item.sourceBlockId, 'inventory.sourceBlockId', 200),
+  ];
+}
+
+export function decodeInventoryRowV2(row: readonly string[]): InventoryItem {
+  const r = normalizeV2Row('Inventory', row);
+  const rarity = parseV2OptionalText(r[2], 'inventory.rarity');
+  const effect = parseV2OptionalText(r[3], 'inventory.effect');
+  const characterId = parseV2OptionalId<CharacterId>(
+    r[4],
+    'character',
+    'inventory.characterId',
+  );
+  const sourceBlockId = parseV2OptionalText(
+    r[6],
+    'inventory.sourceBlockId',
+    200,
+  );
+  return {
+    id: parseV2Id(r[0], 'item', 'inventory.id'),
+    name: parseV2RequiredText(r[1], 'inventory.name'),
+    ...(rarity === undefined ? {} : { rarity }),
+    ...(effect === undefined ? {} : { effect }),
+    ...(characterId === undefined ? {} : { characterId }),
+    revision: parseV2Integer(r[5], 'inventory.revision', 1),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
   };
 }
 
 export function encodeLocationRowV2(location: Location): string[] {
   return [
-    location.id,
-    location.name,
-    location.description ?? '',
-    location.status ?? '',
-    location.questId ?? '',
-    String(location.revision ?? ''),
-    location.sourceBlockId ?? '',
+    parseV2Id(location.id, 'location', 'location.id'),
+    parseV2RequiredText(location.name, 'location.name'),
+    encodeV2OptionalText(location.description, 'location.description'),
+    encodeV2OptionalText(location.status, 'location.status'),
+    location.questId === undefined
+      ? ''
+      : parseV2Id(location.questId, 'quest', 'location.questId'),
+    encodeV2Integer(location.revision, 'location.revision', 1),
+    encodeV2OptionalText(location.sourceBlockId, 'location.sourceBlockId', 200),
   ];
 }
 
 export function decodeLocationRowV2(row: readonly string[]): Location {
+  const r = normalizeV2Row('Locations', row);
+  const description = parseV2OptionalText(r[2], 'location.description');
+  const status = parseV2OptionalText(r[3], 'location.status');
+  const questId = parseV2OptionalId<QuestId>(r[4], 'quest', 'location.questId');
+  const sourceBlockId = parseV2OptionalText(
+    r[6],
+    'location.sourceBlockId',
+    200,
+  );
   return {
-    id: row[0],
-    name: row[1],
-    description: row[2] || undefined,
-    status: row[3] || undefined,
-    questId: (row[4] || undefined) as QuestId | undefined,
-    revision: row[5] ? Number(row[5]) : undefined,
-    sourceBlockId: row[6] || undefined,
+    id: parseV2Id(r[0], 'location', 'location.id'),
+    name: parseV2RequiredText(r[1], 'location.name'),
+    ...(description === undefined ? {} : { description }),
+    ...(status === undefined ? {} : { status }),
+    ...(questId === undefined ? {} : { questId }),
+    revision: parseV2Integer(r[5], 'location.revision', 1),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+  };
+}
+
+export function encodeVillainRowV2(villain: Villain): string[] {
+  return [
+    parseV2Id(villain.id, 'villain', 'villain.id'),
+    parseV2RequiredText(villain.name, 'villain.name'),
+    encodeV2OptionalText(villain.description, 'villain.description'),
+    encodeV2Integer(villain.revision, 'villain.revision', 1),
+    encodeV2OptionalText(villain.sourceBlockId, 'villain.sourceBlockId', 200),
+  ];
+}
+
+export function decodeVillainRowV2(row: readonly string[]): Villain {
+  const r = normalizeV2Row('Villains', row);
+  const description = parseV2OptionalText(r[2], 'villain.description');
+  const sourceBlockId = parseV2OptionalText(r[4], 'villain.sourceBlockId', 200);
+  return {
+    id: parseV2Id(r[0], 'villain', 'villain.id'),
+    name: parseV2RequiredText(r[1], 'villain.name'),
+    ...(description === undefined ? {} : { description }),
+    revision: parseV2Integer(r[3], 'villain.revision', 1),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+  };
+}
+
+export function encodePromptRowV2(prompt: Prompt): string[] {
+  return [
+    parseV2Id(prompt.id, 'prompt', 'prompt.id'),
+    parseV2RequiredText(prompt.name, 'prompt.name'),
+    assertEnum(prompt.style, PROMPT_STYLES, 'prompt.style'),
+    parseV2RequiredText(prompt.prompt, 'prompt.prompt'),
+    encodeV2OptionalText(prompt.sourceBlockId, 'prompt.sourceBlockId', 200),
+  ];
+}
+
+export function decodePromptRowV2(row: readonly string[]): Prompt {
+  const r = normalizeV2Row('Prompts', row);
+  const sourceBlockId = parseV2OptionalText(r[4], 'prompt.sourceBlockId', 200);
+  return {
+    id: parseV2Id(r[0], 'prompt', 'prompt.id'),
+    name: parseV2RequiredText(r[1], 'prompt.name'),
+    style: assertEnum(r[2], PROMPT_STYLES, 'prompt.style'),
+    prompt: parseV2RequiredText(r[3], 'prompt.prompt'),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+  };
+}
+
+export function encodeCampaignRowV2(campaign: Campaign): string[] {
+  return [
+    parseV2Id(campaign.id, 'campaign', 'campaign.id'),
+    parseV2RequiredText(campaign.title, 'campaign.title'),
+    parseV2RequiredText(campaign.content, 'campaign.content'),
+    encodeV2Integer(campaign.revision, 'campaign.revision', 1),
+    encodeV2OptionalText(campaign.sourceBlockId, 'campaign.sourceBlockId', 200),
+  ];
+}
+
+export function decodeCampaignRowV2(row: readonly string[]): Campaign {
+  const r = normalizeV2Row('Campaign', row);
+  const sourceBlockId = parseV2OptionalText(
+    r[4],
+    'campaign.sourceBlockId',
+    200,
+  );
+  return {
+    id: parseV2Id(r[0], 'campaign', 'campaign.id'),
+    title: parseV2RequiredText(r[1], 'campaign.title'),
+    content: parseV2RequiredText(r[2], 'campaign.content'),
+    revision: parseV2Integer(r[3], 'campaign.revision', 1),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+  };
+}
+
+export function encodeGuideBlockRowV2(block: GuideBlock): string[] {
+  return [
+    parseV2RequiredText(block.blockId, 'guideBlock.blockId', 200),
+    encodeV2Integer(block.sortOrder, 'guideBlock.sortOrder', 0),
+    parseV2RequiredText(block.markdown, 'guideBlock.markdown'),
+    parseV2RequiredText(block.sourcePage, 'guideBlock.sourcePage'),
+    encodeV2Integer(block.sourceSequence, 'guideBlock.sourceSequence', 0),
+  ];
+}
+
+export function decodeGuideBlockRowV2(row: readonly string[]): GuideBlock {
+  const r = normalizeV2Row('GuideBlocks', row);
+  return {
+    blockId: parseV2RequiredText(r[0], 'guideBlock.blockId', 200),
+    sortOrder: parseV2Integer(r[1], 'guideBlock.sortOrder', 0),
+    markdown: parseV2RequiredText(r[2], 'guideBlock.markdown'),
+    sourcePage: parseV2RequiredText(r[3], 'guideBlock.sourcePage'),
+    sourceSequence: parseV2Integer(r[4], 'guideBlock.sourceSequence', 0),
   };
 }

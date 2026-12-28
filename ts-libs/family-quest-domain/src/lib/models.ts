@@ -250,11 +250,11 @@ export interface Ability {
   readonly id: string;
   readonly characterId: CharacterId;
   readonly name: string;
-  readonly description?: string;
-  readonly isUltimate?: boolean;
-  readonly isSignature?: boolean;
-  readonly sortOrder?: number;
-  readonly revision?: number;
+  readonly description: string;
+  readonly isUltimate: boolean;
+  readonly isSignature: boolean;
+  readonly sortOrder: number;
+  readonly revision: number;
 }
 
 export interface QuestMilestone {
@@ -262,24 +262,24 @@ export interface QuestMilestone {
   readonly questId: QuestId;
   readonly title: string;
   readonly description?: string;
-  readonly dueDate?: IsoDateTime;
-  readonly isCompleted?: boolean;
-  readonly sortOrder?: number;
+  readonly dueDate?: IsoDate;
+  readonly isCompleted: boolean;
+  readonly sortOrder: number;
   readonly sourceBlockId?: string;
 }
 
 export interface Adventure {
   readonly id: string;
-  readonly episode?: string;
+  readonly episode?: number;
   readonly title: string;
   readonly questId?: QuestId;
   readonly locationId?: string;
-  readonly occurredDate?: IsoDateTime;
+  readonly occurredDate?: IsoDate;
   readonly description?: string;
   readonly newCanon?: string;
   readonly xp?: number;
-  readonly status?: string;
-  readonly revision?: number;
+  readonly status: string;
+  readonly revision: number;
   readonly updatedAt?: IsoDateTime;
   readonly sourceBlockId?: string;
 }
@@ -290,7 +290,7 @@ export interface InventoryItem {
   readonly rarity?: string;
   readonly effect?: string;
   readonly characterId?: CharacterId;
-  readonly revision?: number;
+  readonly revision: number;
   readonly sourceBlockId?: string;
 }
 
@@ -300,7 +300,7 @@ export interface Location {
   readonly description?: string;
   readonly status?: string;
   readonly questId?: QuestId;
-  readonly revision?: number;
+  readonly revision: number;
   readonly sourceBlockId?: string;
 }
 
@@ -308,14 +308,17 @@ export interface Villain {
   readonly id: string;
   readonly name: string;
   readonly description?: string;
-  readonly revision?: number;
+  readonly revision: number;
   readonly sourceBlockId?: string;
 }
+
+export const PROMPT_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
+export type PromptStyle = (typeof PROMPT_STYLES)[number];
 
 export interface Prompt {
   readonly id: string;
   readonly name: string;
-  readonly style?: string;
+  readonly style: PromptStyle;
   readonly prompt: string;
   readonly sourceBlockId?: string;
 }
@@ -323,17 +326,17 @@ export interface Prompt {
 export interface Campaign {
   readonly id: string;
   readonly title: string;
-  readonly content?: string;
-  readonly revision?: number;
+  readonly content: string;
+  readonly revision: number;
   readonly sourceBlockId?: string;
 }
 
 export interface GuideBlock {
   readonly blockId: string;
-  readonly sortOrder?: number;
+  readonly sortOrder: number;
   readonly markdown: string;
-  readonly sourcePage?: string;
-  readonly sourceSequence?: number;
+  readonly sourcePage: string;
+  readonly sourceSequence: number;
 }
 
 export interface MutationJournalEntry {
