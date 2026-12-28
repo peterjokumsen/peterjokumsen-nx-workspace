@@ -444,4 +444,48 @@ describe('FamilyQuestQuestsComponent', () => {
     await fixture.componentInstance.submitNewQuest(new Event('submit'));
     expect(repository.submitRequest).toHaveBeenCalled();
   });
+
+  it('renders historical date-only timestamps explicitly and submits requests for unprefixed content IDs', async () => {
+    const productionQuest: QuestSummary = {
+      id: 'lantern-hollow',
+      title: 'The Lantern of Ember Hollow',
+      description: 'Gather stories.',
+      status: 'open',
+      revision: 2,
+      updatedAt: '2025-11-03' as QuestSummary['updatedAt'],
+    };
+    repository.listQuests.mockResolvedValue([productionQuest]);
+    repository.listRequests.mockResolvedValue([]);
+    repository.submitRequest.mockResolvedValue(
+      requestSummary({ id: 'created-request' }),
+    );
+    const element = await settle();
+    expect(element.textContent).toContain('Updated: 2025-11-03 (date only)');
+    expect(element.textContent).not.toContain('2025-11-03T');
+    buttonByText(element, 'Start').click();
+    await settle();
+    expect(repository.submitRequest).toHaveBeenLastCalledWith({
+      idempotencyKey: 'quest-start-1',
+      type: 'quest.start',
+      targetEntityId: 'lantern-hollow',
+      targetVersion: 2,
+      payload: {},
+    });
+  });
+
+  it('renders the objective as a fallback description for historical quests', async () => {
+    const historicalQuest: QuestSummary = {
+      id: 'picnic-2',
+      title: 'Picnic in Clover Meadow',
+      objective: 'Pack a basket and share memories.',
+      status: 'in-progress',
+      revision: 1,
+    };
+    repository.listQuests.mockResolvedValue([historicalQuest]);
+    repository.listRequests.mockResolvedValue([]);
+    const element = await settle();
+    expect(element.textContent).toContain('Picnic in Clover Meadow');
+    expect(element.textContent).toContain('Pack a basket and share memories.');
+    expect(element.textContent).not.toContain('undefined');
+  });
 });

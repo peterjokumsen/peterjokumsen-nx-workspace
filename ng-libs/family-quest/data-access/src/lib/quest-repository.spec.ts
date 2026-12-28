@@ -9,6 +9,7 @@ import {
   SYNTHETIC_QUESTS,
   SYNTHETIC_REQUEST_STORAGE_KEY,
   SyntheticQuestRepository,
+  resolveQuestDescription,
   toQuestSummary,
   toRequestSummary,
   type RequestStorage,
@@ -40,6 +41,7 @@ describe('SyntheticQuestRepository', () => {
       status: 'completed',
       completedByMemberId: 'member-sage',
       completedDate: '2026-01-03',
+      updatedAt: '2026-01-03',
     });
 
     const profiles = await repository.listGuildProfiles();
@@ -223,5 +225,26 @@ describe('SyntheticQuestRepository', () => {
         processorId: 'processor',
       }),
     ).toMatchObject({ targetVersion: 1, processorId: 'processor' });
+  });
+
+  it('uses the objective as a display fallback when a historical quest has no description', () => {
+    const summary = toQuestSummary({
+      id: 'historic-quest' as QuestSummary['id'],
+      title: 'Historic Quest',
+      objective: 'Preserved objective.',
+      status: 'open',
+      revision: 1,
+      updatedAt: '2025-11-03' as QuestSummary['updatedAt'],
+    });
+    expect(summary).not.toHaveProperty('description');
+    expect(summary.objective).toBe('Preserved objective.');
+    expect(resolveQuestDescription(summary)).toBe('Preserved objective.');
+    expect(
+      resolveQuestDescription({
+        description: 'Current description.',
+        objective: 'Objective fallback.',
+      }),
+    ).toBe('Current description.');
+    expect(resolveQuestDescription({})).toBe('');
   });
 });

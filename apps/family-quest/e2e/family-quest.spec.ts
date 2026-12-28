@@ -40,6 +40,9 @@ test('mobile journey: responsive navigation, guild profile edit and accessible p
     page.getByRole('heading', { name: 'The Lantern of Ember Hollow' }),
   ).toBeVisible();
   await expect(page.getByText('Open', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Updated: 2026-01-03 (date only)').first(),
+  ).toBeVisible();
 
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(page.getByText('Pending request: quest.start')).toBeVisible();

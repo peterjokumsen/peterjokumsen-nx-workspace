@@ -10,6 +10,7 @@ import { MatCardModule } from '@angular/material/card';
 import {
   FAMILY_QUEST_REPOSITORY,
   SYNTHETIC_PREVIEW_ACTOR,
+  formatRecordedTimestamp,
   type GuildProfile,
   type QuestRepository,
   type RequestSummary,
@@ -78,6 +79,12 @@ import {
                           profile.character.title ?? 'Guild Member'
                         }})
                       </p>
+                      @if (profile.character.updatedAt) {
+                        <p class="meta">
+                          Character updated:
+                          {{ formatTimestamp(profile.character.updatedAt) }}
+                        </p>
+                      }
                     } @else {
                       <p>No character linked yet.</p>
                     }
@@ -294,6 +301,7 @@ export class FamilyQuestGuildComponent implements OnInit {
   private updateSequence = 0;
 
   protected readonly previewMemberId = SYNTHETIC_PREVIEW_ACTOR.memberId;
+  protected readonly formatTimestamp = formatRecordedTimestamp;
   readonly profiles = signal<readonly GuildProfile[]>([]);
   readonly requests = signal<readonly RequestSummary[]>([]);
   readonly loading = signal(true);

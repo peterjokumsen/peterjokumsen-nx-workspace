@@ -213,4 +213,63 @@ describe('HttpQuestRepository', () => {
       }),
     ).rejects.toThrow(/invalid request/);
   });
+
+  it('preserves historical date-only timestamps and unprefixed content IDs in API responses', async () => {
+    const productionQuest: Quest = {
+      id: 'lantern-hollow' as Quest['id'],
+      title: 'The Lantern of Ember Hollow',
+      description: 'Synthetic production-shaped quest.',
+      status: 'open',
+      revision: 2,
+      updatedAt: '2025-11-03' as Quest['updatedAt'],
+    };
+    const historicalQuest: Quest = {
+      id: 'picnic-2' as Quest['id'],
+      title: 'Picnic in Clover Meadow',
+      objective: 'Pack a basket and share memories.',
+      status: 'in-progress',
+      revision: 1,
+      updatedAt: '2025-11-04' as Quest['updatedAt'],
+    };
+    const fetchImpl = jest.fn().mockResolvedValue(
+      jsonResponse({
+        quests: [productionQuest, historicalQuest],
+        members: [robin],
+        characters: [
+          {
+            ...character,
+            id: 'luna',
+            updatedAt: '2025-11-02',
+          },
+        ],
+        revisions: [
+          {
+            id: 'revision-lantern-hollow-1',
+            entityType: 'quest',
+            entityId: 'lantern-hollow',
+            revision: 2,
+            operation: 'imported',
+            revertible: true,
+          },
+        ],
+      }),
+    );
+    const repository = new HttpQuestRepository(fetchImpl);
+    await expect(repository.listQuests()).resolves.toEqual([
+      expect.objectContaining({
+        id: 'lantern-hollow',
+        updatedAt: '2025-11-03',
+      }),
+      expect.objectContaining({
+        id: 'picnic-2',
+        objective: 'Pack a basket and share memories.',
+        updatedAt: '2025-11-04',
+      }),
+    ]);
+    const guild = await repository.listGuildProfiles();
+    expect(guild[0]?.character).toMatchObject({
+      id: 'luna',
+      updatedAt: '2025-11-02',
+    });
+  });
 });

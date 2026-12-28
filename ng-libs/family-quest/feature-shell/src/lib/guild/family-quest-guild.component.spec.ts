@@ -25,6 +25,9 @@ function createProfile(overrides: Partial<GuildProfile> = {}): GuildProfile {
       >['memberId'],
       name: 'Luna',
       title: 'Lantern Keeper',
+      updatedAt: '2025-11-02' as NonNullable<
+        GuildProfile['character']
+      >['updatedAt'],
     },
     ...overrides,
   };
@@ -89,6 +92,9 @@ describe('FamilyQuestGuildComponent', () => {
     let element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('h2')?.textContent).toContain('Robin');
     expect(element.textContent).toContain('Character: Luna (Lantern Keeper)');
+    expect(element.textContent).toContain(
+      'Character updated: 2025-11-02 (date only)',
+    );
     expect(element.textContent).toContain(
       'Canonical guild profiles are read-only',
     );
