@@ -14,3 +14,4 @@ export * from './lib/seed';
 export * from './lib/serializer';
 export * from './lib/sheets-repository';
 export * from './lib/transport';
+export * from './lib/verified-repository';

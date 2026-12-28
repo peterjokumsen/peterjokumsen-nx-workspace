@@ -61,6 +61,7 @@ import {
   type DurableRequestRecord,
   type StoredMember,
 } from './rows';
+import type { FamilyQuestRuntimeIdentity } from './runtime-verification';
 import {
   FAMILY_QUEST_SHEET_NAMES,
   readFamilyQuestSheetTables,
@@ -75,6 +76,7 @@ import type { GoogleSheetsTransport } from './transport';
 export interface SheetsFamilyQuestRepositoryOptions {
   readonly transport: GoogleSheetsTransport;
   readonly spreadsheetId: string;
+  readonly environment?: 'staging' | 'production';
   readonly clock?: Clock;
   readonly serializer?: WriteSerializer;
 }
@@ -173,6 +175,7 @@ function buildPlannedWrites(operation: string, result: unknown): PlannedWrites {
 }
 
 export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
+  readonly runtimeIdentity?: FamilyQuestRuntimeIdentity;
   private readonly transport: GoogleSheetsTransport;
   private readonly spreadsheetId: string;
   private readonly clock: Clock;
@@ -183,6 +186,19 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     this.spreadsheetId = options.spreadsheetId;
     this.clock = options.clock ?? createSystemClock();
     this.serializer = options.serializer;
+    const environment =
+      options.environment ??
+      (
+        options.transport as {
+          readonly environment?: 'staging' | 'production';
+        }
+      ).environment;
+    if (environment !== undefined) {
+      this.runtimeIdentity = {
+        environment,
+        spreadsheetId: options.spreadsheetId,
+      };
+    }
   }
 
   async listQuests(actor: AuthenticatedActor): Promise<readonly Quest[]> {
