@@ -17,13 +17,72 @@ import type {
   TransitionQuestInput,
   VerifiedIdentity,
 } from '@peterjokumsen/family-quest/domain';
-import type { FamilyQuestRuntimeVerifier } from './runtime-verification';
+import {
+  FamilyQuestRuntimeConfigurationError,
+  type FamilyQuestRuntimeIdentity,
+  type FamilyQuestRuntimeVerifier,
+} from './runtime-verification';
+
+export interface RuntimeBoundFamilyQuestRepository
+  extends FamilyQuestRepository {
+  readonly runtimeIdentity: FamilyQuestRuntimeIdentity;
+}
+
+function repositoryIdentity(
+  repository: FamilyQuestRepository,
+): FamilyQuestRuntimeIdentity | undefined {
+  const candidate = repository as FamilyQuestRepository & {
+    readonly runtimeIdentity?: FamilyQuestRuntimeIdentity;
+    readonly environment?: unknown;
+    readonly spreadsheetId?: unknown;
+  };
+  if (candidate.runtimeIdentity !== undefined) {
+    return candidate.runtimeIdentity;
+  }
+  if (
+    (candidate.environment === 'staging' ||
+      candidate.environment === 'production') &&
+    typeof candidate.spreadsheetId === 'string'
+  ) {
+    return {
+      environment: candidate.environment,
+      spreadsheetId: candidate.spreadsheetId,
+    };
+  }
+  return undefined;
+}
+
+function assertRuntimeBinding(
+  repository: FamilyQuestRepository,
+  verifier: FamilyQuestRuntimeVerifier,
+): void {
+  const verifierIdentity = verifier.identity;
+  if (
+    verifierIdentity === undefined ||
+    (verifierIdentity.environment !== 'staging' &&
+      verifierIdentity.environment !== 'production') ||
+    typeof verifierIdentity.spreadsheetId !== 'string' ||
+    verifierIdentity.spreadsheetId === ''
+  ) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+  const boundIdentity = repositoryIdentity(repository);
+  if (
+    boundIdentity !== undefined &&
+    (boundIdentity.environment !== verifierIdentity.environment ||
+      boundIdentity.spreadsheetId !== verifierIdentity.spreadsheetId)
+  ) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
 
 export class VerifiedFamilyQuestRepository implements FamilyQuestRepository {
   constructor(
     private readonly repository: FamilyQuestRepository,
     private readonly verifier: FamilyQuestRuntimeVerifier,
-  ) {}
+  ) {
+    assertRuntimeBinding(repository, verifier);
+  }
 
   private async read<T>(operation: () => Promise<T>): Promise<T> {
     await this.verifier.verify();
@@ -32,9 +91,15 @@ export class VerifiedFamilyQuestRepository implements FamilyQuestRepository {
 
   private async write<T>(operation: () => Promise<T>): Promise<T> {
     await this.verifier.verify();
-    const result = await operation();
-    await this.verifier.verifyAfterWrite();
-    return result;
+    this.verifier.invalidate();
+    try {
+      const result = await operation();
+      await this.verifier.verifyAfterWrite();
+      return result;
+    } catch (error) {
+      this.verifier.invalidate();
+      throw error;
+    }
   }
 
   listQuests(actor: AuthenticatedActor): Promise<readonly Quest[]> {

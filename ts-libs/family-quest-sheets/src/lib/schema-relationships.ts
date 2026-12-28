@@ -224,7 +224,9 @@ function validateProgressRefs(
   index: EntityIndex,
 ): void {
   const questIds = index.entityIds['quest'] as ReadonlySet<string>;
-  const progressIds = index.entityIds['progress'] as ReadonlySet<string>;
+  const progressById = new Map(
+    progress.map((event) => [event.id as string, event]),
+  );
   for (const event of progress) {
     if (!questIds.has(event.questId)) {
       fail(
@@ -237,14 +239,20 @@ function validateProgressRefs(
       event.actorMemberId,
       'QuestProgress.actorId',
     );
-    if (
-      event.relatedEventId !== undefined &&
-      !progressIds.has(event.relatedEventId)
-    ) {
-      fail(
-        'QuestProgress relatedEventId references a missing event.',
-        'QuestProgress.relatedEventId',
-      );
+    if (event.relatedEventId !== undefined) {
+      const related = progressById.get(event.relatedEventId);
+      if (related === undefined) {
+        fail(
+          'QuestProgress relatedEventId references a missing event.',
+          'QuestProgress.relatedEventId',
+        );
+      }
+      if (related.questId !== event.questId) {
+        fail(
+          'QuestProgress relatedEventId references an event for a different quest.',
+          'QuestProgress.relatedEventId',
+        );
+      }
     }
   }
 }
@@ -318,8 +326,12 @@ function validateLocationRefs(
 
 function validateInvitationRefs(
   invitations: readonly Invitation[],
+  storedMembers: readonly StoredMember[],
   index: EntityIndex,
 ): void {
+  const membersById = new Map(
+    storedMembers.map((stored) => [stored.member.id as string, stored]),
+  );
   for (const invitation of invitations) {
     assertMemberExists(
       index.memberIds,
@@ -331,6 +343,31 @@ function validateInvitationRefs(
       invitation.acceptedByMemberId,
       'Invitations.claimedBy',
     );
+    if (invitation.status === 'accepted') {
+      if (invitation.acceptedByMemberId === undefined) {
+        fail(
+          'Accepted invitations require a claiming member.',
+          'Invitations.claimedBy',
+        );
+      }
+      const claimingMember = membersById.get(invitation.acceptedByMemberId);
+      if (
+        claimingMember === undefined ||
+        claimingMember.identity.provider !==
+          invitation.recipientIdentityProvider ||
+        claimingMember.identity.subject !== invitation.recipientIdentitySubject
+      ) {
+        fail(
+          'Accepted invitation recipient identity must match the claiming member identity.',
+          'Invitations.recipientIdentitySubject',
+        );
+      }
+    } else if (invitation.acceptedByMemberId !== undefined) {
+      fail(
+        'Only accepted invitations may have a claiming member.',
+        'Invitations.claimedBy',
+      );
+    }
   }
 }
 
@@ -579,7 +616,11 @@ export function assertFamilyQuestV2Relationships(
   validateAdventureRefs(rawTables.Adventures as readonly Adventure[], index);
   validateInventoryRefs(rawTables.Inventory as readonly InventoryItem[], index);
   validateLocationRefs(rawTables.Locations as readonly Location[], index);
-  validateInvitationRefs(rawTables.Invitations as readonly Invitation[], index);
+  validateInvitationRefs(
+    rawTables.Invitations as readonly Invitation[],
+    rawTables.Members as readonly StoredMember[],
+    index,
+  );
   validateInvitationUniqueness(rawTables.Invitations as readonly Invitation[]);
   validateRevisionRefs(
     rawTables.Revisions as readonly RevisionRecordV2[],

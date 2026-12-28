@@ -5,12 +5,14 @@ export interface DriveFileMetadata {
   readonly name: string;
   readonly mimeType: string;
   readonly parents?: readonly string[];
+  readonly trashed?: boolean;
 }
 
 export interface GoogleDriveTransport {
   listFiles(folderId: string): Promise<readonly DriveFileMetadata[]>;
   getFileMetadata(fileId: string): Promise<DriveFileMetadata>;
   getFileContent(fileId: string): Promise<string>;
+  getFileBytes(fileId: string): Promise<Uint8Array>;
 }
 
 export class GoogleDriveHttpTransport implements GoogleDriveTransport {
@@ -50,7 +52,7 @@ export class GoogleDriveHttpTransport implements GoogleDriveTransport {
   async listFiles(folderId: string): Promise<readonly DriveFileMetadata[]> {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed=false`,
-      fields: 'files(id,name,mimeType,parents)',
+      fields: 'files(id,name,mimeType,parents,trashed)',
     });
     const response = await this.request(`/files?${params.toString()}`);
     const body = (await response.json()) as { files?: DriveFileMetadata[] };
@@ -59,7 +61,7 @@ export class GoogleDriveHttpTransport implements GoogleDriveTransport {
 
   async getFileMetadata(fileId: string): Promise<DriveFileMetadata> {
     const response = await this.request(
-      `/files/${fileId}?fields=id,name,mimeType,parents`,
+      `/files/${fileId}?fields=id,name,mimeType,parents,trashed`,
     );
     return (await response.json()) as DriveFileMetadata;
   }
@@ -67,6 +69,11 @@ export class GoogleDriveHttpTransport implements GoogleDriveTransport {
   async getFileContent(fileId: string): Promise<string> {
     const response = await this.request(`/files/${fileId}?alt=media`);
     return response.text();
+  }
+
+  async getFileBytes(fileId: string): Promise<Uint8Array> {
+    const response = await this.request(`/files/${fileId}?alt=media`);
+    return new Uint8Array(await response.arrayBuffer());
   }
 }
 
@@ -78,7 +85,7 @@ export function createGoogleDriveTransport(
 
 interface FakeDriveFile {
   readonly metadata: DriveFileMetadata;
-  readonly content: string;
+  readonly bytes: Uint8Array;
 }
 
 export class FakeGoogleDriveTransport implements GoogleDriveTransport {
@@ -89,8 +96,12 @@ export class FakeGoogleDriveTransport implements GoogleDriveTransport {
     this.environment = environment;
   }
 
-  setFile(metadata: DriveFileMetadata, content: string): void {
-    this.files.set(metadata.id, { metadata, content });
+  setFile(metadata: DriveFileMetadata, content: string | Uint8Array): void {
+    const bytes =
+      typeof content === 'string'
+        ? new TextEncoder().encode(content)
+        : new Uint8Array(content);
+    this.files.set(metadata.id, { metadata, bytes });
   }
 
   deleteFile(fileId: string): void {
@@ -116,6 +127,14 @@ export class FakeGoogleDriveTransport implements GoogleDriveTransport {
     if (file === undefined) {
       throw new Error('Synthetic Drive file not found.');
     }
-    return file.content;
+    return new TextDecoder().decode(file.bytes);
+  }
+
+  async getFileBytes(fileId: string): Promise<Uint8Array> {
+    const file = this.files.get(fileId);
+    if (file === undefined) {
+      throw new Error('Synthetic Drive file not found.');
+    }
+    return new Uint8Array(file.bytes);
   }
 }

@@ -9,6 +9,7 @@ import {
   parseIsoDate,
   parseIsoDateTime,
   parseMemberId,
+  parseProgressEventId,
   type EditorialRequest,
 } from '@peterjokumsen/family-quest/domain';
 import {
@@ -595,5 +596,50 @@ describe('Family Quest v2 relationship and field integrity', () => {
         testCase.expected as RegExp,
       );
     }
+  });
+
+  it('rejects cross-quest progress links and mismatched accepted invitation identities', () => {
+    const nextQuest = SYNTHETIC_FAMILY_QUESTS[1];
+    const crossQuestTables = cloneTables(createRelatedTables());
+    crossQuestTables.Quests.push(encodeQuestRowV2(nextQuest));
+    const nextProgress = {
+      id: parseProgressEventId('progress-other-quest-1'),
+      questId: nextQuest.id,
+      revision: 1,
+      type: 'started' as const,
+      actorMemberId: parseMemberId('member-sage'),
+      occurredAt: T1,
+      previousStatus: 'open' as const,
+      newStatus: 'in-progress' as const,
+    };
+    crossQuestTables.QuestProgress.push(encodeQuestProgressRowV2(nextProgress));
+    setCell(
+      crossQuestTables,
+      'QuestProgress',
+      1,
+      'relatedEventId',
+      nextProgress.id,
+    );
+    expect(() =>
+      validateFamilyQuestV2RelationshipIntegrity(crossQuestTables),
+    ).toThrow(/relatedEventId references an event for a different quest/);
+
+    const acceptedTables = cloneTables(createRelatedTables());
+    setCell(acceptedTables, 'Invitations', 1, 'status', 'accepted');
+    setCell(acceptedTables, 'Invitations', 1, 'claimedBy', 'member-rowan');
+    setCell(acceptedTables, 'Invitations', 1, 'claimedAt', T1);
+    expect(() =>
+      validateFamilyQuestV2RelationshipIntegrity(acceptedTables),
+    ).toThrow(/Accepted invitation recipient identity must match/);
+    setCell(
+      acceptedTables,
+      'Invitations',
+      1,
+      'recipientIdentitySubject',
+      'synthetic-rowan',
+    );
+    expect(
+      validateFamilyQuestV2RelationshipIntegrity(acceptedTables).Invitations,
+    ).toHaveLength(1);
   });
 });

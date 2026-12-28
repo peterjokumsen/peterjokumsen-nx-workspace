@@ -8,6 +8,7 @@ import type {
   FamilyQuestRuntimeEnvironment,
   GoogleDriveTransport,
 } from './google-drive-transport';
+import type { AssetRecordV2 } from './rows';
 import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
   loadCanonicalFamilyQuestSchemaContract,
@@ -28,11 +29,17 @@ export class FamilyQuestRuntimeConfigurationError extends FamilyQuestError {
   }
 }
 
+export interface FamilyQuestRuntimeIdentity {
+  readonly environment: FamilyQuestRuntimeEnvironment;
+  readonly spreadsheetId: string;
+}
+
 export interface FamilyQuestRuntimeConfig {
   readonly environment: FamilyQuestRuntimeEnvironment;
   readonly spreadsheetId: string;
   readonly schemaAssetFileId: string;
   readonly schemaAssetFolderId: string;
+  readonly assetsFolderId?: string;
   readonly expectedSchemaDigest?: string;
   readonly schemaCacheTtlMs?: number;
 }
@@ -46,6 +53,7 @@ export interface FamilyQuestRuntimeVerificationOptions {
 
 export interface VerifiedFamilyQuestRuntime {
   readonly environment: FamilyQuestRuntimeEnvironment;
+  readonly spreadsheetId: string;
   readonly schemaVersion: 2;
   readonly layoutName: string;
   readonly schemaDigest: string;
@@ -53,6 +61,7 @@ export interface VerifiedFamilyQuestRuntime {
 }
 
 export interface FamilyQuestRuntimeVerifier {
+  readonly identity: FamilyQuestRuntimeIdentity;
   verify(): Promise<VerifiedFamilyQuestRuntime>;
   verifyAfterWrite(): Promise<VerifiedFamilyQuestRuntime>;
   invalidate(): void;
@@ -76,6 +85,9 @@ function validateConfig(config: FamilyQuestRuntimeConfig): void {
   assertNonEmptyIdentifier(config.spreadsheetId);
   assertNonEmptyIdentifier(config.schemaAssetFileId);
   assertNonEmptyIdentifier(config.schemaAssetFolderId);
+  if (config.assetsFolderId !== undefined) {
+    assertNonEmptyIdentifier(config.assetsFolderId);
+  }
   if (
     config.expectedSchemaDigest !== undefined &&
     config.expectedSchemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
@@ -96,6 +108,52 @@ function assertTransportEnvironment(
     .environment;
   if (environment !== expected) {
     throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
+
+async function verifyEnabledAssets(
+  options: FamilyQuestRuntimeVerificationOptions,
+  assets: readonly AssetRecordV2[],
+): Promise<void> {
+  const enabledAssets = assets.filter((asset) => asset.enabled);
+  if (enabledAssets.length === 0) {
+    return;
+  }
+  const assetsFolderId = options.config.assetsFolderId;
+  if (assetsFolderId === undefined) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+  for (const asset of enabledAssets) {
+    if (
+      asset.storageProvider !== 'google-drive' ||
+      asset.driveFileId === undefined ||
+      asset.driveFileId === options.config.schemaAssetFileId ||
+      asset.fileName === undefined ||
+      asset.mediaType === undefined ||
+      asset.byteSize === undefined ||
+      asset.sha256 === undefined
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    const metadata = await options.driveTransport.getFileMetadata(
+      asset.driveFileId,
+    );
+    if (
+      metadata.id !== asset.driveFileId ||
+      metadata.trashed === true ||
+      metadata.name !== asset.fileName ||
+      metadata.mimeType !== asset.mediaType ||
+      !(metadata.parents ?? []).includes(assetsFolderId)
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    const bytes = await options.driveTransport.getFileBytes(asset.driveFileId);
+    if (
+      bytes.byteLength !== asset.byteSize ||
+      sha256Hex(bytes) !== asset.sha256.toLowerCase()
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
   }
 }
 
@@ -153,8 +211,13 @@ async function performVerification(
     ) {
       throw new FamilyQuestRuntimeConfigurationError();
     }
+    await verifyEnabledAssets(
+      options,
+      validated.tables.Assets as readonly AssetRecordV2[],
+    );
     return {
       environment: options.config.environment,
+      spreadsheetId: options.config.spreadsheetId,
       schemaVersion: 2,
       layoutName: validated.layoutName,
       schemaDigest: validated.schemaDigest,
@@ -254,6 +317,10 @@ export function createFamilyQuestRuntimeVerifier(
   };
 
   return {
+    identity: {
+      environment: options.config.environment,
+      spreadsheetId: options.config.spreadsheetId,
+    },
     verify,
     async verifyAfterWrite() {
       invalidate();
