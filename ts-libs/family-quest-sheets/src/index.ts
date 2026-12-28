@@ -2,6 +2,7 @@ export * from './lib/backup';
 export * from './lib/google-auth';
 export * from './lib/google-drive-transport';
 export * from './lib/google-sheets-transport';
+export * from './lib/migration';
 export * from './lib/rows';
 export * from './lib/schema';
 export * from './lib/schema-contract';
