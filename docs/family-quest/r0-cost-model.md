@@ -154,10 +154,12 @@ marked unverified.
 - **GitHub Actions:** existing `ci-all.yml` and `deploy.yml` use standard
   GitHub-hosted runners on a public repository. No new paid runner or workflow
   service expected; matrix runtime increases only.
-- **Google Sheets/Drive:** no Google integration or credentials exist in the
-  repository yet. A dedicated service account and existing Google account
-  storage/quota are external to Azure; verify no paid Google plan or API is
-  required before #248/#258.
+- **Google Sheets/Drive:** offline read-only integration code and synthetic
+  transports exist, but no live credentials are in the repository and live
+  writes are not activated. A dedicated service account and existing Google
+  account storage/quota are external to Azure; verify no paid Google plan or
+  API is required before authorized integration/#258. ChatGPT manual
+  processing requires no paid AI API or automated worker.
 
 ## Conditional monthly cost estimate (R0)
 

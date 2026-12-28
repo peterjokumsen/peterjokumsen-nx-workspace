@@ -65,8 +65,9 @@ not live readiness evidence.
     app settings to read. No live Google secrets are present or passed;
   - **production target:** copies the same static output and, only if present
     later, packages `dist/apps/family-quest/api` as `api/` after the same
-    forbidden-file checks. The real API is **not implemented yet** (#248/#249);
-    the packaging seam was validated with a synthetic disposable temp API
+    forbidden-file checks. The API composition root exists locally with the
+    request queue, but no live API host/deployment is activated yet (#248/#249/
+    #258); the packaging seam was validated with a synthetic disposable temp API
     artifact/tests and production builds show 0 API bytes. SWA app settings
     preview-copy isolation remains an owner decision from ADR-001 before real
     Google credentials are attached;

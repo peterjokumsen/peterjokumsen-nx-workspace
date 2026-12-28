@@ -3,8 +3,6 @@ export type FamilyQuestErrorCode =
   | 'unauthenticated'
   | 'forbidden'
   | 'not-found'
-  | 'revision-conflict'
-  | 'invalid-transition'
   | 'idempotency-conflict'
   | 'internal-error';
 
@@ -24,8 +22,6 @@ const ERROR_STATUS: Readonly<Record<FamilyQuestErrorCode, number>> = {
   unauthenticated: 401,
   forbidden: 403,
   'not-found': 404,
-  'revision-conflict': 409,
-  'invalid-transition': 409,
   'idempotency-conflict': 409,
   'internal-error': 500,
 };
@@ -83,34 +79,6 @@ export class NotFoundError extends FamilyQuestError {
       resource,
       id,
     });
-  }
-}
-
-export class RevisionConflictError extends FamilyQuestError {
-  constructor(
-    entityId: string,
-    expectedRevision: number,
-    actualRevision: number,
-  ) {
-    super(
-      'revision-conflict',
-      `Expected revision ${expectedRevision} for '${entityId}' but found ${actualRevision}.`,
-      {
-        entityId,
-        expectedRevision,
-        actualRevision,
-      },
-    );
-  }
-}
-
-export class InvalidTransitionError extends FamilyQuestError {
-  constructor(from: string, action: string) {
-    super(
-      'invalid-transition',
-      `Cannot apply '${action}' to a quest in '${from}' status.`,
-      { from, action },
-    );
   }
 }
 

@@ -14,7 +14,6 @@ import {
   ASSET_PURPOSES,
   ASSET_STYLES,
   ASSET_THEMES,
-  DISPUTE_RESOLUTION_OUTCOMES,
   IDENTITY_PROVIDERS,
   INVITATION_STATUSES,
   MEMBER_ROLES,
@@ -32,7 +31,6 @@ import {
   type Member,
   type ProgressEvent,
   type Quest,
-  type QuestStatus,
   type RevisionRecord,
 } from './models';
 
@@ -657,12 +655,4 @@ export function assertValidFamilyQuestRequest(
       ),
     }),
   };
-}
-
-export function assertQuestStatus(value: unknown, field: string): QuestStatus {
-  return assertEnum(value, QUEST_STATUSES, field);
-}
-
-export function assertDisputeOutcome(value: unknown, field: string) {
-  return assertEnum(value, DISPUTE_RESOLUTION_OUTCOMES, field);
 }

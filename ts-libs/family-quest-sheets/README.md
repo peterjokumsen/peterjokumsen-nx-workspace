@@ -1,20 +1,25 @@
 # @peterjokumsen/family-quest/sheets
 
-Versioned Google Sheets repository adapter seam for Family Quest, reusing
-`@peterjokumsen/family-quest/domain` and the shared API composition root from
-`@peterjokumsen/family-quest/api`.
+Canonical Google Sheets/Drive adapter for Family Quest using one current
+schema (`schemaVersion: 3`, `schema.json`, 18 tabs). ChatGPT owns canonical
+family content; the application reads canonical content and submits changes
+only to the `Requests` queue.
 
-The adapter ships with an in-memory fake Google Sheets transport and synthetic
-fixtures only. Live Google credentials, service-account setup and writable
-production deployment remain disabled pending owner authorization under #258;
-see `docs/family-quest/sheets-repository.md`.
+The package provides:
 
-The canonical v2 `schema.json` contract has complete strict codecs for all 19
-tabs, full-range report-only version detection, offline dry-run/durable
-backup/state/apply/verify/rollback migration, runtime environment, digest and
-enabled-asset verification, relationship integrity checks, a verified
-repository guard and a functional `SheetsFamilyQuestRepositoryV2` adapter with
-durable `MutationJournal` recovery and migrated-journal replay. The v2
-adapter is disabled by default (`activation: 'disabled'`) and all v2 paths
-remain offline only; they are not activated against staging or production
-spreadsheets and the existing repository-v1 runtime remains the default.
+- canonical schema loader/digest validation, strict header/cell/table checks and
+  tolerant historical decoding for genuinely unknown provenance;
+- a read-only canonical content repository with append-only `Requests` writes
+  and a narrow security-only invitation/member write path (disabled unless
+  `writeEnabled: true`);
+- environment-bound runtime verification of Drive `schema.json` mirror bytes,
+  Meta version/digest, canonical tables and enabled private Drive assets, with
+  bounded caching/fail-closed generic errors;
+- deterministic fake Google Sheets/Drive transports and synthetic tests. No
+  live credentials, spreadsheet writes, migration/backup writer or
+  `MutationJournal` exist.
+
+See
+[`docs/family-quest/sheets-repository.md`](../../docs/family-quest/sheets-repository.md)
+and
+[`docs/family-quest/schema-reconciliation.md`](../../docs/family-quest/schema-reconciliation.md).

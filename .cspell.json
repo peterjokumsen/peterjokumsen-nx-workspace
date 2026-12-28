@@ -95,7 +95,17 @@
     "worktree",
     "worktrees",
     "xlink",
-    "yamllint"
+    "yamllint",
+    "ChatGPT",
+    "revertible",
+    "reconciliation",
+    "reconcile",
+    "reconciled",
+    "idempotency",
+    "idempotent",
+    "backup",
+    "backups",
+    "unclaimable"
   ],
   "version": "0.2"
 }
