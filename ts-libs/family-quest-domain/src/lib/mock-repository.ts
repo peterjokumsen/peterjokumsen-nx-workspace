@@ -5,7 +5,6 @@ import {
 } from './authorization';
 import { createDeterministicClock, type Clock } from './clock';
 import {
-  AuthenticationError,
   AuthorizationError,
   DomainValidationError,
   IdempotencyConflictError,
@@ -73,7 +72,6 @@ import {
   assertEnum,
   assertOptionalText,
   assertRecord,
-  assertStableIdText,
   assertText,
   assertValidCharacter,
   assertValidFamilyQuestRequest,
@@ -475,7 +473,7 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
         assertRevertibleRevision(
           this.state.revisions,
           target,
-          String(submission.payload['revisionId']),
+          payloadText(submission.payload, 'revisionId'),
         );
         return;
       default:
@@ -485,6 +483,16 @@ export class SyntheticFamilyQuestRepository implements FamilyQuestRepository {
         );
     }
   }
+}
+
+function payloadText(payload: Record<string, unknown>, key: string): string {
+  const value = payload[key];
+  if (typeof value !== 'string') {
+    throw new DomainValidationError(`request.payload.${key} must be text.`, {
+      field: `request.payload.${key}`,
+    });
+  }
+  return value;
 }
 
 function questFromCreatePayload(
@@ -574,23 +582,18 @@ function trackProgressTransition(
   });
 }
 
-function revisionFor(
-  entityType: string,
-  entityId: string,
+function questRevisionFor(
   request: FamilyQuestRequest,
   processedAt: string,
+  entityId: string,
   operation: string,
   newVersion: number,
-  snapshot: Record<string, unknown> | null,
+  snapshot: Record<string, unknown>,
   previousVersion?: number,
-  id = buildRevisionId(parseQuestId(entityId), newVersion),
 ): RevisionRecord {
   return assertValidRevisionRecord({
-    id:
-      entityType === 'quest'
-        ? id
-        : `revision-${entityType}-${String(request.id).slice('request-'.length)}-${newVersion}`,
-    entityType,
+    id: buildRevisionId(parseQuestId(entityId), newVersion),
+    entityType: 'quest',
     entityId,
     actorId: request.requesterId,
     occurredAt: parseIsoDateTime(processedAt, 'request.processedAt'),
@@ -669,7 +672,6 @@ export class SyntheticFamilyQuestProcessor {
     request: FamilyQuestRequest,
     processedAt: string,
   ): { readonly references: readonly Record<string, unknown>[] } {
-    const target = request.targetEntityId;
     switch (request.type) {
       case 'quest.create': {
         const quest = questFromCreatePayload(request, processedAt);
@@ -681,17 +683,9 @@ export class SyntheticFamilyQuestProcessor {
         this.state.quests = [...this.state.quests, quest];
         this.state.revisions = [
           ...this.state.revisions,
-          revisionFor(
-            'quest',
-            quest.id,
-            request,
-            processedAt,
-            'created',
-            1,
-            { ...quest },
-            undefined,
-            buildRevisionId(quest.id, 1),
-          ),
+          questRevisionFor(request, processedAt, quest.id, 'created', 1, {
+            ...quest,
+          }),
         ];
         return {
           references: [
@@ -833,11 +827,10 @@ export class SyntheticFamilyQuestProcessor {
       );
       this.state.revisions = [
         ...this.state.revisions,
-        revisionFor(
-          'quest',
-          updated.id,
+        questRevisionFor(
           request,
           processedAt,
+          updated.id,
           'edited',
           updated.revision,
           { ...updated },
@@ -923,11 +916,10 @@ export class SyntheticFamilyQuestProcessor {
     this.state.quests = this.state.quests.map((candidate) =>
       candidate.id === quest.id ? restored : candidate,
     );
-    const revertRevision = revisionFor(
-      'quest',
-      restored.id,
+    const revertRevision = questRevisionFor(
       request,
       processedAt,
+      restored.id,
       'reverted',
       restored.revision,
       { ...restored },
@@ -1013,7 +1005,7 @@ export class SyntheticFamilyQuestProcessor {
     }
     const outcome =
       request.type === 'quest.resolve-dispute'
-        ? String(request.payload['outcome'])
+        ? payloadText(request.payload, 'outcome')
         : undefined;
     const nextStatus = assertEnum(
       definition.next(outcome),
@@ -1080,11 +1072,10 @@ export class SyntheticFamilyQuestProcessor {
     this.state.progressEvents = [...this.state.progressEvents, progress];
     this.state.revisions = [
       ...this.state.revisions,
-      revisionFor(
-        'quest',
-        updated.id,
+      questRevisionFor(
         request,
         processedAt,
+        updated.id,
         definition.resultType,
         updated.revision,
         { ...updated },
@@ -1141,12 +1132,3 @@ export function createSyntheticFamilyQuestEnvironment(
     processor: new SyntheticFamilyQuestProcessor(state),
   };
 }
-
-export function assertKnownSyntheticActor(
-  memberId: string,
-): AuthenticatedActor {
-  const parsed = parseMemberId(memberId);
-  return { memberId: parsed };
-}
-
-export { assertStableIdText, AuthenticationError };

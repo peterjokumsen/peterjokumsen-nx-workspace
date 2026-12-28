@@ -106,7 +106,6 @@ function loadContract(): FamilyQuestSchemaContract {
 export const FAMILY_QUEST_SHEET_NAMES = Object.keys(
   loadContract().sheets,
 ) as readonly string[];
-export type FamilyQuestSheetName = string;
 
 export const FAMILY_QUEST_SHEET_HEADERS: Readonly<
   Record<string, readonly string[]>
@@ -223,6 +222,110 @@ export function assertFamilyQuestSheetHeader(
   return expected;
 }
 
+function assertStringCell(
+  field: string,
+  column: FamilyQuestSchemaColumn,
+  value: SheetCellValue,
+): void {
+  if (typeof value !== 'string') {
+    throw new DomainValidationError(`${field} must be text.`, { field });
+  }
+  if (column.maxLength !== undefined && value.length > column.maxLength) {
+    throw new DomainValidationError(`${field} is too long.`, { field });
+  }
+  if (column.enum !== undefined && !column.enum.includes(value)) {
+    throw new DomainValidationError(`${field} is not an allowed value.`, {
+      field,
+    });
+  }
+  if (column.pattern !== undefined && !new RegExp(column.pattern).test(value)) {
+    throw new DomainValidationError(`${field} has an invalid format.`, {
+      field,
+    });
+  }
+}
+
+function parseIntegerCell(value: SheetCellValue): number {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'string' && /^(?:0|[1-9]\d*)$/.test(value)) {
+    return Number(value);
+  }
+  return Number.NaN;
+}
+
+function assertIntegerCell(
+  field: string,
+  column: FamilyQuestSchemaColumn,
+  value: SheetCellValue,
+): void {
+  const parsed = parseIntegerCell(value);
+  if (
+    !Number.isSafeInteger(parsed) ||
+    (column.minimum !== undefined && parsed < column.minimum)
+  ) {
+    throw new DomainValidationError(`${field} must be an integer.`, { field });
+  }
+}
+
+function assertJsonCell(
+  field: string,
+  column: FamilyQuestSchemaColumn,
+  value: SheetCellValue,
+): void {
+  if (typeof value !== 'string') {
+    throw new DomainValidationError(`${field} must contain JSON text.`, {
+      field,
+    });
+  }
+  if (value.length > 100000) {
+    throw new DomainValidationError(`${field} is too large.`, { field });
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value) as unknown;
+  } catch {
+    throw new DomainValidationError(`${field} must contain valid JSON.`, {
+      field,
+    });
+  }
+  const isRecord =
+    typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  switch (column.jsonType) {
+    case 'object':
+      if (!isRecord) {
+        throw new DomainValidationError(`${field} must be a JSON object.`, {
+          field,
+        });
+      }
+      return;
+    case 'object-or-null':
+      if (parsed !== null && !isRecord) {
+        throw new DomainValidationError(
+          `${field} must be a JSON object or null.`,
+          { field },
+        );
+      }
+      return;
+    case 'array':
+      if (!Array.isArray(parsed)) {
+        throw new DomainValidationError(`${field} must be a JSON array.`, {
+          field,
+        });
+      }
+      return;
+    case 'array-or-null':
+      if (parsed !== null && !Array.isArray(parsed)) {
+        throw new DomainValidationError(
+          `${field} must be a JSON array or null.`,
+          { field },
+        );
+      }
+      return;
+  }
+}
+
 function assertCellType(
   sheet: string,
   column: FamilyQuestSchemaColumn,
@@ -233,112 +336,28 @@ function assertCellType(
     return;
   }
   switch (column.type) {
-    case 'string': {
-      if (typeof value !== 'string') {
-        throw new DomainValidationError(`${field} must be text.`, { field });
-      }
-      if (column.maxLength !== undefined && value.length > column.maxLength) {
-        throw new DomainValidationError(`${field} is too long.`, { field });
-      }
-      if (column.enum !== undefined && !column.enum.includes(value)) {
-        throw new DomainValidationError(`${field} is not an allowed value.`, {
-          field,
-        });
-      }
-      if (
-        column.pattern !== undefined &&
-        !new RegExp(column.pattern).test(value)
-      ) {
-        throw new DomainValidationError(`${field} has an invalid format.`, {
-          field,
-        });
-      }
+    case 'string':
+      assertStringCell(field, column, value);
       return;
-    }
-    case 'integer': {
-      const parsed =
-        typeof value === 'number'
-          ? value
-          : typeof value === 'string' && /^(?:0|[1-9]\d*)$/.test(value)
-            ? Number(value)
-            : Number.NaN;
-      if (
-        !Number.isSafeInteger(parsed) ||
-        (column.minimum !== undefined && parsed < column.minimum)
-      ) {
-        throw new DomainValidationError(`${field} must be an integer.`, {
-          field,
-        });
-      }
+    case 'integer':
+      assertIntegerCell(field, column, value);
       return;
-    }
-    case 'boolean': {
+    case 'boolean':
       if (typeof value !== 'boolean' && value !== 'true' && value !== 'false') {
         throw new DomainValidationError(`${field} must be a boolean.`, {
           field,
         });
       }
       return;
-    }
     case 'date':
       parseIsoDate(value, field);
       return;
     case 'datetime':
       parseIsoDateTime(value, field);
       return;
-    case 'json': {
-      if (typeof value !== 'string') {
-        throw new DomainValidationError(`${field} must contain JSON text.`, {
-          field,
-        });
-      }
-      if (value.length > 100000) {
-        throw new DomainValidationError(`${field} is too large.`, { field });
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(value) as unknown;
-      } catch {
-        throw new DomainValidationError(`${field} must contain valid JSON.`, {
-          field,
-        });
-      }
-      if (column.jsonType === 'object') {
-        if (
-          typeof parsed !== 'object' ||
-          parsed === null ||
-          Array.isArray(parsed)
-        ) {
-          throw new DomainValidationError(`${field} must be a JSON object.`, {
-            field,
-          });
-        }
-      } else if (column.jsonType === 'object-or-null') {
-        if (
-          parsed !== null &&
-          (typeof parsed !== 'object' || Array.isArray(parsed))
-        ) {
-          throw new DomainValidationError(
-            `${field} must be a JSON object or null.`,
-            { field },
-          );
-        }
-      } else if (column.jsonType === 'array') {
-        if (!Array.isArray(parsed)) {
-          throw new DomainValidationError(`${field} must be a JSON array.`, {
-            field,
-          });
-        }
-      } else if (column.jsonType === 'array-or-null') {
-        if (parsed !== null && !Array.isArray(parsed)) {
-          throw new DomainValidationError(
-            `${field} must be a JSON array or null.`,
-            { field },
-          );
-        }
-      }
+    case 'json':
+      assertJsonCell(field, column, value);
       return;
-    }
   }
 }
 
@@ -424,12 +443,12 @@ function validateMetaRows(rows: readonly (readonly SheetCellValue[])[]): void {
     }
     values.set(key, value);
   }
-  const requiredKeys = [
+  const requiredKeys = new Set([
     'schemaVersion',
     'layoutName',
     'schemaDigest',
     'initializedAt',
-  ];
+  ]);
   for (const key of requiredKeys) {
     if (!values.has(key)) {
       throw new DomainValidationError(`Meta is missing required key ${key}.`, {
@@ -438,7 +457,7 @@ function validateMetaRows(rows: readonly (readonly SheetCellValue[])[]): void {
     }
   }
   for (const key of values.keys()) {
-    if (!requiredKeys.includes(key)) {
+    if (!requiredKeys.has(key)) {
       throw new DomainValidationError(`Meta contains unexpected key ${key}.`, {
         field: 'Meta.key',
       });
@@ -581,28 +600,31 @@ export interface FamilyQuestSchemaDetectionReport {
   };
 }
 
-export async function detectFamilyQuestSchemaLayout(
-  transport: GoogleSheetsTransport,
-  spreadsheetId: string,
-): Promise<FamilyQuestSchemaDetectionReport> {
-  const metadata = await transport.getSpreadsheet(spreadsheetId);
-  const observed = metadata.sheets.map((sheet) => sheet.properties.title);
-  if (observed.length === 0) {
-    return {
-      layout: 'empty',
+function emptyDetectionReport(): FamilyQuestSchemaDetectionReport {
+  return {
+    layout: 'empty',
+    schemaVersion: null,
+    layoutName: null,
+    tabs: { observed: [], missing: [], unexpected: [] },
+    headerIssues: [],
+    meta: {
       schemaVersion: null,
       layoutName: null,
-      tabs: { observed: [], missing: [], unexpected: [] },
-      headerIssues: [],
-      meta: {
-        schemaVersion: null,
-        layoutName: null,
-        schemaDigest: null,
-        initializedAt: null,
-        issues: [],
-      },
-    };
-  }
+      schemaDigest: null,
+      initializedAt: null,
+      issues: [],
+    },
+  };
+}
+
+async function readDetectionInputs(
+  transport: GoogleSheetsTransport,
+  spreadsheetId: string,
+  observed: readonly string[],
+): Promise<{
+  readonly headers: Record<string, readonly SheetCellValue[] | undefined>;
+  readonly metaRows: readonly (readonly SheetCellValue[])[] | undefined;
+}> {
   const headerRanges = await transport.batchGetValues(
     spreadsheetId,
     observed.map((name) => `${name}!1:1`),
@@ -612,6 +634,139 @@ export async function detectFamilyQuestSchemaLayout(
     const name = observed[index] ?? range.range.split('!')[0] ?? '';
     headers[name] = range.values?.[0];
   });
+  const metaRows = observed.includes('Meta')
+    ? ((await transport.batchGetValues(spreadsheetId, ['Meta']))[0]?.values ??
+      [])
+    : undefined;
+  return { headers, metaRows };
+}
+
+function collectMetaRows(
+  metaRows: readonly (readonly SheetCellValue[])[],
+  issues: string[],
+): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const row of metaRows.slice(1)) {
+    if (row.every((cell) => cell === '')) {
+      continue;
+    }
+    const rawKey = row[0] ?? '';
+    const rawValue = row[1] ?? '';
+    if (typeof rawKey !== 'string' || rawKey === '') {
+      issues.push('invalid-row');
+      continue;
+    }
+    if (typeof rawValue !== 'string') {
+      issues.push('invalid-value');
+      continue;
+    }
+    if (values.has(rawKey)) {
+      issues.push(`duplicate-key:${rawKey}`);
+    } else {
+      values.set(rawKey, rawValue);
+    }
+  }
+  return values;
+}
+
+function parseMetaSchemaVersion(
+  rawVersion: string | undefined,
+  issues: string[],
+): number | null {
+  if (rawVersion === undefined) {
+    issues.push('missing-schemaVersion');
+    return null;
+  }
+  if (/^\d+$/.test(rawVersion)) {
+    return Number.parseInt(rawVersion, 10);
+  }
+  issues.push('invalid-schemaVersion');
+  return null;
+}
+
+function inspectMetaDetection(
+  metaRows: readonly (readonly SheetCellValue[])[] | undefined,
+): FamilyQuestSchemaDetectionReport['meta'] {
+  if (metaRows === undefined) {
+    return {
+      schemaVersion: null,
+      layoutName: null,
+      schemaDigest: null,
+      initializedAt: null,
+      issues: ['missing'],
+    };
+  }
+  const issues: string[] = [];
+  const values = collectMetaRows(metaRows, issues);
+  const schemaVersion = parseMetaSchemaVersion(
+    values.get('schemaVersion'),
+    issues,
+  );
+  const layoutName = values.get('layoutName') ?? null;
+  const schemaDigest = values.get('schemaDigest') ?? null;
+  const initializedAt = values.get('initializedAt') ?? null;
+  if (layoutName === null) {
+    issues.push('missing-layoutName');
+  } else if (layoutName !== FAMILY_QUEST_LAYOUT_NAME) {
+    issues.push('layout-name-mismatch');
+  }
+  if (schemaDigest === null) {
+    issues.push('missing-schemaDigest');
+  } else if (schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST) {
+    issues.push('digest-mismatch');
+  }
+  if (schemaVersion !== null && schemaVersion !== FAMILY_QUEST_SCHEMA_VERSION) {
+    issues.push('schema-version-mismatch');
+  }
+  if (initializedAt === null) {
+    issues.push('missing-initializedAt');
+  } else {
+    try {
+      parseIsoDateTime(initializedAt, 'Meta.initializedAt');
+    } catch {
+      issues.push('invalid-initializedAt');
+    }
+  }
+  return {
+    schemaVersion,
+    layoutName,
+    schemaDigest,
+    initializedAt,
+    issues,
+  };
+}
+
+function layoutForDetection(
+  missing: readonly string[],
+  unexpected: readonly string[],
+  headerIssues: readonly FamilyQuestHeaderIssue[],
+  metaIssues: readonly string[],
+): FamilyQuestSchemaDetectionLayout {
+  if (
+    missing.length === 0 &&
+    unexpected.length === 0 &&
+    headerIssues.length === 0 &&
+    metaIssues.length === 0
+  ) {
+    return 'canonical-v3';
+  }
+  return 'incompatible';
+}
+
+export async function detectFamilyQuestSchemaLayout(
+  transport: GoogleSheetsTransport,
+  spreadsheetId: string,
+): Promise<FamilyQuestSchemaDetectionReport> {
+  const metadata = await transport.getSpreadsheet(spreadsheetId);
+  const observed = metadata.sheets.map((sheet) => sheet.properties.title);
+  if (observed.length === 0) {
+    return emptyDetectionReport();
+  }
+  const { headers, metaRows } = await readDetectionInputs(
+    transport,
+    spreadsheetId,
+    observed,
+  );
   const observedSet = new Set(observed);
   const missing = FAMILY_QUEST_SHEET_NAMES.filter(
     (name) => !observedSet.has(name),
@@ -626,95 +781,13 @@ export async function detectFamilyQuestSchemaLayout(
       headers[name],
     ),
   ).filter((issue): issue is FamilyQuestHeaderIssue => issue !== null);
-  const metaRows = observed.includes('Meta')
-    ? ((await transport.batchGetValues(spreadsheetId, ['Meta']))[0]?.values ??
-      [])
-    : undefined;
-  const issues: string[] = [];
-  let schemaVersion: number | null = null;
-  let layoutName: string | null = null;
-  let schemaDigest: string | null = null;
-  let initializedAt: string | null = null;
-  if (metaRows === undefined) {
-    issues.push('missing');
-  } else {
-    const values = new Map<string, string>();
-    for (const row of metaRows.slice(1)) {
-      if (row.every((cell) => cell === '')) {
-        continue;
-      }
-      const rawKey = row[0] ?? '';
-      const rawValue = row[1] ?? '';
-      if (typeof rawKey !== 'string' || rawKey === '') {
-        issues.push('invalid-row');
-        continue;
-      }
-      if (typeof rawValue !== 'string') {
-        issues.push('invalid-value');
-        continue;
-      }
-      if (values.has(rawKey)) {
-        issues.push(`duplicate-key:${rawKey}`);
-      } else {
-        values.set(rawKey, rawValue);
-      }
-    }
-    const rawVersion = values.get('schemaVersion');
-    if (rawVersion === undefined) {
-      issues.push('missing-schemaVersion');
-    } else if (/^[0-9]+$/.test(rawVersion)) {
-      schemaVersion = Number.parseInt(rawVersion, 10);
-    } else {
-      issues.push('invalid-schemaVersion');
-    }
-    layoutName = values.get('layoutName') ?? null;
-    schemaDigest = values.get('schemaDigest') ?? null;
-    initializedAt = values.get('initializedAt') ?? null;
-    if (layoutName === null) {
-      issues.push('missing-layoutName');
-    } else if (layoutName !== FAMILY_QUEST_LAYOUT_NAME) {
-      issues.push('layout-name-mismatch');
-    }
-    if (schemaDigest === null) {
-      issues.push('missing-schemaDigest');
-    } else if (schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST) {
-      issues.push('digest-mismatch');
-    }
-    if (
-      schemaVersion !== null &&
-      schemaVersion !== FAMILY_QUEST_SCHEMA_VERSION
-    ) {
-      issues.push('schema-version-mismatch');
-    }
-    if (initializedAt === null) {
-      issues.push('missing-initializedAt');
-    } else {
-      try {
-        parseIsoDateTime(initializedAt, 'Meta.initializedAt');
-      } catch {
-        issues.push('invalid-initializedAt');
-      }
-    }
-  }
-  const layout: FamilyQuestSchemaDetectionLayout =
-    missing.length === 0 &&
-    unexpected.length === 0 &&
-    headerIssues.length === 0 &&
-    issues.length === 0
-      ? 'canonical-v3'
-      : 'incompatible';
+  const meta = inspectMetaDetection(metaRows);
   return {
-    layout,
-    schemaVersion,
-    layoutName,
+    layout: layoutForDetection(missing, unexpected, headerIssues, meta.issues),
+    schemaVersion: meta.schemaVersion,
+    layoutName: meta.layoutName,
     tabs: { observed, missing, unexpected },
     headerIssues,
-    meta: {
-      schemaVersion,
-      layoutName,
-      schemaDigest,
-      initializedAt,
-      issues,
-    },
+    meta,
   };
 }

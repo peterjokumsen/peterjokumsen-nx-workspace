@@ -181,15 +181,15 @@ async function verifyEnabledAssets(
     const metadata = await readProviderResource(() =>
       options.driveTransport.getFileMetadata(asset.driveFileId as string),
     );
+    const fileName = asset.fileName;
     const supportedExtensions = SUPPORTED_IMAGE_TYPES[metadata.mimeType];
     if (
       metadata.id !== asset.driveFileId ||
       metadata.trashed === true ||
-      metadata.name !== asset.fileName ||
+      metadata.name !== fileName ||
       !(metadata.parents ?? []).includes(assetsFolderId) ||
-      supportedExtensions === undefined ||
-      !supportedExtensions.some((extension) =>
-        asset.fileName?.toLowerCase().endsWith(extension),
+      !supportedExtensions?.some((extension) =>
+        fileName.toLowerCase().endsWith(extension),
       )
     ) {
       throw new FamilyQuestRuntimeConfigurationError('enabled-assets');

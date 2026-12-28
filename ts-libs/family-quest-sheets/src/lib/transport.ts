@@ -287,6 +287,15 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
     this.requireSpreadsheet(this.spreadsheetId).sheets.delete(title);
   }
 
+  private resolveWriteRows(
+    update: SheetsTransportDataUpdate,
+  ): readonly SheetInputCell[][] {
+    if (update.majorDimension === 'COLUMNS') {
+      return transpose(update.values);
+    }
+    return update.values.map((row) => [...row]);
+  }
+
   private applyRangeUpdate(
     spreadsheet: FakeSpreadsheet,
     update: SheetsTransportDataUpdate,
@@ -299,38 +308,40 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
       );
     }
     const sheet = this.requireSheet(spreadsheet, parsed.sheet);
+    const rows = this.resolveWriteRows(update);
     if (!update.range.includes('!')) {
-      const rows =
-        update.majorDimension === 'COLUMNS'
-          ? transpose(update.values)
-          : update.values.map((row) => [...row]);
-      sheet.values = rows.map((row) => {
-        if (!row.every((cell) => cell === null || cell === undefined)) {
-          throw new SheetsTransportError(
-            'Full-sheet synthetic writes require populated cells.',
-            400,
-          );
-        }
-        return [];
-      });
+      this.replaceSheetValues(sheet, rows);
       return;
     }
     const cellRef = update.range.slice(update.range.indexOf('!') + 1);
     const startRow = Number.parseInt(cellRef.slice(1), 10) - 1;
-    const rows =
-      update.majorDimension === 'COLUMNS'
-        ? transpose(update.values)
-        : update.values.map((row) => [...row]);
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-      const sourceRow = rows[rowIndex] as readonly SheetInputCell[];
-      for (
-        let columnIndex = 0;
-        columnIndex < sourceRow.length;
-        columnIndex += 1
-      ) {
-        const value = sourceRow[columnIndex];
+    this.writeRowsAt(sheet, startRow, rows);
+  }
+
+  private replaceSheetValues(
+    sheet: FakeSheet,
+    rows: readonly (readonly SheetInputCell[])[],
+  ): void {
+    for (const row of rows) {
+      if (!row.every((cell) => cell === null || cell === undefined)) {
+        throw new SheetsTransportError(
+          'Full-sheet synthetic writes require populated cells.',
+          400,
+        );
+      }
+    }
+    sheet.values = rows.map(() => []);
+  }
+
+  private writeRowsAt(
+    sheet: FakeSheet,
+    startRow: number,
+    rows: readonly (readonly SheetInputCell[])[],
+  ): void {
+    rows.forEach((sourceRow, rowIndex) => {
+      sourceRow.forEach((value, columnIndex) => {
         if (value === null || value === undefined) {
-          continue;
+          return;
         }
         if (!isInputCell(value)) {
           throw new SheetsTransportError(
@@ -338,17 +349,25 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
             400,
           );
         }
-        const targetRowIndex = startRow + rowIndex;
-        while (sheet.values.length <= targetRowIndex) {
-          sheet.values.push([]);
-        }
-        const targetRow = sheet.values[targetRowIndex] as SheetCellValue[];
-        while (targetRow.length <= columnIndex) {
-          targetRow.push('');
-        }
-        targetRow[columnIndex] = value;
-      }
+        this.setCell(sheet, startRow + rowIndex, columnIndex, value);
+      });
+    });
+  }
+
+  private setCell(
+    sheet: FakeSheet,
+    rowIndex: number,
+    columnIndex: number,
+    value: SheetCellValue,
+  ): void {
+    while (sheet.values.length <= rowIndex) {
+      sheet.values.push([]);
     }
+    const targetRow = sheet.values[rowIndex] as SheetCellValue[];
+    while (targetRow.length <= columnIndex) {
+      targetRow.push('');
+    }
+    targetRow[columnIndex] = value;
   }
 
   private requireSpreadsheet(spreadsheetId: string): FakeSpreadsheet {

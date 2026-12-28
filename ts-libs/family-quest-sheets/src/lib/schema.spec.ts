@@ -494,7 +494,7 @@ describe('canonical schema contract', () => {
       ['initializedAt', 'bad'],
       ['schemaVersion', '3'],
       ['', ''],
-      ['badkey', 4],
+      ['bad', 4],
     ]);
     const invalid = await detectFamilyQuestSchemaLayout(
       invalidMeta,

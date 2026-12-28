@@ -53,10 +53,7 @@ import {
   encodeRequestRow,
 } from './rows';
 import type { FamilyQuestRuntimeIdentity } from './runtime-verification';
-import {
-  FAMILY_QUEST_SHEET_NAMES,
-  assertFamilyQuestSheetHeader,
-} from './schema';
+import { assertFamilyQuestSheetHeader } from './schema';
 import type {
   GoogleSheetsTransport,
   SheetCellValue,
@@ -143,24 +140,13 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     actor: AuthenticatedActor,
     questId: Quest['id'],
   ): Promise<readonly QuestRevision[]> {
-    const tables = await this.readTables(['Members', 'Quests', 'Revisions']);
-    this.authorizeActor(tables['Members'] ?? [], actor);
-    const id = parseQuestId(questId);
-    const exists = this.decodeTable(
-      tables['Quests'] ?? [],
-      'Quests',
-      decodeQuestRow,
-    ).some((quest) => quest.id === id);
-    if (!exists) {
-      throw new NotFoundError('quest', id);
-    }
-    return this.decodeTable(
-      tables['Revisions'] ?? [],
+    return this.loadQuestScopedRows(
+      actor,
+      questId,
       'Revisions',
       decodeRevisionRow,
-    ).filter(
-      (revision) =>
-        revision.entityType === 'quest' && revision.entityId === String(id),
+      (revision, id) =>
+        revision.entityType === 'quest' && revision.entityId === id,
     );
   }
 
@@ -168,26 +154,13 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     actor: AuthenticatedActor,
     questId: Quest['id'],
   ): Promise<readonly ProgressEvent[]> {
-    const tables = await this.readTables([
-      'Members',
-      'Quests',
-      'QuestProgress',
-    ]);
-    this.authorizeActor(tables['Members'] ?? [], actor);
-    const id = parseQuestId(questId);
-    const exists = this.decodeTable(
-      tables['Quests'] ?? [],
-      'Quests',
-      decodeQuestRow,
-    ).some((quest) => quest.id === id);
-    if (!exists) {
-      throw new NotFoundError('quest', id);
-    }
-    return this.decodeTable(
-      tables['QuestProgress'] ?? [],
+    return this.loadQuestScopedRows(
+      actor,
+      questId,
       'QuestProgress',
       decodeProgressRow,
-    ).filter((event) => event.questId === id);
+      (event, id) => event.questId === id,
+    );
   }
 
   async listMembers(actor: AuthenticatedActor): Promise<readonly Member[]> {
@@ -258,15 +231,9 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     const validated = validateCreateInvitationInput(input);
     const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
     return this.runExclusive(async () => {
-      const tables = await this.readTables(['Members', 'Invitations']);
-      const member = this.authorizeActor(tables['Members'] ?? [], actor);
-      assertAdmin(member);
+      const { member, invitations } = await this.loadAdminInvitations(actor);
       const id = buildInvitationId(member.id, String(idempotencyKey));
-      const existing = this.decodeTable(
-        tables['Invitations'] ?? [],
-        'Invitations',
-        decodeInvitationRow,
-      ).find((invitation) => invitation.id === id);
+      const existing = invitations.find((invitation) => invitation.id === id);
       if (existing !== undefined) {
         if (
           existing.recipientLabel === validated.recipientLabel &&
@@ -301,14 +268,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     const invitationId = parseInvitationId(input.invitationId);
     parseIdempotencyKey(input.idempotencyKey);
     return this.runExclusive(async () => {
-      const tables = await this.readTables(['Members', 'Invitations']);
-      const member = this.authorizeActor(tables['Members'] ?? [], actor);
-      assertAdmin(member);
-      const invitations = this.decodeTable(
-        tables['Invitations'] ?? [],
-        'Invitations',
-        decodeInvitationRow,
-      );
+      const { invitations } = await this.loadAdminInvitations(actor);
       const existing = invitations.find(
         (invitation) => invitation.id === invitationId,
       );
@@ -503,6 +463,48 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     );
   }
 
+  private async loadAdminInvitations(actor: AuthenticatedActor): Promise<{
+    readonly member: Member;
+    readonly invitations: readonly Invitation[];
+  }> {
+    const tables = await this.readTables(['Members', 'Invitations']);
+    const member = this.authorizeActor(tables['Members'] ?? [], actor);
+    assertAdmin(member);
+    return {
+      member,
+      invitations: this.decodeTable(
+        tables['Invitations'] ?? [],
+        'Invitations',
+        decodeInvitationRow,
+      ),
+    };
+  }
+
+  private async assertTargetExists(
+    sheet: 'Quests' | 'Characters',
+    target: string,
+  ): Promise<void> {
+    const tables = await this.readTables([sheet]);
+    const exists =
+      sheet === 'Quests'
+        ? this.decodeTable(
+            tables['Quests'] ?? [],
+            'Quests',
+            decodeQuestRow,
+          ).some((quest) => quest.id === target)
+        : this.decodeTable(
+            tables['Characters'] ?? [],
+            'Characters',
+            decodeCharacterRow,
+          ).some((character) => character.id === target);
+    if (!exists) {
+      const label = sheet === 'Quests' ? 'Quest' : 'Character';
+      throw new DomainValidationError(`${label} '${target}' was not found.`, {
+        field: 'request.targetEntityId',
+      });
+    }
+  }
+
   private async assertRequestTarget(
     submission: ValidatedRequestSubmission,
     member: Member,
@@ -526,60 +528,28 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         return;
       case 'content.edit': {
         const entityType = submission.payload['entityType'];
-        if (entityType === 'quest') {
-          const tables = await this.readTables(['Quests']);
-          const exists = this.decodeTable(
-            tables['Quests'] ?? [],
-            'Quests',
-            decodeQuestRow,
-          ).some((quest) => quest.id === target);
-          if (!exists) {
-            throw new DomainValidationError(
-              `Quest '${target}' was not found.`,
-              {
-                field: 'request.targetEntityId',
-              },
-            );
-          }
-        } else {
-          const tables = await this.readTables(['Characters']);
-          const exists = this.decodeTable(
-            tables['Characters'] ?? [],
-            'Characters',
-            decodeCharacterRow,
-          ).some((character) => character.id === target);
-          if (!exists) {
-            throw new DomainValidationError(
-              `Character '${target}' was not found.`,
-              { field: 'request.targetEntityId' },
-            );
-          }
-        }
+        await this.assertTargetExists(
+          entityType === 'quest' ? 'Quests' : 'Characters',
+          target,
+        );
         return;
       }
       case 'content.revert': {
-        const tables = await this.readTables(['Quests', 'Revisions']);
-        const exists = this.decodeTable(
-          tables['Quests'] ?? [],
-          'Quests',
-          decodeQuestRow,
-        ).some((quest) => quest.id === target);
-        if (!exists) {
-          throw new DomainValidationError(`Quest '${target}' was not found.`, {
-            field: 'request.targetEntityId',
-          });
+        await this.assertTargetExists('Quests', target);
+        const tables = await this.readTables(['Revisions']);
+        const rawRevisionId = submission.payload['revisionId'];
+        if (typeof rawRevisionId !== 'string') {
+          throw new DomainValidationError(
+            'request.payload.revisionId must be text.',
+            { field: 'request.payload.revisionId' },
+          );
         }
-        const revisionId = String(submission.payload['revisionId']);
         const revision = this.decodeTable(
           tables['Revisions'] ?? [],
           'Revisions',
           decodeRevisionRow,
-        ).find((candidate) => candidate.id === revisionId);
-        if (
-          revision === undefined ||
-          revision.entityType !== 'quest' ||
-          revision.entityId !== target
-        ) {
+        ).find((candidate) => candidate.id === rawRevisionId);
+        if (revision?.entityType !== 'quest' || revision.entityId !== target) {
           throw new DomainValidationError(
             'Revision was not found for the quest.',
             { field: 'request.payload.revisionId' },
@@ -593,20 +563,32 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         }
         return;
       }
-      default: {
-        const tables = await this.readTables(['Quests']);
-        const exists = this.decodeTable(
-          tables['Quests'] ?? [],
-          'Quests',
-          decodeQuestRow,
-        ).some((quest) => quest.id === target);
-        if (!exists) {
-          throw new DomainValidationError(`Quest '${target}' was not found.`, {
-            field: 'request.targetEntityId',
-          });
-        }
-      }
+      default:
+        await this.assertTargetExists('Quests', target);
     }
+  }
+
+  private async loadQuestScopedRows<T>(
+    actor: AuthenticatedActor,
+    questId: Quest['id'],
+    sheet: string,
+    decode: (row: readonly SheetCellValue[]) => T,
+    matches: (entry: T, questId: string) => boolean,
+  ): Promise<T[]> {
+    const tables = await this.readTables(['Members', 'Quests', sheet]);
+    this.authorizeActor(tables['Members'] ?? [], actor);
+    const id = parseQuestId(questId);
+    const exists = this.decodeTable(
+      tables['Quests'] ?? [],
+      'Quests',
+      decodeQuestRow,
+    ).some((quest) => quest.id === id);
+    if (!exists) {
+      throw new NotFoundError('quest', id);
+    }
+    return this.decodeTable(tables[sheet] ?? [], sheet, decode).filter(
+      (entry) => matches(entry, String(id)),
+    );
   }
 
   private async readTables(
@@ -743,15 +725,3 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     await this.transport.batchUpdateValues(this.spreadsheetId, updates, 'RAW');
   }
 }
-
-export function assertCanonicalSheetsRepository(
-  repository: unknown,
-): asserts repository is SheetsFamilyQuestRepository {
-  if (!(repository instanceof SheetsFamilyQuestRepository)) {
-    throw new Error('Expected canonical Family Quest Sheets repository.');
-  }
-}
-
-export const CANONICAL_FAMILY_QUEST_SHEETS = [
-  ...FAMILY_QUEST_SHEET_NAMES,
-] as const;

@@ -61,11 +61,10 @@ function optionalString(
   index: number,
 ): string | undefined {
   const value = cell(row, index);
-  return value === ''
-    ? undefined
-    : typeof value === 'string'
-      ? value
-      : undefined;
+  if (value === '' || typeof value !== 'string') {
+    return undefined;
+  }
+  return value;
 }
 
 function requiredString(

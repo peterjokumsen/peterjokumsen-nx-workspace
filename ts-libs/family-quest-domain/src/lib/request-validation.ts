@@ -305,15 +305,14 @@ function validatePayload(
   }
 }
 
-export function validateRequestSubmission(
-  actor: AuthenticatedActor,
-  value: unknown,
-): ValidatedRequestSubmission {
-  const request = assertRecord(value, 'request');
-  rejectUnknownKeys(request, REQUEST_SUBMISSION_KEYS, 'request');
-  const idempotencyKey = parseIdempotencyKey(request['idempotencyKey']);
-  const type = assertEnum(request['type'], REQUEST_TYPES, 'request.type');
-  const payload = validatePayload(type, request['payload']);
+function validateSubmissionTarget(
+  type: RequestType,
+  request: Record<string, unknown>,
+  actorId: ReturnType<typeof parseMemberId>,
+): {
+  readonly targetEntityId?: string;
+  readonly targetVersion?: number;
+} {
   const rawTarget = request['targetEntityId'];
   const targetEntityId =
     rawTarget === undefined
@@ -326,8 +325,6 @@ export function validateRequestSubmission(
           request['targetVersion'],
           'request.targetVersion',
         );
-
-  const actorId = parseMemberId(actor.memberId);
   if (type === 'quest.create') {
     if (targetEntityId !== undefined || targetVersion !== undefined) {
       throw new DomainValidationError(
@@ -335,37 +332,50 @@ export function validateRequestSubmission(
         { field: 'request.targetEntityId' },
       );
     }
-  } else {
-    if (targetEntityId === undefined) {
+    return {};
+  }
+  if (targetEntityId === undefined) {
+    throw new DomainValidationError(
+      `${type} requires request.targetEntityId.`,
+      { field: 'request.targetEntityId' },
+    );
+  }
+  if (type === 'profile.edit') {
+    if (targetEntityId !== String(actorId)) {
       throw new DomainValidationError(
-        `${type} requires request.targetEntityId.`,
+        'profile.edit may only target the authenticated member.',
         { field: 'request.targetEntityId' },
       );
     }
-    if (type === 'profile.edit') {
-      if (targetEntityId !== String(actorId)) {
-        throw new DomainValidationError(
-          'profile.edit may only target the authenticated member.',
-          { field: 'request.targetEntityId' },
-        );
-      }
-      if (targetVersion !== undefined) {
-        throw new DomainValidationError(
-          'profile.edit does not accept request.targetVersion.',
-          { field: 'request.targetVersion' },
-        );
-      }
-    } else if (targetVersion !== undefined && type === 'content.revert') {
-      // Optional target version is accepted for optimistic processing.
+    if (targetVersion !== undefined) {
+      throw new DomainValidationError(
+        'profile.edit does not accept request.targetVersion.',
+        { field: 'request.targetVersion' },
+      );
     }
   }
+  return {
+    targetEntityId,
+    ...(targetVersion === undefined ? {} : { targetVersion }),
+  };
+}
 
+export function validateRequestSubmission(
+  actor: AuthenticatedActor,
+  value: unknown,
+): ValidatedRequestSubmission {
+  const request = assertRecord(value, 'request');
+  rejectUnknownKeys(request, REQUEST_SUBMISSION_KEYS, 'request');
+  const idempotencyKey = parseIdempotencyKey(request['idempotencyKey']);
+  const type = assertEnum(request['type'], REQUEST_TYPES, 'request.type');
+  const payload = validatePayload(type, request['payload']);
+  const actorId = parseMemberId(actor.memberId);
+  const target = validateSubmissionTarget(type, request, actorId);
   return {
     id: buildRequestId(actorId, String(idempotencyKey)),
     idempotencyKey,
     type,
-    ...(targetEntityId === undefined ? {} : { targetEntityId }),
-    ...(targetVersion === undefined ? {} : { targetVersion }),
+    ...target,
     payload,
   };
 }
@@ -378,7 +388,7 @@ function canonicalize(value: unknown): unknown {
     const record = value as Record<string, unknown>;
     return Object.fromEntries(
       Object.keys(record)
-        .sort()
+        .sort((left, right) => left.localeCompare(right))
         .filter((key) => record[key] !== undefined)
         .map((key) => [key, canonicalize(record[key])]),
     );
@@ -448,11 +458,7 @@ export function assertRevertibleRevision(
   revisionId: string,
 ): void {
   const revision = revisions.find((candidate) => candidate.id === revisionId);
-  if (
-    revision === undefined ||
-    revision.entityType !== 'quest' ||
-    revision.entityId !== targetQuestId
-  ) {
+  if (revision?.entityType !== 'quest' || revision.entityId !== targetQuestId) {
     throw new DomainValidationError('Revision was not found for the quest.', {
       field: 'request.payload.revisionId',
     });
