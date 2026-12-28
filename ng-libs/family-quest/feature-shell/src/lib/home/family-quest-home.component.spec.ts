@@ -5,6 +5,7 @@ import {
   type GuildProfile,
   type QuestRepository,
   type QuestSummary,
+  type RequestSummary,
 } from '@peterjokumsen/family-quest/data-access';
 import { FamilyQuestHomeComponent } from './family-quest-home.component';
 
@@ -35,6 +36,28 @@ const quests: readonly QuestSummary[] = [
   },
 ];
 
+const requests: readonly RequestSummary[] = [
+  {
+    id: 'request-pending',
+    type: 'profile.edit',
+    payload: {},
+    requesterId: 'member-a',
+    requestedAt: '2026-01-01T00:00:00.000Z',
+    status: 'pending',
+    resultReferences: null,
+  },
+  {
+    id: 'request-failed',
+    type: 'quest.edit',
+    payload: {},
+    requesterId: 'member-a',
+    requestedAt: '2026-01-01T00:00:00.000Z',
+    status: 'failed',
+    resultReferences: null,
+    errorSummary: 'Stale',
+  },
+];
+
 const profiles: readonly GuildProfile[] = [
   {
     member: {
@@ -46,7 +69,6 @@ const profiles: readonly GuildProfile[] = [
         '2026-01-01T00:00:00.000Z' as GuildProfile['member']['createdAt'],
     },
     title: 'Member',
-    revision: 1,
     character: null,
   },
   {
@@ -59,7 +81,6 @@ const profiles: readonly GuildProfile[] = [
         '2026-01-01T00:00:00.000Z' as GuildProfile['member']['createdAt'],
     },
     title: 'Member',
-    revision: 1,
     character: null,
   },
 ];
@@ -70,8 +91,10 @@ describe('FamilyQuestHomeComponent', () => {
   beforeEach(async () => {
     repository = {
       listQuests: jest.fn(),
+      listQuestRevisions: jest.fn(),
       listGuildProfiles: jest.fn(),
-      updateProfile: jest.fn(),
+      listRequests: jest.fn(),
+      submitRequest: jest.fn(),
     };
     await TestBed.configureTestingModule({
       imports: [FamilyQuestHomeComponent],
@@ -85,6 +108,7 @@ describe('FamilyQuestHomeComponent', () => {
   it('shows loading then renders the synthetic overview and navigation', async () => {
     repository.listQuests.mockResolvedValue(quests);
     repository.listGuildProfiles.mockResolvedValue(profiles);
+    repository.listRequests.mockResolvedValue(requests);
     const fixture = TestBed.createComponent(FamilyQuestHomeComponent);
     fixture.detectChanges();
 
@@ -103,11 +127,13 @@ describe('FamilyQuestHomeComponent', () => {
     expect(element.textContent).toContain('2Active quests');
     expect(element.textContent).toContain('1Completed');
     expect(element.textContent).toContain('1Active members');
+    expect(element.textContent).toContain('1Pending requests');
   });
 
   it('renders an error state and retries loading', async () => {
     repository.listQuests.mockRejectedValueOnce(new Error('offline'));
     repository.listGuildProfiles.mockResolvedValueOnce(profiles);
+    repository.listRequests.mockResolvedValueOnce(requests);
     const fixture = TestBed.createComponent(FamilyQuestHomeComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -119,6 +145,7 @@ describe('FamilyQuestHomeComponent', () => {
     );
     repository.listQuests.mockResolvedValueOnce(quests);
     repository.listGuildProfiles.mockResolvedValueOnce(profiles);
+    repository.listRequests.mockResolvedValueOnce(requests);
     element.querySelector('button')?.click();
     await fixture.whenStable();
     fixture.detectChanges();

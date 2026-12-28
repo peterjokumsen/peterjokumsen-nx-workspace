@@ -35,13 +35,19 @@ test('mobile journey: responsive navigation, guild profile edit and accessible p
   // Direct route reload exercises SPA fallback for the deployed static shell.
   await page.reload();
   await expect(page).toHaveURL(/\/quests$/);
-  await expect(
-    page.getByRole('heading', { name: 'Sample quests' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Quests' })).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'The Lantern of Ember Hollow' }),
   ).toBeVisible();
   await expect(page.getByText('Open', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByText('Pending request: quest.start')).toBeVisible();
+  await expect(page.getByText('Request submitted (pending).')).toBeVisible();
+  await expect(page.getByText('Open', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Pending request: quest.start')).toBeVisible();
+  await expect(page.getByText('Request inbox')).toBeVisible();
 
   await primaryNav.getByRole('link', { name: 'Guild', exact: true }).click();
   await expect(page).toHaveURL(/\/guild$/);
@@ -56,10 +62,14 @@ test('mobile journey: responsive navigation, guild profile edit and accessible p
   await page.getByRole('button', { name: 'Edit profile' }).click();
   await page.getByLabel('Display name').fill('Robin E2E');
   await page.getByLabel('Guild title').fill('Story Guide');
-  await page.getByRole('button', { name: 'Save profile' }).click();
-  await expect(page.getByRole('status')).toContainText('Profile saved.');
-  await expect(page.getByRole('heading', { name: 'Robin E2E' })).toBeVisible();
-  await expect(page.getByText('Story Guide')).toBeVisible();
+  await page.getByRole('button', { name: 'Request profile update' }).click();
+  await expect(
+    page.getByText('Profile request submitted (pending).'),
+  ).toBeVisible();
+  await expect(page.getByText('Pending request: profile.edit')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Robin' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Pending request: profile.edit')).toBeVisible();
 
   await primaryNav.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
@@ -115,7 +125,7 @@ test.describe('desktop responsiveness', () => {
 
     for (const [path, heading] of [
       ['/home', 'Cozy adventures for the whole guild'],
-      ['/quests', 'Sample quests'],
+      ['/quests', 'Quests'],
       ['/guild', 'Guild'],
       ['/settings', 'Settings'],
     ] as const) {

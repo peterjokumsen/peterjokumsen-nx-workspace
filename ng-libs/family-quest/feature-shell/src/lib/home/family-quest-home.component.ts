@@ -14,6 +14,7 @@ import {
   type GuildProfile,
   type QuestRepository,
   type QuestSummary,
+  type RequestSummary,
 } from '@peterjokumsen/family-quest/data-access';
 
 @Component({
@@ -62,6 +63,13 @@ import {
               <p class="stat-value">{{ activeGuildCount() }}</p>
               <h2>Active members</h2>
               <p>Guild profiles ready to adventure.</p>
+            </mat-card-content>
+          </mat-card>
+          <mat-card appearance="outlined">
+            <mat-card-content>
+              <p class="stat-value">{{ pendingRequestCount() }}</p>
+              <h2>Pending requests</h2>
+              <p>Waiting for manual ChatGPT processing.</p>
             </mat-card-content>
           </mat-card>
         </div>
@@ -164,6 +172,7 @@ export class FamilyQuestHomeComponent implements OnInit {
 
   readonly quests = signal<readonly QuestSummary[]>([]);
   readonly profiles = signal<readonly GuildProfile[]>([]);
+  readonly requests = signal<readonly RequestSummary[]>([]);
   readonly loading = signal(true);
   readonly error = signal(false);
   readonly activeCount = computed(
@@ -180,6 +189,13 @@ export class FamilyQuestHomeComponent implements OnInit {
       this.profiles().filter((profile) => profile.member.status === 'active')
         .length,
   );
+  readonly pendingRequestCount = computed(
+    () =>
+      this.requests().filter(
+        (request) =>
+          request.status === 'pending' || request.status === 'processing',
+      ).length,
+  );
 
   ngOnInit(): void {
     void this.load();
@@ -193,12 +209,14 @@ export class FamilyQuestHomeComponent implements OnInit {
     this.loading.set(true);
     this.error.set(false);
     try {
-      const [quests, profiles] = await Promise.all([
+      const [quests, profiles, requests] = await Promise.all([
         this.repository.listQuests(),
         this.repository.listGuildProfiles(),
+        this.repository.listRequests(),
       ]);
       this.quests.set(quests);
       this.profiles.set(profiles);
+      this.requests.set(requests);
     } catch {
       this.error.set(true);
     } finally {

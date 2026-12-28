@@ -1,9 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import {
   FAMILY_QUEST_REPOSITORY,
-  RevisionConflictError,
   type GuildProfile,
   type QuestRepository,
+  type RequestSummary,
 } from '@peterjokumsen/family-quest/data-access';
 import { FamilyQuestGuildComponent } from './family-quest-guild.component';
 
@@ -18,7 +18,6 @@ function createProfile(overrides: Partial<GuildProfile> = {}): GuildProfile {
         '2026-01-01T00:00:00.000Z' as GuildProfile['member']['createdAt'],
     },
     title: 'Lantern Keeper',
-    revision: 1,
     character: {
       id: 'character-luna' as NonNullable<GuildProfile['character']>['id'],
       memberId: 'member-robin' as NonNullable<
@@ -31,14 +30,32 @@ function createProfile(overrides: Partial<GuildProfile> = {}): GuildProfile {
   };
 }
 
+function pendingRequest(
+  overrides: Partial<RequestSummary> = {},
+): RequestSummary {
+  return {
+    id: 'request-1234',
+    type: 'profile.edit',
+    payload: { displayName: 'Robin Updated', title: 'Story Guide' },
+    requesterId: 'member-robin',
+    requestedAt: '2026-01-01T00:00:00.000Z',
+    targetEntityId: 'member-robin',
+    status: 'pending',
+    resultReferences: null,
+    ...overrides,
+  };
+}
+
 describe('FamilyQuestGuildComponent', () => {
   let repository: jest.Mocked<QuestRepository>;
 
   beforeEach(async () => {
     repository = {
       listQuests: jest.fn(),
+      listQuestRevisions: jest.fn(),
       listGuildProfiles: jest.fn(),
-      updateProfile: jest.fn(),
+      listRequests: jest.fn(),
+      submitRequest: jest.fn(),
     };
     await TestBed.configureTestingModule({
       imports: [FamilyQuestGuildComponent],
@@ -46,7 +63,7 @@ describe('FamilyQuestGuildComponent', () => {
     }).compileComponents();
   });
 
-  it('loads guild profiles and supports successful profile editing', async () => {
+  it('loads guild profiles and submits a profile edit request without changing canonical content', async () => {
     const profile = createProfile();
     const otherProfile = createProfile({
       member: {
@@ -57,13 +74,10 @@ describe('FamilyQuestGuildComponent', () => {
       character: null,
     });
     repository.listGuildProfiles.mockResolvedValue([profile, otherProfile]);
-    repository.updateProfile.mockResolvedValue(
-      createProfile({
-        member: { ...profile.member, displayName: 'Robin Updated' },
-        title: 'Guild Storyteller',
-        revision: 2,
-      }),
-    );
+    repository.listRequests
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([pendingRequest()]);
+    repository.submitRequest.mockResolvedValue(pendingRequest());
     const fixture = TestBed.createComponent(FamilyQuestGuildComponent);
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(
@@ -75,9 +89,14 @@ describe('FamilyQuestGuildComponent', () => {
     let element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('h2')?.textContent).toContain('Robin');
     expect(element.textContent).toContain('Character: Luna (Lantern Keeper)');
-    expect(element.textContent).toContain('Revision 1');
+    expect(element.textContent).toContain(
+      'Canonical guild profiles are read-only',
+    );
 
-    (element.querySelector('button') as HTMLButtonElement).click();
+    const editButton = [...element.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Edit profile'),
+    ) as HTMLButtonElement;
+    editButton.click();
     fixture.detectChanges();
     const nameInput = element.querySelector(
       '#profile-display-name',
@@ -91,7 +110,7 @@ describe('FamilyQuestGuildComponent', () => {
 
     nameInput.value = 'Robin Updated';
     nameInput.dispatchEvent(new Event('input'));
-    titleInput.value = 'Guild Storyteller';
+    titleInput.value = 'Story Guide';
     titleInput.dispatchEvent(new Event('input'));
     fixture.detectChanges();
     const form = element.querySelector('form') as HTMLFormElement;
@@ -100,48 +119,73 @@ describe('FamilyQuestGuildComponent', () => {
     fixture.detectChanges();
 
     element = fixture.nativeElement as HTMLElement;
-    expect(repository.updateProfile).toHaveBeenCalledWith({
-      displayName: 'Robin Updated',
-      title: 'Guild Storyteller',
-      expectedRevision: 1,
-      idempotencyKey: 'profile-update-1-1',
+    expect(repository.submitRequest).toHaveBeenCalledWith({
+      idempotencyKey: 'profile-update-member-robin-1',
+      type: 'profile.edit',
+      targetEntityId: 'member-robin',
+      payload: { displayName: 'Robin Updated', title: 'Story Guide' },
     });
-    expect(element.textContent).toContain('Profile saved.');
-    expect(element.textContent).toContain('Robin Updated');
-    expect(element.textContent).toContain('Guild Storyteller');
+    expect(element.textContent).toContain(
+      'Profile request submitted (pending).',
+    );
+    expect(element.textContent).toContain('Pending request: profile.edit');
+    expect(element.querySelector('h2')?.textContent).toContain('Robin');
     expect(fixture.componentInstance.isEditing('member-robin')).toBe(false);
   });
 
-  it('handles cancel, no-op save and generic save errors', async () => {
+  it('handles cancel, no-op save, pending lock, failures and refresh', async () => {
     const profile = createProfile({ character: null });
     repository.listGuildProfiles.mockResolvedValue([profile]);
+    repository.listRequests.mockResolvedValue([pendingRequest()]);
     const fixture = TestBed.createComponent(FamilyQuestGuildComponent);
     await fixture.componentInstance.saveProfile();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
+    expect(fixture.nativeElement.textContent).toContain(
+      'Pending request: profile.edit',
+    );
+    expect(fixture.nativeElement.textContent).toContain(
+      'No character linked yet.',
+    );
+    fixture.componentInstance.startEdit(profile);
+    expect(fixture.componentInstance.editingProfile()).toBeNull();
+    await fixture.componentInstance.saveProfile();
+    expect(repository.submitRequest).not.toHaveBeenCalled();
+
+    repository.listRequests.mockResolvedValueOnce([]);
+    fixture.componentInstance.retry();
+    await fixture.whenStable();
+    fixture.detectChanges();
     fixture.componentInstance.startEdit(profile);
     fixture.componentInstance.cancelEdit();
     expect(fixture.componentInstance.editingProfile()).toBeNull();
-
     fixture.componentInstance.startEdit(profile);
-    repository.updateProfile.mockRejectedValueOnce(new Error('synthetic'));
+    repository.submitRequest.mockRejectedValueOnce(new Error('offline'));
     await fixture.componentInstance.saveProfile();
     fixture.detectChanges();
-    const element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain('No character linked yet.');
-    expect(element.textContent).toContain(
-      'Unable to save profile right now. Please try again.',
+    expect(fixture.nativeElement.textContent).toContain(
+      'Unable to submit profile request right now. Please try again.',
     );
   });
 
-  it('reloads on revision conflicts and handles load/empty/retry states', async () => {
+  it('renders failed request details, error, empty and retry states', async () => {
     const profile = createProfile();
     repository.listGuildProfiles
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([profile]);
+    repository.listRequests
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        pendingRequest({
+          id: 'request-failed',
+          status: 'failed',
+          errorSummary: 'Stale target',
+        }),
+      ]);
     const fixture = TestBed.createComponent(FamilyQuestGuildComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -157,41 +201,10 @@ describe('FamilyQuestGuildComponent', () => {
     element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('No guild members yet.');
 
-    await fixture.componentInstance.saveProfile();
-    repository.listGuildProfiles.mockResolvedValueOnce([profile]);
-    fixture.componentInstance.startEdit(profile);
-    repository.updateProfile.mockRejectedValueOnce(
-      new RevisionConflictError(profile.member.id, 1, 2),
-    );
-    await fixture.componentInstance.saveProfile();
-    fixture.detectChanges();
-    element = fixture.nativeElement as HTMLElement;
-    expect(element.textContent).toContain(
-      'Profile changed in another session. Latest guild profiles reloaded.',
-    );
-    expect(fixture.componentInstance.editingProfile()).toBeNull();
-  });
-
-  it('renders saved state when edit message exists', async () => {
-    const profile = createProfile();
-    const otherProfile = createProfile({
-      member: {
-        ...profile.member,
-        id: 'member-sage' as GuildProfile['member']['id'],
-        displayName: 'Sage',
-      },
-      character: null,
-    });
-    repository.listGuildProfiles.mockResolvedValue([profile, otherProfile]);
-    repository.updateProfile.mockResolvedValue(createProfile({ revision: 2 }));
-    const fixture = TestBed.createComponent(FamilyQuestGuildComponent);
-    fixture.detectChanges();
+    fixture.componentInstance.retry();
     await fixture.whenStable();
     fixture.detectChanges();
-    fixture.componentInstance.startEdit(profile);
-    await fixture.componentInstance.saveProfile();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Profile saved.');
-    expect(fixture.nativeElement.textContent).toContain('Sage');
+    element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Request failed: Stale target');
   });
 });
