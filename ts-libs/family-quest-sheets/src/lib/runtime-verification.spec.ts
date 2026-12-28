@@ -94,6 +94,7 @@ function config(
 
 async function expectGenericRejection(
   promise: Promise<unknown>,
+  stage?: string,
 ): Promise<void> {
   let caught: unknown;
   try {
@@ -112,9 +113,66 @@ async function expectGenericRejection(
   expect(toApiError(error).message).toBe(
     'Family Quest runtime configuration is unavailable.',
   );
+  if (stage !== undefined) {
+    expect(error.stage).toBe(stage);
+  }
 }
 
 describe('Family Quest runtime schema and digest verification', () => {
+  it('records a safe failure stage while keeping the generic API error contract', async () => {
+    await expectGenericRejection(
+      verifyFamilyQuestRuntime({
+        config: config({ spreadsheetId: '' }),
+        sheetsTransport: createSheetsTransport('staging'),
+        driveTransport: createDriveTransport('staging'),
+      }),
+      'configuration',
+    );
+
+    const badMirror = createDriveTransport('staging');
+    badMirror.setFile(
+      {
+        id: schemaAssetFileId,
+        name: 'other.json',
+        mimeType: 'application/json',
+        parents: [schemaAssetFolderId],
+      },
+      loadCanonicalFamilyQuestSchemaContract().raw,
+    );
+    await expectGenericRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: createSheetsTransport('staging'),
+        driveTransport: badMirror,
+      }),
+      'schema-mirror',
+    );
+
+    const incompatibleSheets = createSheetsTransport('staging');
+    incompatibleSheets.deleteSheet('Meta');
+    await expectGenericRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: incompatibleSheets,
+        driveTransport: createDriveTransport('staging'),
+      }),
+      'spreadsheet-schema',
+    );
+
+    const unavailableSheets = createSheetsTransport('staging');
+    jest
+      .spyOn(unavailableSheets, 'getSpreadsheet')
+      .mockRejectedValueOnce(new Error('provider body secret'));
+    await expectGenericRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: unavailableSheets,
+        driveTransport: createDriveTransport('staging'),
+      }),
+      'provider',
+    );
+  });
+
   it('verifies matching staging/production environments and rejects configuration problems generically', async () => {
     const clock = { now: () => T0 };
     const staging = await verifyFamilyQuestRuntime({

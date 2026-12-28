@@ -1,4 +1,5 @@
 import {
+  DomainValidationError,
   FamilyQuestError,
   createSystemClock,
   type Clock,
@@ -14,7 +15,10 @@ import {
   loadCanonicalFamilyQuestSchemaContract,
   sha256Hex,
 } from './schema-contract';
-import { validateFamilyQuestV2Schema } from './schema-v2-validation';
+import {
+  validateFamilyQuestV2Schema,
+  type ValidatedFamilyQuestV2Schema,
+} from './schema-v2-validation';
 import type { GoogleSheetsTransport } from './transport';
 
 const RUNTIME_CONFIGURATION_MESSAGE =
@@ -22,10 +26,21 @@ const RUNTIME_CONFIGURATION_MESSAGE =
 const DEFAULT_CACHE_TTL_MS = 300_000;
 export const MAX_SCHEMA_CACHE_TTL_MS = 300_000;
 
+export type FamilyQuestRuntimeFailureStage =
+  | 'configuration'
+  | 'schema-mirror'
+  | 'spreadsheet-metadata'
+  | 'spreadsheet-schema'
+  | 'enabled-assets'
+  | 'provider';
+
 export class FamilyQuestRuntimeConfigurationError extends FamilyQuestError {
-  constructor() {
+  readonly stage: FamilyQuestRuntimeFailureStage;
+
+  constructor(stage: FamilyQuestRuntimeFailureStage = 'configuration') {
     super('internal-error', RUNTIME_CONFIGURATION_MESSAGE);
     this.name = 'FamilyQuestRuntimeConfigurationError';
+    this.stage = stage;
   }
 }
 
@@ -123,6 +138,16 @@ function assertSheetsTransportBinding(
   }
 }
 
+async function readProviderResource<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch {
+    throw new FamilyQuestRuntimeConfigurationError('provider');
+  }
+}
+
 async function verifyEnabledAssets(
   options: FamilyQuestRuntimeVerificationOptions,
   assets: readonly AssetRecordV2[],
@@ -140,7 +165,7 @@ async function verifyEnabledAssets(
   }
   const assetsFolderId = options.config.assetsFolderId;
   if (assetsFolderId === undefined) {
-    throw new FamilyQuestRuntimeConfigurationError();
+    throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
   }
   for (const asset of enabledAssets) {
     if (
@@ -157,10 +182,11 @@ async function verifyEnabledAssets(
       asset.kind !== 'image' ||
       asset.visibility !== 'private'
     ) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
     }
-    const metadata = await options.driveTransport.getFileMetadata(
-      asset.driveFileId,
+    const driveFileId = asset.driveFileId;
+    const metadata = await readProviderResource(() =>
+      options.driveTransport.getFileMetadata(driveFileId),
     );
     if (
       metadata.id !== asset.driveFileId ||
@@ -169,14 +195,16 @@ async function verifyEnabledAssets(
       metadata.mimeType !== asset.mediaType ||
       !(metadata.parents ?? []).includes(assetsFolderId)
     ) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
     }
-    const bytes = await options.driveTransport.getFileBytes(asset.driveFileId);
+    const bytes = await readProviderResource(() =>
+      options.driveTransport.getFileBytes(driveFileId),
+    );
     if (
       bytes.byteLength !== asset.byteSize ||
       sha256Hex(bytes) !== asset.sha256.toLowerCase()
     ) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
     }
   }
 }
@@ -194,43 +222,51 @@ async function performVerification(
     );
     const canonical = loadCanonicalFamilyQuestSchemaContract();
     if (canonical.digest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('configuration');
     }
-    const metadata = await options.driveTransport.getFileMetadata(
-      options.config.schemaAssetFileId,
+    const metadata = await readProviderResource(() =>
+      options.driveTransport.getFileMetadata(options.config.schemaAssetFileId),
     );
     if (
       metadata.id !== options.config.schemaAssetFileId ||
       metadata.name !== 'schema.json' ||
       !(metadata.parents ?? []).includes(options.config.schemaAssetFolderId)
     ) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('schema-mirror');
     }
-    const content = await options.driveTransport.getFileContent(
-      options.config.schemaAssetFileId,
+    const content = await readProviderResource(() =>
+      options.driveTransport.getFileContent(options.config.schemaAssetFileId),
     );
     if (
       content !== canonical.raw ||
       sha256Hex(content) !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
     ) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('schema-mirror');
     }
-    const spreadsheetMetadata = await options.sheetsTransport.getSpreadsheet(
-      options.config.spreadsheetId,
+    const spreadsheetMetadata = await readProviderResource(() =>
+      options.sheetsTransport.getSpreadsheet(options.config.spreadsheetId),
     );
     if (spreadsheetMetadata.spreadsheetId !== options.config.spreadsheetId) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('spreadsheet-metadata');
     }
-    const validated = await validateFamilyQuestV2Schema(
-      options.sheetsTransport,
-      options.config.spreadsheetId,
-    );
+    let validated: ValidatedFamilyQuestV2Schema;
+    try {
+      validated = await validateFamilyQuestV2Schema(
+        options.sheetsTransport,
+        options.config.spreadsheetId,
+      );
+    } catch (error) {
+      if (error instanceof DomainValidationError) {
+        throw new FamilyQuestRuntimeConfigurationError('spreadsheet-schema');
+      }
+      throw new FamilyQuestRuntimeConfigurationError('provider');
+    }
     if (
       validated.schemaVersion !== 2 ||
       validated.layoutName !== 'family-quest' ||
       validated.schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
     ) {
-      throw new FamilyQuestRuntimeConfigurationError();
+      throw new FamilyQuestRuntimeConfigurationError('spreadsheet-schema');
     }
     await verifyEnabledAssets(
       options,
@@ -248,7 +284,7 @@ async function performVerification(
     if (error instanceof FamilyQuestRuntimeConfigurationError) {
       throw error;
     }
-    throw new FamilyQuestRuntimeConfigurationError();
+    throw new FamilyQuestRuntimeConfigurationError('provider');
   }
 }
 
