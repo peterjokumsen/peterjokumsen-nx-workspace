@@ -703,7 +703,7 @@ export class SyntheticFamilyQuestProcessor {
       case 'quest.resolve-dispute':
         return this.applyQuestAction(request, processedAt);
       case 'profile.edit':
-        return this.applyProfileEdit(request, processedAt, undefined);
+        return this.applyProfileEdit(request, processedAt);
       default:
         throw new DomainValidationError('Unsupported request type.', {
           field: 'request.type',
@@ -714,7 +714,6 @@ export class SyntheticFamilyQuestProcessor {
   private applyProfileEdit(
     request: FamilyQuestRequest,
     processedAt: string,
-    _unused: undefined,
   ): { readonly references: readonly Record<string, unknown>[] } {
     const target = request.targetEntityId as string;
     const member = this.state.members.find(

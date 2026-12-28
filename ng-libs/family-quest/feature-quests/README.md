@@ -1,5 +1,5 @@
 # @peterjokumsen/family-quest/feature-quests
 
-Sample quests view for Family Quest. Consumes the repository seam from
-`@peterjokumsen/family-quest/data-access` and exports
-`FamilyQuestQuestsComponent`.
+Quests view for Family Quest. Reads canonical quests and revision history,
+submits quest/content edit/revert requests through the request queue, and shows
+pending/failed indicators on affected quests plus a request inbox with refresh.

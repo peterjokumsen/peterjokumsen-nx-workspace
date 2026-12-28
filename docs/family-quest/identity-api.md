@@ -1,111 +1,113 @@
-# Family Quest identity, authorization and invitation API (D02 / #249)
+# Family Quest identity, authorization and API (D02/#249, request queue #259)
 
 Status: **local synthetic implementation and tests only — no live identity
-provider, invitations, credentials or cloud resources.** Prepared on 2026-12-25
-for issue
-[#249](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/249)
-(parent epic [#240](https://github.com/peterjokumsen/peterjokumsen-nx-workspace/issues/240)).
-Real provider sign-in and live access-denial evidence remain deferred to
-`#258`/ADR-001.
+provider, invitations, credentials, cloud resources or live writes.** Real
+provider sign-in and access-denial evidence remain deferred to `#258`/ADR-001.
 
 ## Shared API composition root
 
 `ts-libs/family-quest-api` (`@peterjokumsen/family-quest/api`) is the single
-framework-independent Node/Functions-compatible API composition root shared
-with #248. It reuses `@peterjokumsen/family-quest/domain` contracts and accepts
-an injected `FamilyQuestRepository` (synthetic for local tests, Google Sheets
-adapter in #248). No production composition falls back to a synthetic admin
-identity.
+framework-independent Node/Functions-compatible API composition root. It reuses
+`@peterjokumsen/family-quest/domain` contracts and an injected
+`FamilyQuestRepository` (synthetic for local tests, canonical Sheets adapter
+for staging). No production composition falls back to a synthetic admin
+identity, and no route directly mutates canonical family content.
 
 ### Verified platform identity
 
-- The API reads only the platform-supplied `x-ms-client-principal` header
-  (case-insensitive); SWA preconfigured providers in ADR-001 are `github` and
-  `microsoft-entra`. Missing, blank, malformed/tampered, unsupported-provider or
-  missing-field headers return `401 unauthenticated`.
-- The verified identity is `(identityProvider, userId)` only. Client-supplied
-  roles (`userRoles` inside the principal or any custom header/body field),
+- Reads only the platform-supplied `x-ms-client-principal` header
+  (case-insensitive); supported providers are `github` and `microsoft-entra`.
+  Missing, blank, malformed/tampered, unsupported-provider or missing-field
+  headers return `401 unauthenticated`.
+- The verified identity is `(identityProvider, userId)` only. Client roles,
   claims, member IDs or email strings never authorize a request.
-- Server-owned bindings map verified identities to member IDs in the
-  repository. Unknown identities return `401`; revoked members return `403`;
-  active members receive equal role-based permissions (`member` vs `admin`).
-  Both synthetic admins (Robin and Sage) have equivalent admin rights.
+- Server-owned bindings map verified identities to members via explicit
+  `identityProvider` + `identitySubject`; legacy `identityProviderSubject` is
+  preserved provenance and is never trusted for authentication. Unknown
+  identities return `401`; revoked members return `403`; active members have
+  authenticated read/request permissions; both synthetic admins have equal
+  admin rights.
 - `POST /api/auth/logout` returns the provider logout URL (`/.auth/logout` by
-  default, configurable for tests). Because every request re-verifies the
-  platform principal and active membership, provider logout and membership
-  revocation immediately deny subsequent API access; no long-lived server
-  session token is issued.
+  default). Every request re-verifies principal and active membership; no
+  long-lived server session token is issued.
 
-### Invitation lifecycle
+### Invitation lifecycle (security-only write exception)
+
+Invitations remain the only non-request write path; they update only
+`Members`/`Invitations`, never canonical content tabs or `Requests`.
 
 - Admin-only routes list, create and revoke invitations. Non-admins receive
-  `403`. Both active admins have equal permissions.
+  `403`; both active admins have equal permissions.
 - Creation validates recipient label, recipient identity provider/subject,
   expiry timestamp and idempotency key. Raw tokens are generated from 32 random
-  bytes (base64url, validated length 16–256); only the lowercase SHA-256 hex
-  hash is stored. The raw token is returned once to the creating admin and is
-  never included in invitation listing responses.
-- Invitations are recipient-bound to a verified `(provider, subject)`. Claiming
-  requires a verified platform identity matching that binding, the exact raw
-  token, a pending unexpired invitation, and a new unused member ID/display
-  name. Claims are single-use; repo-level idempotency returns the original
-  result for identical retries and rejects reuse or conflicts.
-- Revocation records `revokedAt` and blocks claims. Claiming revoked, expired,
-  already-accepted, wrong-recipient, tampered-token, already-bound identity or
-  duplicate member IDs fails with typed errors.
+  bytes (base64url, 16–256 chars); only lowercase SHA-256 hex is stored. The
+  raw token is returned once to the creating admin and never in listings.
+- Invitation IDs are deterministic from admin actor + idempotency key so exact
+  retries reconcile without minting another invitation; conflicting payloads
+  return `409 idempotency-conflict`.
+- Claims are recipient-bound to the verified `(provider, subject)`, require the
+  raw token and a pending unexpired invitation, and create a new active member
+  with that explicit identity binding. Exact retries return the original
+  result; reuse, wrong recipient/token, revoked/expired/accepted invitations,
+  duplicate member IDs and duplicate identity bindings fail with typed errors.
+- Revocation records `revokedAt`; repeating revocation on an already-revoked
+  invitation returns the revoked invitation idempotently.
 - **Default-deny role decision:** `allowedInvitationRoles` defaults to
-  `['member']`; admin-role invitations are disabled by default pending owner
-  confirmation. A deployment must explicitly authorize additional roles before
-  they are enabled; no extra non-admin capabilities are added here.
+  `['member']`; admin-role invitations remain disabled pending explicit owner
+  authorization.
 
 ## Routes
 
-| Method | Path                          | Authorization          |
-| ------ | ----------------------------- | ---------------------- |
-| GET    | `/api/me`                     | active member          |
-| GET    | `/api/guild`                  | active member          |
-| GET    | `/api/quests`                 | active member          |
-| GET    | `/api/invitations`            | active admin           |
-| POST   | `/api/invitations`            | active admin           |
-| POST   | `/api/invitations/:id/revoke` | active admin           |
-| POST   | `/api/invitations/claim`      | verified platform user |
-| POST   | `/api/auth/logout`            | active member          |
+| Method | Path                          | Authorization          | Effect                                                              |
+| ------ | ----------------------------- | ---------------------- | ------------------------------------------------------------------- |
+| GET    | `/api/me`                     | active member          | Current member profile                                              |
+| GET    | `/api/guild`                  | active member          | Members and characters                                              |
+| GET    | `/api/quests`                 | active member          | Canonical quests (read-only)                                        |
+| GET    | `/api/quests/:id/revisions`   | active member          | Revision history with `revertible` flag                             |
+| GET    | `/api/requests`               | active member          | Request queue views (pending/processing/completed/failed/cancelled) |
+| POST   | `/api/requests`               | active member          | Submit one validated family-content request                         |
+| GET    | `/api/invitations`            | active admin           | Invitations without token hashes                                    |
+| POST   | `/api/invitations`            | active admin           | Create recipient-bound invitation                                   |
+| POST   | `/api/invitations/:id/revoke` | active admin           | Revoke pending invitation                                           |
+| POST   | `/api/invitations/claim`      | verified platform user | Claim bound invitation and create member                            |
+| POST   | `/api/auth/logout`            | active member          | Provider logout URL                                                 |
 
-Unknown routes return typed `404 not-found`; unexpected failures return a
-generic `500 internal-error` without leaking internal details. Errors serialize
-through the shared domain `toApiError` contract.
+There are intentionally no direct content mutation routes (`POST/PATCH/PUT/
+DELETE /api/quests...` return `404 not-found`). Unknown routes return typed
+`404`; unexpected failures return generic `500 internal-error` without
+leaking internal details. Errors serialize through shared `toApiError`.
 
-## Domain contract extensions
+## Request submission contract
 
-- `Invitation` now carries `recipientIdentityProvider` and
-  `recipientIdentitySubject`; `assertValidInvitation` validates both.
-- `FamilyQuestRepository` adds `resolveMemberByIdentity`, `claimInvitation` and
-  `revokeInvitation`; `CreateInvitationInput` carries recipient binding fields.
-- The deterministic `SyntheticFamilyQuestRepository` binds synthetic identities
-  for fixtures, creates accepted members, supports idempotent claims/revocations
-  and preserves all authorization/error semantics. It remains synthetic only.
+`POST /api/requests` accepts:
 
-## Open owner decisions (not silently enabled)
+```json
+{
+  "idempotencyKey": "client-generated-stable-key",
+  "type": "quest.start",
+  "targetEntityId": "quest-example",
+  "targetVersion": 1,
+  "payload": {}
+}
+```
 
-- Confirm both intended admins can use Free preconfigured GitHub/Microsoft
-  Entra ID providers; other providers or tenant restrictions require Standard
-  or an approved alternate architecture (ADR-001).
-- Confirm the app-managed invitation model (hashed/revocable recipient-bound
-  tokens) and whether admin-role invitations should ever be enabled.
-- Confirm optional quest-transition/dispute permissions and any new
-  non-admin/admin capabilities before adding them (including whether dispute
-  resolution requires admin).
-- Confirm production secret isolation and real provider/session verification at
-  #258; no Google credentials or production identity configuration are present
-  here.
+Supported types and payloads are documented in
+[sheets-repository.md](sheets-repository.md#request-queue-contract). The
+server ignores any requester/member identity supplied by the client and uses
+the verified authenticated member. Success returns `201` with a safe request
+view; submission means queued, never applied. Idempotent replay returns the
+existing request; reusing a key for a different request returns `409
+idempotency-conflict`; stale/unsupported/missing targets fail with `400` or are
+recorded as `failed` by manual processing depending on when detected. The
+application never exposes a route for ChatGPT manual processing.
 
 ## Validation
 
 `pnpm exec nx run family-quest-domain:test --configuration=ci`,
 `pnpm exec nx run family-quest-api:test --configuration=ci`,
-`pnpm exec nx run-many -t lint build --projects=family-quest-domain,family-quest-api`
-and affected workspace checks validate this layer. Tests cover anonymous,
-malformed/tampered headers, unknown/revoked identities, forged admin roles,
-equal admins, default-disabled admin invitations, token hashing, expiration,
-wrong recipient/token, idempotent claim replays, reuse/revocation conflicts and
-safe error serialization.
+`pnpm exec nx run-many -t lint build --projects=family-quest-domain,family-quest-api,family-quest-sheets`
+and affected workspace checks validate this layer. Tests cover anonymous/
+malformed/tampered headers, unknown/revoked identities, forged roles, equal
+admins, default-disabled admin invitations, token hashing, expiry/binding
+errors, idempotency/conflict handling, all request types, processing/refresh
+and proof that no direct content mutation routes exist.

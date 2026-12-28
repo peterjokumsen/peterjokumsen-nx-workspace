@@ -4,9 +4,7 @@ import {
   DomainValidationError,
   FamilyQuestError,
   IdempotencyConflictError,
-  InvalidTransitionError,
   NotFoundError,
-  RevisionConflictError,
   toApiError,
 } from './errors';
 
@@ -40,20 +38,6 @@ describe('domain error contracts', () => {
       status: 404,
       message: "quest 'quest-missing' was not found.",
       details: { resource: 'quest', id: 'quest-missing' },
-    });
-
-    expect(new RevisionConflictError('quest-1', 2, 3).toApiError()).toEqual({
-      code: 'revision-conflict',
-      status: 409,
-      message: "Expected revision 2 for 'quest-1' but found 3.",
-      details: { entityId: 'quest-1', expectedRevision: 2, actualRevision: 3 },
-    });
-
-    expect(new InvalidTransitionError('open', 'dispute').toApiError()).toEqual({
-      code: 'invalid-transition',
-      status: 409,
-      message: "Cannot apply 'dispute' to a quest in 'open' status.",
-      details: { from: 'open', action: 'dispute' },
     });
 
     expect(new IdempotencyConflictError().toApiError()).toEqual({

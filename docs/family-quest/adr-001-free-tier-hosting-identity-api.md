@@ -228,7 +228,7 @@ Free plan preconfigured providers are **GitHub** and **Microsoft Entra ID**:
   owner approval, delete the Family Quest resource group
   (`family-quest-swa-rg`) and its Application Insights/workspace resources.
 - **Data recovery:** durable domain data lives in the private Google Sheet/Drive
-  with revision history and backup/export (#248/#251); Azure does not hold
+  with revision history and private owner-managed backups (#248/#251); Azure does not hold
   primary family data, so deleting Azure resources does not delete family
   records. Never delete the private sheet/Drive content as an Azure rollback.
 - **Cost guardrail:** configure Application Insights sampling/daily cap in #247,

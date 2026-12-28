@@ -1,21 +1,19 @@
 # @peterjokumsen/family-quest/domain
 
-Framework-independent Family Quest domain contracts shared by the Angular
-application and the future Node API. Pure TypeScript with no Angular or cloud
-SDK imports.
+Framework-independent Family Quest domain contracts shared by the API, Sheets
+adapter and Angular application. Pure TypeScript with no Angular, Google or
+cloud SDK imports.
 
 ## Contents
 
-- Branded stable IDs, distinct member/character IDs and deterministic model
-  validation.
-- Quest lifecycle models with completion attribution, distinct `Disputed`
-  state, dispute/resolution attribution, original completion history and stale
-  revision conflict errors.
-- Provider-neutral `FamilyQuestRepository` contract, typed API error contract
+- Branded stable IDs and canonical schema v3 models/validators with historical
+  omission tolerance (no fabricated provenance).
+- Request queue validation for every supported family-content action, bounded
+  payload/target checks and idempotency matching.
+- Provider-neutral read/request/identity repository ports, typed error contract
   and backend-owned authorization policy.
-- Deterministic synthetic fixtures and `SyntheticFamilyQuestRepository` test
-  double using an injected deterministic clock. No live Google, Sheets or
-  identity integration.
+- Deterministic synthetic fixtures, repository and a separate synthetic manual
+  processor used by tests to prove exactly-once apply/failure/refresh behavior.
 
 ## Commands
 
@@ -23,5 +21,7 @@ SDK imports.
 - `pnpm exec nx lint family-quest-domain`
 - `pnpm exec nx test family-quest-domain`
 
-See [`docs/family-quest/domain-contracts.md`](../../../docs/family-quest/domain-contracts.md)
-for contract boundaries, proposed transition rules and unresolved decisions.
+See
+[`docs/family-quest/domain-contracts.md`](../../docs/family-quest/domain-contracts.md)
+and
+[`docs/family-quest/sheets-repository.md`](../../docs/family-quest/sheets-repository.md).
