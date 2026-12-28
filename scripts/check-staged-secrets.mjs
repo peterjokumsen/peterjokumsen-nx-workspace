@@ -87,8 +87,10 @@ export function findStagedSecretIssues(entries) {
   return issues;
 }
 
+const GIT_COMMAND = process.platform === 'win32' ? 'git.exe' : '/usr/bin/git';
+
 function git(args, cwd, encoding = 'utf8') {
-  return spawnSync('git', args, {
+  return spawnSync(GIT_COMMAND, args, {
     cwd,
     encoding,
     env: { ...process.env, PATH: '/usr/bin:/bin' },

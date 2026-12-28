@@ -190,6 +190,49 @@ function expandHomePath(value: string, homeDirectory: string): string {
   return resolve(value);
 }
 
+function parseEnvValue(rawValue: string): string {
+  const value = rawValue.trim();
+  const quoted =
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"));
+  if (quoted) {
+    return value.slice(1, -1);
+  }
+  if (
+    value.startsWith('"') ||
+    value.startsWith("'") ||
+    value.endsWith('"') ||
+    value.endsWith("'")
+  ) {
+    fail('Staging local configuration file is malformed.');
+  }
+  return value;
+}
+
+function parseEnvEntry(line: string): {
+  readonly key: string;
+  readonly value: string;
+} {
+  const separator = line.indexOf('=');
+  if (separator <= 0) {
+    fail('Staging local configuration file is malformed.');
+  }
+  const key = line.slice(0, separator).trim();
+  if (!/^[A-Z0-9_]+$/.test(key)) {
+    fail('Staging local configuration file is malformed.');
+  }
+  const value = parseEnvValue(line.slice(separator + 1));
+  if (key === 'GOOGLE_SERVICE_ACCOUNT_JSON') {
+    fail(
+      'Inline service account credentials are not allowed; configure GOOGLE_SERVICE_ACCOUNT_JSON_PATH instead.',
+    );
+  }
+  if (!ALLOWED_CONFIG_KEYS.has(key)) {
+    fail(`Unknown local staging setting: ${key}.`);
+  }
+  return { key, value };
+}
+
 function parseEnvFile(raw: string): Readonly<Record<string, string>> {
   const values: Record<string, string> = {};
   for (const rawLine of raw.split(/\r?\n/)) {
@@ -197,38 +240,9 @@ function parseEnvFile(raw: string): Readonly<Record<string, string>> {
     if (line === '' || line.startsWith('#')) {
       continue;
     }
-    const separator = line.indexOf('=');
-    if (separator <= 0) {
-      fail('Staging local configuration file is malformed.');
-    }
-    const key = line.slice(0, separator).trim();
-    let value = line.slice(separator + 1).trim();
-    if (!/^[A-Z0-9_]+$/.test(key)) {
-      fail('Staging local configuration file is malformed.');
-    }
+    const { key, value } = parseEnvEntry(line);
     if (Object.prototype.hasOwnProperty.call(values, key)) {
       fail('Staging local configuration file contains duplicate settings.');
-    }
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    } else if (
-      value.startsWith('"') ||
-      value.startsWith("'") ||
-      value.endsWith('"') ||
-      value.endsWith("'")
-    ) {
-      fail('Staging local configuration file is malformed.');
-    }
-    if (key === 'GOOGLE_SERVICE_ACCOUNT_JSON') {
-      fail(
-        'Inline service account credentials are not allowed; configure GOOGLE_SERVICE_ACCOUNT_JSON_PATH instead.',
-      );
-    }
-    if (!ALLOWED_CONFIG_KEYS.has(key)) {
-      fail(`Unknown local staging setting: ${key}.`);
     }
     values[key] = value;
   }
