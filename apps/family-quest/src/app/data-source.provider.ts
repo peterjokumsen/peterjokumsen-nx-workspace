@@ -15,6 +15,6 @@ export function createFamilyQuestDataSourceProvider(
       }
     : {
         provide: FAMILY_QUEST_REPOSITORY,
-        useClass: SyntheticQuestRepository,
+        useFactory: () => new SyntheticQuestRepository(),
       };
 }

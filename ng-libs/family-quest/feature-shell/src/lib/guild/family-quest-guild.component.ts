@@ -9,10 +9,10 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import {
   FAMILY_QUEST_REPOSITORY,
-  RevisionConflictError,
   SYNTHETIC_PREVIEW_ACTOR,
   type GuildProfile,
   type QuestRepository,
+  type RequestSummary,
 } from '@peterjokumsen/family-quest/data-access';
 
 @Component({
@@ -23,9 +23,20 @@ import {
       <p class="eyebrow">Your company</p>
       <h1 id="guild-heading">Guild</h1>
       <p class="hint">
-        Synthetic guild profiles only. Edit your own display name and guild
-        title; no private family accounts are connected.
+        Canonical guild profiles are read-only. Profile changes are submitted as
+        requests for manual processing by ChatGPT and update after a refresh.
       </p>
+
+      <div class="toolbar">
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="loading()"
+          (click)="retry()"
+        >
+          {{ loading() ? 'Refreshing...' : 'Refresh guild' }}
+        </button>
+      </div>
 
       @if (loading()) {
         <p class="state" role="status">Loading guild profiles...</p>
@@ -60,24 +71,32 @@ import {
                       </div>
                       <span class="role">{{ profile.member.role }}</span>
                     </div>
-                    <p class="meta">
-                      Status: {{ profile.member.status }} · Revision
-                      {{ profile.revision }}
-                    </p>
+                    <p class="meta">Status: {{ profile.member.status }}</p>
                     @if (profile.character) {
                       <p>
                         Character: {{ profile.character.name }} ({{
-                          profile.character.title
+                          profile.character.title ?? 'Guild Member'
                         }})
                       </p>
                     } @else {
                       <p>No character linked yet.</p>
                     }
+                    @if (pendingRequest(profile.member.id); as pending) {
+                      <p class="pending" role="status">
+                        Pending request: {{ pending.type }}
+                      </p>
+                    }
+                    @if (failedRequest(profile.member.id); as failed) {
+                      <p class="state error" role="alert">
+                        Request failed:
+                        {{ failed.errorSummary ?? 'unspecified error' }}
+                      </p>
+                    }
                     @if (profile.member.id === previewMemberId) {
                       @if (isEditing(profile.member.id)) {
                         <form
                           class="profile-form"
-                          aria-label="Edit guild profile"
+                          aria-label="Request guild profile update"
                           (submit)="onSubmit($event)"
                         >
                           <label for="profile-display-name">Display name</label>
@@ -88,6 +107,9 @@ import {
                             autocomplete="nickname"
                             [maxLength]="80"
                             required
+                            [disabled]="
+                              pendingRequest(profile.member.id) !== null
+                            "
                             [value]="draftDisplayName()"
                             (input)="onDisplayNameInput($event)"
                           />
@@ -98,6 +120,9 @@ import {
                             type="text"
                             [maxLength]="60"
                             required
+                            [disabled]="
+                              pendingRequest(profile.member.id) !== null
+                            "
                             [value]="draftTitle()"
                             (input)="onTitleInput($event)"
                           />
@@ -107,11 +132,16 @@ import {
                               type="submit"
                               [disabled]="
                                 saving() ||
+                                pendingRequest(profile.member.id) !== null ||
                                 draftDisplayName().trim().length === 0 ||
                                 draftTitle().trim().length === 0
                               "
                             >
-                              {{ saving() ? 'Saving...' : 'Save profile' }}
+                              {{
+                                saving()
+                                  ? 'Submitting...'
+                                  : 'Request profile update'
+                              }}
                             </button>
                             <button
                               mat-stroked-button
@@ -127,6 +157,10 @@ import {
                         <button
                           mat-stroked-button
                           type="button"
+                          [disabled]="
+                            saving() ||
+                            pendingRequest(profile.member.id) !== null
+                          "
                           (click)="startEdit(profile)"
                         >
                           Edit profile
@@ -173,6 +207,13 @@ import {
     .meta,
     .profile-title {
       color: var(--mat-sys-on-surface-variant);
+    }
+
+    .toolbar,
+    .form-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
     }
 
     .profile-list {
@@ -223,19 +264,17 @@ import {
       font: inherit;
     }
 
-    .form-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      margin-top: 0.4rem;
-    }
-
     button {
       min-height: 44px;
     }
 
     .state {
       margin: 0;
+    }
+
+    .pending {
+      color: var(--mat-sys-tertiary, #7d5260);
+      font-weight: 600;
     }
 
     .success {
@@ -256,6 +295,7 @@ export class FamilyQuestGuildComponent implements OnInit {
 
   protected readonly previewMemberId = SYNTHETIC_PREVIEW_ACTOR.memberId;
   readonly profiles = signal<readonly GuildProfile[]>([]);
+  readonly requests = signal<readonly RequestSummary[]>([]);
   readonly loading = signal(true);
   readonly error = signal(false);
   readonly editingProfile = signal<GuildProfile | null>(null);
@@ -273,7 +313,29 @@ export class FamilyQuestGuildComponent implements OnInit {
     void this.loadProfiles();
   }
 
+  pendingRequest(memberId: string): RequestSummary | null {
+    return (
+      this.requests().find(
+        (request) =>
+          request.targetEntityId === memberId &&
+          (request.status === 'pending' || request.status === 'processing'),
+      ) ?? null
+    );
+  }
+
+  failedRequest(memberId: string): RequestSummary | null {
+    return (
+      this.requests().find(
+        (request) =>
+          request.targetEntityId === memberId && request.status === 'failed',
+      ) ?? null
+    );
+  }
+
   startEdit(profile: GuildProfile): void {
+    if (this.pendingRequest(profile.member.id) !== null) {
+      return;
+    }
     this.editingProfile.set(profile);
     this.draftDisplayName.set(profile.member.displayName);
     this.draftTitle.set(profile.title);
@@ -305,40 +367,36 @@ export class FamilyQuestGuildComponent implements OnInit {
 
   async saveProfile(): Promise<void> {
     const profile = this.editingProfile();
-    if (profile === null) {
+    if (profile === null || this.saving()) {
+      return;
+    }
+    if (this.pendingRequest(profile.member.id) !== null) {
       return;
     }
     this.saving.set(true);
     this.saveError.set(null);
     this.saveMessage.set(null);
     this.updateSequence += 1;
-    const idempotencyKey = `profile-update-${profile.revision}-${this.updateSequence}`;
+    const idempotencyKey = `profile-update-${profile.member.id}-${this.updateSequence}`;
     try {
-      const updated = await this.repository.updateProfile({
-        displayName: this.draftDisplayName(),
-        title: this.draftTitle(),
-        expectedRevision: profile.revision,
+      await this.repository.submitRequest({
         idempotencyKey,
+        type: 'profile.edit',
+        targetEntityId: profile.member.id,
+        payload: {
+          displayName: this.draftDisplayName(),
+          title: this.draftTitle(),
+        },
       });
-      this.profiles.update((profiles) =>
-        profiles.map((candidate) =>
-          candidate.member.id === updated.member.id ? updated : candidate,
-        ),
-      );
       this.editingProfile.set(null);
-      this.saveMessage.set('Profile saved.');
-    } catch (error) {
-      if (error instanceof RevisionConflictError) {
-        this.saveError.set(
-          'Profile changed in another session. Latest guild profiles reloaded.',
-        );
-        this.editingProfile.set(null);
-        await this.loadProfiles();
-      } else {
-        this.saveError.set(
-          'Unable to save profile right now. Please try again.',
-        );
-      }
+      this.saveMessage.set(
+        'Profile request submitted (pending). Canonical profiles stay unchanged until ChatGPT processes it and you refresh.',
+      );
+      await this.loadProfiles();
+    } catch {
+      this.saveError.set(
+        'Unable to submit profile request right now. Please try again.',
+      );
     } finally {
       this.saving.set(false);
     }
@@ -348,7 +406,12 @@ export class FamilyQuestGuildComponent implements OnInit {
     this.loading.set(true);
     this.error.set(false);
     try {
-      this.profiles.set(await this.repository.listGuildProfiles());
+      const [profiles, requests] = await Promise.all([
+        this.repository.listGuildProfiles(),
+        this.repository.listRequests(),
+      ]);
+      this.profiles.set(profiles);
+      this.requests.set(requests);
     } catch {
       this.error.set(true);
     } finally {
