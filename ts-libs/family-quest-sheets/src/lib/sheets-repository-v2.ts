@@ -401,8 +401,8 @@ function buildClaimPlannedWrites(result: unknown): PlannedWrites {
     claimedAt: invitation.claimedAt ?? member.createdAt,
   });
   return {
-    Invitations: [encodeInvitationRowV2(claimedInvitation)],
     Members: [encodeMemberRowV2({ member, identity })],
+    Invitations: [encodeInvitationRowV2(claimedInvitation)],
   };
 }
 
