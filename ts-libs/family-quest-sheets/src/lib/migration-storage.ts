@@ -154,7 +154,7 @@ async function writePrivateJson(
 async function readPrivateJson(
   directory: string,
   fileName: string,
-): Promise<unknown | undefined> {
+): Promise<unknown> {
   const target = join(directory, fileName);
   let raw: string;
   try {

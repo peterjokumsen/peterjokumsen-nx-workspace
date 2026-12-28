@@ -954,21 +954,18 @@ function isSupportedBackupCell(cell: unknown): cell is SheetCellValue {
   );
 }
 
-function validateMigrationBackup(
-  value: unknown,
-  expected?: {
-    readonly environment: FamilyQuestMigrationEnvironment;
-    readonly spreadsheetId: string;
-    readonly backupId?: string;
-  },
-): FamilyQuestMigrationBackup {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new DomainValidationError(
-      'Family Quest migration backup is malformed.',
-      { field: 'backup' },
-    );
-  }
-  const record = value as Record<string, unknown>;
+interface BackupEnvelope {
+  readonly record: Record<string, unknown>;
+  readonly exportedAt: IsoDateTime;
+  readonly sourceLayout: FamilyQuestMigrationSourceLayout;
+  readonly checksumSha256: string;
+  readonly backupForChecksum: Omit<
+    FamilyQuestMigrationBackup,
+    'checksumSha256' | 'backupId'
+  >;
+}
+
+function assertBackupIdentity(record: Record<string, unknown>): void {
   if (
     record['environment'] !== 'staging' &&
     record['environment'] !== 'production'
@@ -987,6 +984,11 @@ function validateMigrationBackup(
       { field: 'backup.spreadsheetId' },
     );
   }
+}
+
+function parseBackupLayout(
+  record: Record<string, unknown>,
+): FamilyQuestMigrationSourceLayout {
   if (
     record['sourceLayout'] !== 'legacy-live-17-tab' &&
     record['sourceLayout'] !== 'repository-v1'
@@ -1005,6 +1007,19 @@ function validateMigrationBackup(
       { field: 'backup.sourceSchemaVersion' },
     );
   }
+  return record['sourceLayout'];
+}
+
+function buildBackupEnvelope(value: unknown): BackupEnvelope {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new DomainValidationError(
+      'Family Quest migration backup is malformed.',
+      { field: 'backup' },
+    );
+  }
+  const record = value as Record<string, unknown>;
+  assertBackupIdentity(record);
+  const sourceLayout = parseBackupLayout(record);
   const exportedAt = parseIsoDateTime(
     record['exportedAt'],
     'backup.exportedAt',
@@ -1019,17 +1034,13 @@ function validateMigrationBackup(
       { field: 'backup.tables' },
     );
   }
-  const sourceLayout = record[
-    'sourceLayout'
-  ] as FamilyQuestMigrationSourceLayout;
-  const tables = record['tables'] as Record<string, unknown>;
-  const checksumSha256 = record['checksumSha256'];
-  if (typeof checksumSha256 !== 'string') {
+  if (typeof record['checksumSha256'] !== 'string') {
     throw new DomainValidationError(
       'Family Quest migration backup checksum is invalid.',
       { field: 'backup.checksumSha256' },
     );
   }
+  const checksumSha256 = record['checksumSha256'];
   const backupForChecksum: Omit<
     FamilyQuestMigrationBackup,
     'checksumSha256' | 'backupId'
@@ -1039,10 +1050,28 @@ function validateMigrationBackup(
     sourceLayout,
     sourceSchemaVersion: record['sourceSchemaVersion'] as number | null,
     exportedAt,
-    tables: tables as Readonly<
+    tables: record['tables'] as Readonly<
       Record<string, readonly (readonly SheetCellValue[])[]>
     >,
   };
+  return {
+    record,
+    exportedAt,
+    sourceLayout,
+    checksumSha256,
+    backupForChecksum,
+  };
+}
+
+function assertBackupIntegrity(
+  envelope: BackupEnvelope,
+  expected?: {
+    readonly environment: FamilyQuestMigrationEnvironment;
+    readonly spreadsheetId: string;
+    readonly backupId?: string;
+  },
+): void {
+  const { record, checksumSha256, backupForChecksum } = envelope;
   if (backupChecksum(backupForChecksum) !== checksumSha256) {
     throw new DomainValidationError(
       'Family Quest migration backup checksum does not match its tables.',
@@ -1073,8 +1102,48 @@ function validateMigrationBackup(
       { field: 'backup.spreadsheetId' },
     );
   }
-  const sourceNames = sourceLayoutNames(sourceLayout);
-  const sourceHeaders = sourceLayoutHeaders(sourceLayout);
+}
+
+function validateBackupTableRows(
+  name: string,
+  rows: unknown,
+  expectedHeaders: readonly string[],
+): void {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new DomainValidationError(
+      `Family Quest migration backup table ${name} is invalid.`,
+      { field: `backup.tables.${name}` },
+    );
+  }
+  const headerRow = rows[0];
+  if (
+    !Array.isArray(headerRow) ||
+    headerRow.some((cell) => !isSupportedBackupCell(cell)) ||
+    inspectFamilyQuestHeader(name, expectedHeaders, headerRow) !== null
+  ) {
+    throw new DomainValidationError(
+      `Family Quest migration backup table ${name} has invalid headers.`,
+      { field: `backup.tables.${name}` },
+    );
+  }
+  for (const row of rows) {
+    if (
+      !Array.isArray(row) ||
+      row.length !== expectedHeaders.length ||
+      row.some((cell) => !isSupportedBackupCell(cell))
+    ) {
+      throw new DomainValidationError(
+        `Family Quest migration backup table ${name} has invalid rows.`,
+        { field: `backup.tables.${name}` },
+      );
+    }
+  }
+}
+
+function assertBackupTables(envelope: BackupEnvelope): void {
+  const sourceNames = sourceLayoutNames(envelope.sourceLayout);
+  const sourceHeaders = sourceLayoutHeaders(envelope.sourceLayout);
+  const tables = envelope.record['tables'] as Record<string, unknown>;
   if (
     Object.keys(tables).length !== sourceNames.length ||
     sourceNames.some((name) => !(name in tables))
@@ -1085,38 +1154,25 @@ function validateMigrationBackup(
     );
   }
   for (const name of sourceNames) {
-    const rows = tables[name];
-    if (!Array.isArray(rows) || rows.length === 0) {
-      throw new DomainValidationError(
-        `Family Quest migration backup table ${name} is invalid.`,
-        { field: `backup.tables.${name}` },
-      );
-    }
-    const expectedHeaders = sourceHeaders[name] as readonly string[];
-    const headerRow = rows[0];
-    if (
-      !Array.isArray(headerRow) ||
-      headerRow.some((cell) => !isSupportedBackupCell(cell)) ||
-      inspectFamilyQuestHeader(name, expectedHeaders, headerRow) !== null
-    ) {
-      throw new DomainValidationError(
-        `Family Quest migration backup table ${name} has invalid headers.`,
-        { field: `backup.tables.${name}` },
-      );
-    }
-    for (const row of rows) {
-      if (
-        !Array.isArray(row) ||
-        row.length !== expectedHeaders.length ||
-        row.some((cell) => !isSupportedBackupCell(cell))
-      ) {
-        throw new DomainValidationError(
-          `Family Quest migration backup table ${name} has invalid rows.`,
-          { field: `backup.tables.${name}` },
-        );
-      }
-    }
+    validateBackupTableRows(
+      name,
+      tables[name],
+      sourceHeaders[name] as readonly string[],
+    );
   }
+}
+
+function validateMigrationBackup(
+  value: unknown,
+  expected?: {
+    readonly environment: FamilyQuestMigrationEnvironment;
+    readonly spreadsheetId: string;
+    readonly backupId?: string;
+  },
+): FamilyQuestMigrationBackup {
+  const envelope = buildBackupEnvelope(value);
+  assertBackupIntegrity(envelope, expected);
+  assertBackupTables(envelope);
   return value as FamilyQuestMigrationBackup;
 }
 
@@ -1153,10 +1209,8 @@ function normalizeReadbackTable(
   if (rows.length === 0) {
     return [];
   }
-  const headerRow = rows[0] ?? [];
   const normalizedRows: SheetCellValue[][] = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const rawRow = rows[index] as readonly SheetCellValue[];
+  for (const rawRow of rows) {
     if (rawRow.every((cell) => cell === '')) {
       continue;
     }
@@ -1175,9 +1229,6 @@ function normalizeReadbackTable(
         Math.max(0, expectedWidth - rawRow.length),
       ).fill(''),
     ]);
-  }
-  if (headerRow.length === 0 && normalizedRows.length === 0) {
-    return [];
   }
   return normalizedRows;
 }
@@ -1235,6 +1286,27 @@ function currentDimensions(
   return result;
 }
 
+function rowMatchesExpected(
+  actual: readonly SheetCellValue[],
+  expected: readonly SheetCellValue[],
+  expectedWidth: number,
+): boolean {
+  if (
+    actual.length > expectedWidth &&
+    actual.slice(expectedWidth).some((cell) => isPopulatedCell(cell))
+  ) {
+    return false;
+  }
+  for (let column = 0; column < expectedWidth; column += 1) {
+    const actualCell = actual[column] ?? '';
+    const expectedCell = expected[column] ?? '';
+    if (actualCell !== expectedCell) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function matchesExpectedTable(
   actualRows: readonly (readonly SheetCellValue[])[],
   expectedRows: readonly (readonly SheetCellValue[])[],
@@ -1243,25 +1315,9 @@ function matchesExpectedTable(
   if (actualRows.length !== expectedRows.length) {
     return false;
   }
-  for (let rowIndex = 0; rowIndex < expectedRows.length; rowIndex += 1) {
-    const actual = actualRows[rowIndex] as readonly SheetCellValue[];
-    const expected = expectedRows[rowIndex] as readonly SheetCellValue[];
-    if (
-      actual.length > expectedWidth &&
-      actual.slice(expectedWidth).some((cell) => isPopulatedCell(cell))
-    ) {
-      return false;
-    }
-    for (let column = 0; column < expectedWidth; column += 1) {
-      const actualCell = column < actual.length ? (actual[column] ?? '') : '';
-      const expectedCell =
-        column < expected.length ? (expected[column] ?? '') : '';
-      if (actualCell !== expectedCell) {
-        return false;
-      }
-    }
-  }
-  return true;
+  return expectedRows.every((expected, index) =>
+    rowMatchesExpected(actualRows[index] ?? [], expected, expectedWidth),
+  );
 }
 
 interface SheetProperties {
@@ -1361,10 +1417,23 @@ function deriveIntroducedTabs(
   return FAMILY_QUEST_V2_SHEET_NAMES.filter((name) => !sourceNames.has(name));
 }
 
-async function rollbackLocked(
+interface RollbackContext {
+  readonly sourceNames: readonly string[];
+  readonly sourceHeaders: Readonly<Record<string, readonly string[]>>;
+  readonly introducedTabs: readonly string[];
+  readonly introducedSet: ReadonlySet<string>;
+  readonly planned: Readonly<
+    Record<string, readonly (readonly SheetCellValue[])[]>
+  >;
+  readonly properties: readonly SheetProperties[];
+  readonly titles: readonly string[];
+  readonly currentRaw: Readonly<Record<string, SheetCellValue[][]>>;
+}
+
+async function prepareRollback(
   options: FamilyQuestMigrationPlanOptions,
   backup: FamilyQuestMigrationBackup,
-): Promise<void> {
+): Promise<RollbackContext> {
   const sourceNames = sourceLayoutNames(backup.sourceLayout);
   const sourceHeaders = sourceLayoutHeaders(backup.sourceLayout);
   const introducedTabs = deriveIntroducedTabs(backup.sourceLayout);
@@ -1383,115 +1452,142 @@ async function rollbackLocked(
     options.spreadsheetId,
     neededTitles,
   );
-  for (const name of sourceNames) {
-    if (!titles.includes(name)) {
-      continue;
-    }
-    const backupRows = backup.tables[
-      name
-    ] as readonly (readonly SheetCellValue[])[];
-    const sourceWidth = (sourceHeaders[name] as readonly string[]).length;
-    const currentRows = currentRaw[name] ?? [];
-    if (
-      !matchesExpectedTable(currentRows, backupRows, sourceWidth) &&
-      !matchesExpectedTable(
-        currentRows,
-        planned[name],
-        FAMILY_QUEST_V2_SHEET_HEADERS[name as FamilyQuestV2SheetName].length,
-      )
-    ) {
-      throw new DomainValidationError(
-        `Family Quest rollback conflict on sheet ${name}: subsequent changes were detected.`,
-        { field: `migration.rollback.${name}` },
-      );
-    }
+  return {
+    sourceNames,
+    sourceHeaders,
+    introducedTabs,
+    introducedSet,
+    planned,
+    properties,
+    titles,
+    currentRaw,
+  };
+}
+
+function assertSourceRollbackCompatible(
+  name: string,
+  context: RollbackContext,
+  backup: FamilyQuestMigrationBackup,
+): void {
+  if (!context.titles.includes(name)) {
+    return;
   }
-  for (const name of introducedTabs) {
-    if (!titles.includes(name)) {
-      continue;
-    }
-    const currentRows = currentRaw[name] ?? [];
-    if (
-      currentRows.length > 0 &&
-      !matchesExpectedTable(
-        currentRows,
-        planned[name],
-        FAMILY_QUEST_V2_SHEET_HEADERS[name as FamilyQuestV2SheetName].length,
-      )
-    ) {
-      throw new DomainValidationError(
-        `Family Quest rollback conflict on sheet ${name}: subsequent changes were detected.`,
-        { field: `migration.rollback.${name}` },
-      );
-    }
-  }
-  const missingSource = sourceNames.filter((name) => !titles.includes(name));
-  if (missingSource.length > 0) {
-    await options.transport.batchUpdateSpreadsheet(
-      options.spreadsheetId,
-      missingSource.map((title) => ({
-        addSheet: { properties: { title } },
-      })),
+  const backupRows = backup.tables[name] as readonly (
+    | readonly SheetCellValue[]
+    | undefined
+  )[];
+  const sourceWidth = (context.sourceHeaders[name] as readonly string[]).length;
+  const currentRows = context.currentRaw[name] ?? [];
+  const matchesBackup = matchesExpectedTable(
+    currentRows,
+    backupRows as readonly (readonly SheetCellValue[])[],
+    sourceWidth,
+  );
+  const matchesTarget = matchesExpectedTable(
+    currentRows,
+    context.planned[name] as readonly (readonly SheetCellValue[])[],
+    FAMILY_QUEST_V2_SHEET_HEADERS[name as FamilyQuestV2SheetName].length,
+  );
+  if (!matchesBackup && !matchesTarget) {
+    throw new DomainValidationError(
+      `Family Quest rollback conflict on sheet ${name}: subsequent changes were detected.`,
+      { field: `migration.rollback.${name}` },
     );
   }
-  const updates: {
-    range: string;
-    majorDimension: 'ROWS';
-    values: SheetCellValue[][];
-  }[] = [];
-  for (const name of sourceNames) {
-    const backupRows = backup.tables[name] as SheetCellValue[][];
-    const sourceWidth = (sourceHeaders[name] as readonly string[]).length;
-    const present = titles.includes(name);
-    const currentRows = present ? (currentRaw[name] ?? []) : [];
-    if (present && matchesExpectedTable(currentRows, backupRows, sourceWidth)) {
-      continue;
-    }
-    const dimensions = currentDimensions({ current: currentRows })[
-      'current'
-    ] ?? {
-      rows: 0,
-      columns: 0,
-    };
-    const targetRows = Math.max(dimensions.rows, backupRows.length);
-    const targetColumns = Math.max(
-      dimensions.columns,
-      sourceWidth,
-      ...backupRows.map((row) => row.length),
-    );
-    updates.push({
-      range: `${name}!A1`,
-      majorDimension: 'ROWS',
-      values: padForWrite(backupRows, targetRows, targetColumns),
-    });
+}
+
+function assertIntroducedRollbackCompatible(
+  name: string,
+  context: RollbackContext,
+): void {
+  if (!context.titles.includes(name)) {
+    return;
   }
-  if (updates.length > 0) {
-    await options.transport.batchUpdateValues(
-      options.spreadsheetId,
-      updates,
-      'RAW',
+  const currentRows = context.currentRaw[name] ?? [];
+  if (
+    currentRows.length > 0 &&
+    !matchesExpectedTable(
+      currentRows,
+      context.planned[name] as readonly (readonly SheetCellValue[])[],
+      FAMILY_QUEST_V2_SHEET_HEADERS[name as FamilyQuestV2SheetName].length,
+    )
+  ) {
+    throw new DomainValidationError(
+      `Family Quest rollback conflict on sheet ${name}: subsequent changes were detected.`,
+      { field: `migration.rollback.${name}` },
     );
   }
-  const deleteRequests = properties
-    .filter((sheet) => introducedSet.has(sheet.title))
-    .map((sheet) => ({ deleteSheet: { sheetId: sheet.sheetId } }));
-  if (deleteRequests.length > 0) {
-    await options.transport.batchUpdateSpreadsheet(
-      options.spreadsheetId,
-      deleteRequests,
-    );
+}
+
+function assertRollbackCompatible(
+  context: RollbackContext,
+  backup: FamilyQuestMigrationBackup,
+): void {
+  for (const name of context.sourceNames) {
+    assertSourceRollbackCompatible(name, context, backup);
   }
+  for (const name of context.introducedTabs) {
+    assertIntroducedRollbackCompatible(name, context);
+  }
+}
+
+function buildSourceRestoreUpdate(
+  name: string,
+  context: RollbackContext,
+  backup: FamilyQuestMigrationBackup,
+): {
+  readonly range: string;
+  readonly majorDimension: 'ROWS';
+  readonly values: SheetCellValue[][];
+} | null {
+  const backupRows = backup.tables[name] as SheetCellValue[][];
+  const sourceWidth = (context.sourceHeaders[name] as readonly string[]).length;
+  const present = context.titles.includes(name);
+  const currentRows = present ? (context.currentRaw[name] ?? []) : [];
+  if (present && matchesExpectedTable(currentRows, backupRows, sourceWidth)) {
+    return null;
+  }
+  const dimensions = currentDimensions({ current: currentRows })['current'] ?? {
+    rows: 0,
+    columns: 0,
+  };
+  const targetRows = Math.max(dimensions.rows, backupRows.length);
+  const targetColumns = Math.max(
+    dimensions.columns,
+    sourceWidth,
+    ...backupRows.map((row) => row.length),
+  );
+  return {
+    range: `${name}!A1`,
+    majorDimension: 'ROWS',
+    values: padForWrite(backupRows, targetRows, targetColumns),
+  };
+}
+
+async function verifyRollbackReadback(
+  options: FamilyQuestMigrationPlanOptions,
+  backup: FamilyQuestMigrationBackup,
+  context: RollbackContext,
+): Promise<void> {
   const readback = await readRawTables(
     options.transport,
     options.spreadsheetId,
-    sourceNames,
+    context.sourceNames,
   );
-  for (const name of sourceNames) {
-    const backupRows = backup.tables[
-      name
-    ] as readonly (readonly SheetCellValue[])[];
-    const sourceWidth = (sourceHeaders[name] as readonly string[]).length;
-    if (!matchesExpectedTable(readback[name] ?? [], backupRows, sourceWidth)) {
+  for (const name of context.sourceNames) {
+    const backupRows = backup.tables[name] as readonly (
+      | readonly SheetCellValue[]
+      | undefined
+    )[];
+    const sourceWidth = (context.sourceHeaders[name] as readonly string[])
+      .length;
+    if (
+      !matchesExpectedTable(
+        readback[name] ?? [],
+        backupRows as readonly (readonly SheetCellValue[])[],
+        sourceWidth,
+      )
+    ) {
       throw new DomainValidationError(
         `Family Quest migration rollback readback validation failed for ${name}.`,
         { field: `backup.tables.${name}` },
@@ -1500,7 +1596,7 @@ async function rollbackLocked(
   }
   const afterProperties = await readSheetProperties(options);
   const afterTitles = new Set(afterProperties.map((sheet) => sheet.title));
-  for (const name of introducedTabs) {
+  for (const name of context.introducedTabs) {
     if (afterTitles.has(name)) {
       throw new DomainValidationError(
         `Family Quest migration rollback could not remove introduced tab ${name}.`,
@@ -1508,6 +1604,45 @@ async function rollbackLocked(
       );
     }
   }
+}
+
+async function rollbackLocked(
+  options: FamilyQuestMigrationPlanOptions,
+  backup: FamilyQuestMigrationBackup,
+): Promise<void> {
+  const context = await prepareRollback(options, backup);
+  assertRollbackCompatible(context, backup);
+  const missingSource = context.sourceNames.filter(
+    (name) => !context.titles.includes(name),
+  );
+  if (missingSource.length > 0) {
+    await options.transport.batchUpdateSpreadsheet(
+      options.spreadsheetId,
+      missingSource.map((title) => ({
+        addSheet: { properties: { title } },
+      })),
+    );
+  }
+  const updates = context.sourceNames
+    .map((name) => buildSourceRestoreUpdate(name, context, backup))
+    .filter((update): update is NonNullable<typeof update> => update !== null);
+  if (updates.length > 0) {
+    await options.transport.batchUpdateValues(
+      options.spreadsheetId,
+      updates,
+      'RAW',
+    );
+  }
+  const deleteRequests = context.properties
+    .filter((sheet) => context.introducedSet.has(sheet.title))
+    .map((sheet) => ({ deleteSheet: { sheetId: sheet.sheetId } }));
+  if (deleteRequests.length > 0) {
+    await options.transport.batchUpdateSpreadsheet(
+      options.spreadsheetId,
+      deleteRequests,
+    );
+  }
+  await verifyRollbackReadback(options, backup, context);
 }
 
 export async function rollbackFamilyQuestMigration(
@@ -1702,6 +1837,359 @@ async function recoverExistingMigration(
   return undefined;
 }
 
+interface MigrationRuntime {
+  readonly options: FamilyQuestMigrationApplyOptions;
+  readonly clock: Clock;
+  readonly startedAt: IsoDateTime;
+  readonly built: BuiltPlan;
+  readonly backup: FamilyQuestMigrationBackup;
+  readonly existingTitleSet: ReadonlySet<string>;
+  readonly missingTabs: readonly string[];
+  state: FamilyQuestMigrationState;
+}
+
+async function saveMigrationPhase(
+  runtime: MigrationRuntime,
+  phase: FamilyQuestMigrationPhase,
+): Promise<void> {
+  runtime.state = {
+    ...runtime.state,
+    phase,
+    updatedAt: parseIsoDateTime(runtime.clock.now(), 'clock.now'),
+  };
+  await runtime.options.stateStore.save(runtime.state);
+}
+
+function assertTablesMatch(
+  actual: Readonly<Record<string, readonly (readonly SheetCellValue[])[]>>,
+  expected: Readonly<Record<string, readonly (readonly SheetCellValue[])[]>>,
+  names: readonly string[],
+  messagePrefix: string,
+): void {
+  for (const name of names) {
+    if (JSON.stringify(actual[name]) !== JSON.stringify(expected[name])) {
+      throw new DomainValidationError(`${messagePrefix} for ${name}.`, {
+        field: `migration.tables.${name}`,
+      });
+    }
+  }
+}
+
+async function persistVerifiedBackup(
+  options: FamilyQuestMigrationApplyOptions,
+  built: BuiltPlan,
+  startedAt: IsoDateTime,
+): Promise<FamilyQuestMigrationBackup> {
+  const backup = createMigrationBackup(
+    built,
+    options.environment,
+    options.spreadsheetId,
+    startedAt,
+  );
+  validateMigrationBackup(backup, {
+    environment: options.environment,
+    spreadsheetId: options.spreadsheetId,
+    backupId: backup.backupId,
+  });
+  await options.backupStore.save(backup.backupId, backup);
+  const durableBackup = await options.backupStore.load(backup.backupId);
+  if (durableBackup === undefined) {
+    throw new DomainValidationError(
+      'Family Quest migration backup could not be verified as durable.',
+      { field: 'migration.backupId' },
+    );
+  }
+  const verifiedBackup = validateMigrationBackup(durableBackup, {
+    environment: options.environment,
+    spreadsheetId: options.spreadsheetId,
+    backupId: backup.backupId,
+  });
+  if (verifiedBackup.checksumSha256 !== backup.checksumSha256) {
+    throw new DomainValidationError(
+      'Family Quest migration backup changed during persistence.',
+      { field: 'migration.backupId' },
+    );
+  }
+  return verifiedBackup;
+}
+
+async function persistVerifiedState(
+  options: FamilyQuestMigrationApplyOptions,
+  state: FamilyQuestMigrationState,
+): Promise<FamilyQuestMigrationState> {
+  await options.stateStore.save(state);
+  const persistedState = await options.stateStore.load(
+    options.environment,
+    options.spreadsheetId,
+  );
+  if (
+    persistedState?.backupId !== state.backupId ||
+    persistedState.planChecksumSha256 !== state.planChecksumSha256
+  ) {
+    await options.stateStore.clear(options.environment, options.spreadsheetId);
+    throw new DomainValidationError(
+      'Family Quest migration state could not be verified as durable.',
+      { field: 'migration.state' },
+    );
+  }
+  return persistedState;
+}
+
+async function prepareDurableMigration(
+  options: FamilyQuestMigrationApplyOptions,
+  clock: Clock,
+): Promise<MigrationRuntime> {
+  const startedAt = parseIsoDateTime(clock.now(), 'clock.now');
+  const fixedClock: Clock = { now: () => startedAt };
+  const built = await buildMigrationPlan({ ...options, clock: fixedClock });
+  if (built.plan.unresolved.length > 0) {
+    throw new DomainValidationError(
+      `Family Quest migration has ${built.plan.unresolved.length} unresolved legacy row(s); no changes were made.`,
+      { field: 'migration.unresolved' },
+    );
+  }
+  const backup = await persistVerifiedBackup(options, built, startedAt);
+  const properties = await readSheetProperties(options);
+  const existingTitleSet = new Set(properties.map((sheet) => sheet.title));
+  const missingTabs = FAMILY_QUEST_V2_SHEET_NAMES.filter(
+    (name) => !existingTitleSet.has(name),
+  );
+  const introducedTabs = deriveIntroducedTabs(built.plan.sourceLayout);
+  const initialState: FamilyQuestMigrationState = {
+    migrationVersion: 1,
+    environment: options.environment,
+    spreadsheetId: options.spreadsheetId,
+    backupId: backup.backupId,
+    sourceLayout: built.plan.sourceLayout,
+    sourceSchemaVersion: built.plan.sourceSchemaVersion,
+    initializedAt: startedAt,
+    planChecksumSha256: built.plan.checksumSha256,
+    introducedTabs,
+    startedAt,
+    updatedAt: startedAt,
+    phase: 'prepared',
+  };
+  const state = await persistVerifiedState(options, initialState);
+  return {
+    options,
+    clock,
+    startedAt,
+    built,
+    backup,
+    existingTitleSet,
+    missingTabs,
+    state,
+  };
+}
+
+async function writeMigrationData(
+  runtime: MigrationRuntime,
+): Promise<Record<string, { rows: number; columns: number }>> {
+  const { options, built, existingTitleSet, missingTabs } = runtime;
+  if (missingTabs.length > 0) {
+    await options.transport.batchUpdateSpreadsheet(
+      options.spreadsheetId,
+      missingTabs.map((title) => ({
+        addSheet: { properties: { title } },
+      })),
+    );
+  }
+  await saveMigrationPhase(runtime, 'tabs-added');
+  const existingTargetNames = FAMILY_QUEST_V2_SHEET_NAMES.filter((name) =>
+    existingTitleSet.has(name),
+  );
+  const currentRaw = await readRawTables(
+    options.transport,
+    options.spreadsheetId,
+    existingTargetNames,
+  );
+  const dimensions = currentDimensions(currentRaw);
+  const dataTabNames = FAMILY_QUEST_V2_SHEET_NAMES.filter(
+    (name) => name !== 'Meta',
+  );
+  const dataUpdates = dataTabNames.map((name) => {
+    const plannedRows = built.plan.tables[name];
+    const current = dimensions[name] ?? { rows: 0, columns: 0 };
+    return {
+      range: `${name}!A1`,
+      majorDimension: 'ROWS' as const,
+      values: padForWrite(
+        plannedRows,
+        Math.max(current.rows, plannedRows.length),
+        Math.max(current.columns, plannedRows[0]?.length ?? 0),
+      ),
+    };
+  });
+  await options.transport.batchUpdateValues(
+    options.spreadsheetId,
+    dataUpdates,
+    'RAW',
+  );
+  const dataReadback = await readTargetReadback(
+    options.transport,
+    options.spreadsheetId,
+    dataTabNames,
+  );
+  assertTablesMatch(
+    dataReadback,
+    built.plan.tables,
+    dataTabNames,
+    'Family Quest migration data readback validation failed',
+  );
+  await saveMigrationPhase(runtime, 'data-written');
+  return dimensions;
+}
+
+async function writeMigrationMeta(
+  runtime: MigrationRuntime,
+  dimensions: Readonly<Record<string, { rows: number; columns: number }>>,
+): Promise<void> {
+  const { options, built } = runtime;
+  const metaRows = built.plan.tables.Meta;
+  const currentMeta = dimensions['Meta'] ?? { rows: 0, columns: 0 };
+  await options.transport.batchUpdateValues(
+    options.spreadsheetId,
+    [
+      {
+        range: 'Meta!A1',
+        majorDimension: 'ROWS',
+        values: padForWrite(
+          metaRows,
+          Math.max(currentMeta.rows, metaRows.length),
+          Math.max(currentMeta.columns, metaRows[0]?.length ?? 0),
+        ),
+      },
+    ],
+    'RAW',
+  );
+  await saveMigrationPhase(runtime, 'meta-written');
+}
+
+async function verifyMigrationResult(
+  runtime: MigrationRuntime,
+): Promise<FamilyQuestMigrationResult> {
+  const { options, built, backup, state } = runtime;
+  const readback = await readTargetReadback(
+    options.transport,
+    options.spreadsheetId,
+    FAMILY_QUEST_V2_SHEET_NAMES,
+  );
+  assertTablesMatch(
+    readback,
+    built.plan.tables,
+    FAMILY_QUEST_V2_SHEET_NAMES,
+    'Family Quest migration readback validation failed',
+  );
+  await validateFamilyQuestV2Schema(options.transport, options.spreadsheetId);
+  const readbackChecksum = targetTablesChecksum(
+    readback as Record<FamilyQuestV2SheetName, SheetCellValue[][]>,
+  );
+  if (readbackChecksum !== built.plan.checksumSha256) {
+    throw new DomainValidationError(
+      'Family Quest migration readback checksum does not match the plan.',
+      { field: 'migration.checksumSha256' },
+    );
+  }
+  await saveMigrationPhase(runtime, 'completed');
+  return {
+    migrated: true,
+    schemaVersion: 2,
+    fromLayout: state.sourceLayout,
+    fromSchemaVersion: state.sourceSchemaVersion,
+    backup,
+    readbackChecksumSha256: readbackChecksum,
+    notices: built.plan.notices,
+  };
+}
+
+async function rollbackFailedMigration(
+  runtime: MigrationRuntime,
+  error: unknown,
+): Promise<never> {
+  const { options, clock, backup } = runtime;
+  const rollbackState: FamilyQuestMigrationState = {
+    ...runtime.state,
+    phase: 'rolling-back',
+    updatedAt: parseIsoDateTime(clock.now(), 'clock.now'),
+  };
+  await options.stateStore.save(rollbackState);
+  try {
+    await rollbackLocked(options, backup);
+    await options.stateStore.clear(options.environment, options.spreadsheetId);
+  } catch {
+    await options.stateStore.save({
+      ...rollbackState,
+      phase: 'rollback-failed',
+      updatedAt: parseIsoDateTime(clock.now(), 'clock.now'),
+    });
+    throw new DomainValidationError(
+      'Family Quest migration failed and rollback could not be verified.',
+      { field: 'migration.rollback' },
+    );
+  }
+  throw error;
+}
+
+async function buildTargetV2IdempotentResult(
+  options: FamilyQuestMigrationApplyOptions,
+): Promise<FamilyQuestMigrationResult> {
+  const validated = await validateFamilyQuestV2Schema(
+    options.transport,
+    options.spreadsheetId,
+  );
+  const readback = await readTargetReadback(
+    options.transport,
+    options.spreadsheetId,
+    FAMILY_QUEST_V2_SHEET_NAMES,
+  );
+  return {
+    migrated: false,
+    schemaVersion: 2,
+    fromLayout: 'target-v2',
+    fromSchemaVersion: validated.schemaVersion,
+    backup: null,
+    readbackChecksumSha256: targetTablesChecksum(
+      readback as Record<FamilyQuestV2SheetName, SheetCellValue[][]>,
+    ),
+    notices: [],
+  };
+}
+
+async function runMigrationLocked(
+  options: FamilyQuestMigrationApplyOptions,
+  clock: Clock,
+): Promise<FamilyQuestMigrationResult> {
+  const existingState = await options.stateStore.load(
+    options.environment,
+    options.spreadsheetId,
+  );
+  if (existingState !== undefined) {
+    const recovered = await recoverExistingMigration(
+      options,
+      existingState,
+      clock,
+    );
+    if (recovered !== undefined) {
+      return recovered;
+    }
+  }
+  const detection = await detectFamilyQuestSchemaLayout(
+    options.transport,
+    options.spreadsheetId,
+  );
+  if (detection.layout === 'target-v2') {
+    return buildTargetV2IdempotentResult(options);
+  }
+  const runtime = await prepareDurableMigration(options, clock);
+  try {
+    const dimensions = await writeMigrationData(runtime);
+    await writeMigrationMeta(runtime, dimensions);
+    return await verifyMigrationResult(runtime);
+  } catch (error) {
+    return rollbackFailedMigration(runtime, error);
+  }
+}
+
 export async function migrateFamilyQuestToV2(
   options: FamilyQuestMigrationApplyOptions,
 ): Promise<FamilyQuestMigrationResult> {
@@ -1714,275 +2202,6 @@ export async function migrateFamilyQuestToV2(
     assertMigrationStorageOptions(options);
     const clock = options.clock ?? createDeterministicClock();
     await readSheetProperties(options);
-    const existingState = await options.stateStore.load(
-      options.environment,
-      options.spreadsheetId,
-    );
-    if (existingState !== undefined) {
-      const recovered = await recoverExistingMigration(
-        options,
-        existingState,
-        clock,
-      );
-      if (recovered !== undefined) {
-        return recovered;
-      }
-    }
-    const startedAt = parseIsoDateTime(clock.now(), 'clock.now');
-    const fixedClock: Clock = { now: () => startedAt };
-    const detection = await detectFamilyQuestSchemaLayout(
-      options.transport,
-      options.spreadsheetId,
-    );
-    if (detection.layout === 'target-v2') {
-      const validated = await validateFamilyQuestV2Schema(
-        options.transport,
-        options.spreadsheetId,
-      );
-      const readback = await readTargetReadback(
-        options.transport,
-        options.spreadsheetId,
-        FAMILY_QUEST_V2_SHEET_NAMES,
-      );
-      return {
-        migrated: false,
-        schemaVersion: 2,
-        fromLayout: 'target-v2',
-        fromSchemaVersion: validated.schemaVersion,
-        backup: null,
-        readbackChecksumSha256: targetTablesChecksum(
-          readback as Record<FamilyQuestV2SheetName, SheetCellValue[][]>,
-        ),
-        notices: [],
-      };
-    }
-    const built = await buildMigrationPlan({ ...options, clock: fixedClock });
-    if (built.plan.unresolved.length > 0) {
-      throw new DomainValidationError(
-        `Family Quest migration has ${built.plan.unresolved.length} unresolved legacy row(s); no changes were made.`,
-        { field: 'migration.unresolved' },
-      );
-    }
-    const backup = createMigrationBackup(
-      built,
-      options.environment,
-      options.spreadsheetId,
-      startedAt,
-    );
-    validateMigrationBackup(backup, {
-      environment: options.environment,
-      spreadsheetId: options.spreadsheetId,
-      backupId: backup.backupId,
-    });
-    await options.backupStore.save(backup.backupId, backup);
-    const durableBackup = await options.backupStore.load(backup.backupId);
-    if (durableBackup === undefined) {
-      throw new DomainValidationError(
-        'Family Quest migration backup could not be verified as durable.',
-        { field: 'migration.backupId' },
-      );
-    }
-    const verifiedBackup = validateMigrationBackup(durableBackup, {
-      environment: options.environment,
-      spreadsheetId: options.spreadsheetId,
-      backupId: backup.backupId,
-    });
-    if (verifiedBackup.checksumSha256 !== backup.checksumSha256) {
-      throw new DomainValidationError(
-        'Family Quest migration backup changed during persistence.',
-        { field: 'migration.backupId' },
-      );
-    }
-    const properties = await readSheetProperties(options);
-    const existingTitles = properties.map((sheet) => sheet.title);
-    const existingTitleSet = new Set(existingTitles);
-    const missingTabs = FAMILY_QUEST_V2_SHEET_NAMES.filter(
-      (name) => !existingTitleSet.has(name),
-    );
-    const introducedTabs = deriveIntroducedTabs(built.plan.sourceLayout);
-    let state: FamilyQuestMigrationState = {
-      migrationVersion: 1,
-      environment: options.environment,
-      spreadsheetId: options.spreadsheetId,
-      backupId: verifiedBackup.backupId,
-      sourceLayout: built.plan.sourceLayout,
-      sourceSchemaVersion: built.plan.sourceSchemaVersion,
-      initializedAt: startedAt,
-      planChecksumSha256: built.plan.checksumSha256,
-      introducedTabs,
-      startedAt,
-      updatedAt: startedAt,
-      phase: 'prepared',
-    };
-    await options.stateStore.save(state);
-    const persistedState = await options.stateStore.load(
-      options.environment,
-      options.spreadsheetId,
-    );
-    if (
-      persistedState === undefined ||
-      persistedState.backupId !== state.backupId ||
-      persistedState.planChecksumSha256 !== state.planChecksumSha256
-    ) {
-      await options.stateStore.clear(
-        options.environment,
-        options.spreadsheetId,
-      );
-      throw new DomainValidationError(
-        'Family Quest migration state could not be verified as durable.',
-        { field: 'migration.state' },
-      );
-    }
-    state = persistedState;
-    const savePhase = async (
-      phase: FamilyQuestMigrationPhase,
-    ): Promise<void> => {
-      state = {
-        ...state,
-        phase,
-        updatedAt: parseIsoDateTime(clock.now(), 'clock.now'),
-      };
-      await options.stateStore.save(state);
-    };
-    try {
-      if (missingTabs.length > 0) {
-        await options.transport.batchUpdateSpreadsheet(
-          options.spreadsheetId,
-          missingTabs.map((title) => ({
-            addSheet: { properties: { title } },
-          })),
-        );
-      }
-      await savePhase('tabs-added');
-      const existingTargetNames = FAMILY_QUEST_V2_SHEET_NAMES.filter((name) =>
-        existingTitleSet.has(name),
-      );
-      const currentRaw = await readRawTables(
-        options.transport,
-        options.spreadsheetId,
-        existingTargetNames,
-      );
-      const dimensions = currentDimensions(currentRaw);
-      const dataTabNames = FAMILY_QUEST_V2_SHEET_NAMES.filter(
-        (name) => name !== 'Meta',
-      );
-      const dataUpdates = dataTabNames.map((name) => {
-        const plannedRows = built.plan.tables[name];
-        const current = dimensions[name] ?? { rows: 0, columns: 0 };
-        return {
-          range: `${name}!A1`,
-          majorDimension: 'ROWS' as const,
-          values: padForWrite(
-            plannedRows,
-            Math.max(current.rows, plannedRows.length),
-            Math.max(current.columns, plannedRows[0]?.length ?? 0),
-          ),
-        };
-      });
-      await options.transport.batchUpdateValues(
-        options.spreadsheetId,
-        dataUpdates,
-        'RAW',
-      );
-      const dataReadback = await readTargetReadback(
-        options.transport,
-        options.spreadsheetId,
-        dataTabNames,
-      );
-      for (const name of dataTabNames) {
-        if (
-          JSON.stringify(dataReadback[name]) !==
-          JSON.stringify(built.plan.tables[name])
-        ) {
-          throw new DomainValidationError(
-            `Family Quest migration data readback validation failed for ${name}.`,
-            { field: `migration.tables.${name}` },
-          );
-        }
-      }
-      await savePhase('data-written');
-      const metaRows = built.plan.tables.Meta;
-      const currentMeta = dimensions['Meta'] ?? { rows: 0, columns: 0 };
-      await options.transport.batchUpdateValues(
-        options.spreadsheetId,
-        [
-          {
-            range: 'Meta!A1',
-            majorDimension: 'ROWS',
-            values: padForWrite(
-              metaRows,
-              Math.max(currentMeta.rows, metaRows.length),
-              Math.max(currentMeta.columns, metaRows[0]?.length ?? 0),
-            ),
-          },
-        ],
-        'RAW',
-      );
-      await savePhase('meta-written');
-      const readback = await readTargetReadback(
-        options.transport,
-        options.spreadsheetId,
-        FAMILY_QUEST_V2_SHEET_NAMES,
-      );
-      for (const name of FAMILY_QUEST_V2_SHEET_NAMES) {
-        if (
-          JSON.stringify(readback[name]) !==
-          JSON.stringify(built.plan.tables[name])
-        ) {
-          throw new DomainValidationError(
-            `Family Quest migration readback validation failed for ${name}.`,
-            { field: `migration.tables.${name}` },
-          );
-        }
-      }
-      await validateFamilyQuestV2Schema(
-        options.transport,
-        options.spreadsheetId,
-      );
-      const readbackChecksum = targetTablesChecksum(
-        readback as Record<FamilyQuestV2SheetName, SheetCellValue[][]>,
-      );
-      if (readbackChecksum !== built.plan.checksumSha256) {
-        throw new DomainValidationError(
-          'Family Quest migration readback checksum does not match the plan.',
-          { field: 'migration.checksumSha256' },
-        );
-      }
-      await savePhase('completed');
-      return {
-        migrated: true,
-        schemaVersion: 2,
-        fromLayout: built.plan.sourceLayout,
-        fromSchemaVersion: built.plan.sourceSchemaVersion,
-        backup: verifiedBackup,
-        readbackChecksumSha256: readbackChecksum,
-        notices: built.plan.notices,
-      };
-    } catch (error) {
-      const rollbackState: FamilyQuestMigrationState = {
-        ...state,
-        phase: 'rolling-back',
-        updatedAt: parseIsoDateTime(clock.now(), 'clock.now'),
-      };
-      await options.stateStore.save(rollbackState);
-      try {
-        await rollbackLocked(options, backup);
-        await options.stateStore.clear(
-          options.environment,
-          options.spreadsheetId,
-        );
-      } catch {
-        await options.stateStore.save({
-          ...rollbackState,
-          phase: 'rollback-failed',
-          updatedAt: parseIsoDateTime(clock.now(), 'clock.now'),
-        });
-        throw new DomainValidationError(
-          'Family Quest migration failed and rollback could not be verified.',
-          { field: 'migration.rollback' },
-        );
-      }
-      throw error;
-    }
+    return runMigrationLocked(options, clock);
   });
 }
