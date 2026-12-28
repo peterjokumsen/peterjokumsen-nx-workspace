@@ -1,3 +1,4 @@
+import { GoogleSheetsHttpTransport } from './google-sheets-transport';
 import { createInMemoryWriteSerializer } from './serializer';
 import { FakeGoogleSheetsTransport, SheetsTransportError } from './transport';
 
@@ -324,6 +325,47 @@ describe('FakeGoogleSheetsTransport', () => {
         { deleteSheet: { sheetId: tempId as number } },
       ]),
     ).rejects.toThrow(/Sheet id not found/);
+  });
+
+  it('encodes multiple batchGet ranges as repeated HTTP query parameters', async () => {
+    const urls: string[] = [];
+    const fetchImpl = jest.fn(async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return {
+        ok: true,
+        json: async () => ({
+          valueRanges: [
+            {
+              range: 'Members!A1:B1',
+              majorDimension: 'ROWS',
+              values: [['id', 'name']],
+            },
+            {
+              range: 'Quests!A1:C2',
+              majorDimension: 'ROWS',
+              values: [['id', 'title', 'status']],
+            },
+          ],
+        }),
+      } as Response;
+    });
+    const transport = new GoogleSheetsHttpTransport({
+      spreadsheetId: 'synthetic-sheet-id',
+      environment: 'staging',
+      fetchImpl: fetchImpl as typeof fetch,
+      accessTokenFactory: async () => 'synthetic-token',
+    });
+    await transport.batchGetValues('synthetic-sheet-id', [
+      'Members!A1:B1',
+      'Quests!A1:C2',
+    ]);
+    const url = new URL(urls[0] as string);
+    expect(url.searchParams.getAll('ranges')).toEqual([
+      'Members!A1:B1',
+      'Quests!A1:C2',
+    ]);
+    expect(url.searchParams.get('ranges')).not.toContain(',');
+    expect(url.searchParams.get('valueRenderOption')).toBe('UNFORMATTED_VALUE');
   });
 
   it('supports queued before, partial and after write failures', async () => {
