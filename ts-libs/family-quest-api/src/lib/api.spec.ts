@@ -2,6 +2,7 @@ import {
   SYNTHETIC_MEMBERS,
   SyntheticFamilyQuestRepository,
   createDeterministicClock,
+  createSyntheticFamilyQuestEnvironment,
   type FamilyQuestRepository,
   type Member,
   type MemberRole,
@@ -20,6 +21,14 @@ type PrincipalSpec = {
   readonly subject: string;
   readonly details?: string;
   readonly roles?: readonly string[];
+};
+
+type RequestBody = {
+  readonly idempotencyKey: string;
+  readonly type: string;
+  readonly payload: Record<string, unknown>;
+  readonly targetEntityId?: string;
+  readonly targetVersion?: number;
 };
 
 function principalHeader(principal: PrincipalSpec): string {
@@ -804,5 +813,379 @@ describe('Family Quest API composition root', () => {
     expect(failed.status).toBe(500);
     expect(errorCode(failed)).toBe('internal-error');
     expect(JSON.stringify(failed.body)).not.toContain('sensitive');
+  });
+
+  it('submits every supported request through POST /api/requests without direct content writes', async () => {
+    const environment = createSyntheticFamilyQuestEnvironment();
+    const { api } = setup({}, environment.repository);
+    const before = await api.handle(request('GET', '/api/quests', rowan));
+    const body = (
+      idempotencyKey: string,
+      type: string,
+      payload: Record<string, unknown>,
+      targetEntityId?: string,
+      targetVersion?: number,
+    ): RequestBody => ({
+      idempotencyKey,
+      type,
+      payload,
+      ...(targetEntityId === undefined ? {} : { targetEntityId }),
+      ...(targetVersion === undefined ? {} : { targetVersion }),
+    });
+    const bodies = [
+      body('api-create-1', 'quest.create', {
+        title: 'API Quest',
+        description: 'Created via API.',
+      }),
+      body(
+        'api-edit-1',
+        'content.edit',
+        {
+          entityType: 'quest',
+          changes: { title: 'API Updated Lantern' },
+        },
+        'quest-lantern-hollow',
+        1,
+      ),
+      body('api-start-1', 'quest.start', {}, 'quest-lantern-hollow'),
+      body(
+        'api-complete-1',
+        'quest.complete',
+        { note: 'API done' },
+        'quest-picnic-meadow',
+      ),
+      body(
+        'api-dispute-1',
+        'quest.dispute',
+        { reason: 'API dispute' },
+        'quest-library-map',
+      ),
+      body(
+        'api-resolve-1',
+        'quest.resolve-dispute',
+        { reason: 'API resolve', outcome: 'reopened' },
+        'quest-library-map',
+      ),
+      body(
+        'api-revert-1',
+        'content.revert',
+        {
+          entityType: 'quest',
+          revisionId: 'revision-quest-library-map-1',
+        },
+        'quest-library-map',
+      ),
+      body(
+        'api-profile-1',
+        'profile.edit',
+        { displayName: 'API Robin', title: 'API Guide' },
+        'member-robin',
+      ),
+    ];
+    const createdIds: string[] = [];
+    for (const body of bodies) {
+      const principal = body.type === 'quest.dispute' ? sage : robin;
+      const response = await api.handle(
+        request('POST', '/api/requests', principal, body),
+      );
+      expect(response.status).toBe(201);
+      const created = (
+        response.body as {
+          request: { id: string; status: string; requesterId: string };
+        }
+      ).request;
+      expect(created).toMatchObject({
+        status: 'pending',
+        requesterId: principal === robin ? 'member-robin' : 'member-sage',
+      });
+      createdIds.push(created.id);
+
+      const duplicate = await api.handle(
+        request('POST', '/api/requests', principal, body),
+      );
+      expect(duplicate.status).toBe(201);
+      expect((duplicate.body as { request: { id: string } }).request.id).toBe(
+        created.id,
+      );
+    }
+    expect(new Set(createdIds).size).toBe(bodies.length);
+    expect(
+      (await api.handle(request('GET', '/api/quests', rowan))).body,
+    ).toEqual(before.body);
+    const listed = await api.handle(request('GET', '/api/requests', rowan));
+    expect(listed.status).toBe(200);
+    expect(
+      (listed.body as { requests: readonly { id: string; status: string }[] })
+        .requests,
+    ).toEqual(
+      expect.arrayContaining(
+        createdIds.map((id) =>
+          expect.objectContaining({ id, status: 'pending' }),
+        ),
+      ),
+    );
+    expect(JSON.stringify(listed.body)).not.toContain('tokenHash');
+
+    const conflict = await api.handle(
+      request('POST', '/api/requests', robin, {
+        ...bodies[0],
+        payload: { ...bodies[0].payload, title: 'Different' },
+      }),
+    );
+    expect(conflict.status).toBe(409);
+    expect(errorCode(conflict)).toBe('idempotency-conflict');
+
+    const rejected = await Promise.all([
+      api.handle(request('POST', '/api/requests')),
+      api.handle(request('POST', '/api/requests', rowan, {})),
+      api.handle(
+        request('POST', '/api/requests', rowan, {
+          idempotencyKey: 'api-invalid',
+          type: 'unsupported.type',
+          payload: {},
+        }),
+      ),
+      api.handle(
+        request('POST', '/api/requests', rowan, {
+          idempotencyKey: 'api-invalid-profile',
+          type: 'profile.edit',
+          targetEntityId: 'member-robin',
+          payload: { displayName: 'Nope' },
+        }),
+      ),
+      api.handle(
+        request('POST', '/api/requests', revokedCasey, {
+          idempotencyKey: 'api-revoked',
+          type: 'quest.start',
+          targetEntityId: 'quest-lantern-hollow',
+          payload: {},
+        }),
+      ),
+      api.handle(
+        request('POST', '/api/requests', rowan, {
+          idempotencyKey: 'api-legacy-revert',
+          type: 'content.revert',
+          targetEntityId: 'quest-library-map',
+          payload: {
+            entityType: 'quest',
+            revisionId: 'revision-quest-library-map-legacy',
+          },
+        }),
+      ),
+    ]);
+    expect(rejected.map((response) => response.status)).toEqual([
+      401, 400, 400, 400, 403, 400,
+    ]);
+
+    const anonymous = await api.handle(request('GET', '/api/requests'));
+    expect(anonymous.status).toBe(401);
+
+    for (const direct of [
+      ['POST', '/api/quests'],
+      ['PATCH', '/api/quests/quest-lantern-hollow'],
+      ['POST', '/api/quests/quest-lantern-hollow/start'],
+      ['PUT', '/api/quests/quest-lantern-hollow'],
+      ['DELETE', '/api/quests/quest-lantern-hollow'],
+    ] as const) {
+      const response = await api.handle(
+        request(direct[0], direct[1], robin, { synthetic: true }),
+      );
+      expect(response.status).toBe(404);
+    }
+  });
+
+  it('processes queued requests once, exposes safe status and refreshes canonical reads', async () => {
+    const environment = createSyntheticFamilyQuestEnvironment({
+      clock: createDeterministicClock('2026-02-01T00:00:00.000Z', 60_000),
+    });
+    const { api } = setup({}, environment.repository);
+    const submit = async (body: unknown) => {
+      const response = await api.handle(
+        request('POST', '/api/requests', robin, body),
+      );
+      expect(response.status).toBe(201);
+      return (response.body as { request: { id: string } }).request.id;
+    };
+    const process = (requestId: string) =>
+      environment.processor.processRequest(requestId, 'chatgpt-manual');
+    const refresh = async () => ({
+      quests: (await api.handle(request('GET', '/api/quests', robin))).body,
+      requests: (await api.handle(request('GET', '/api/requests', robin))).body,
+      guild: (await api.handle(request('GET', '/api/guild', robin))).body,
+    });
+
+    const createId = await submit({
+      idempotencyKey: 'process-create',
+      type: 'quest.create',
+      payload: { title: 'Processed Quest', description: 'Queue processed.' },
+    });
+    const startId = await submit({
+      idempotencyKey: 'process-start',
+      type: 'quest.start',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 1,
+      payload: {},
+    });
+    const completeId = await submit({
+      idempotencyKey: 'process-complete',
+      type: 'quest.complete',
+      targetEntityId: 'quest-picnic-meadow',
+      targetVersion: 1,
+      payload: { note: 'Done' },
+    });
+    const editId = await submit({
+      idempotencyKey: 'process-edit',
+      type: 'content.edit',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 2,
+      payload: {
+        entityType: 'quest',
+        changes: { title: 'Processed Lantern' },
+      },
+    });
+    const revertId = await submit({
+      idempotencyKey: 'process-revert',
+      type: 'content.revert',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 3,
+      payload: {
+        entityType: 'quest',
+        revisionId: 'revision-quest-lantern-hollow-1',
+      },
+    });
+    const profileId = await submit({
+      idempotencyKey: 'process-profile',
+      type: 'profile.edit',
+      targetEntityId: 'member-robin',
+      payload: { displayName: 'Processed Robin', title: 'Guide' },
+    });
+    const staleId = await submit({
+      idempotencyKey: 'process-stale',
+      type: 'content.edit',
+      targetEntityId: 'quest-picnic-meadow',
+      targetVersion: 1,
+      payload: { entityType: 'quest', changes: { title: 'Stale' } },
+    });
+    const invalidId = await submit({
+      idempotencyKey: 'process-invalid',
+      type: 'quest.start',
+      targetEntityId: 'quest-library-map',
+      payload: {},
+    });
+
+    expect(
+      environment.processor.processRequest(invalidId, 'chatgpt-manual'),
+    ).toMatchObject({
+      status: 'failed',
+      errorSummary: expect.stringContaining("Cannot apply 'start'"),
+    });
+    expect(
+      environment.processor.processRequest(createId, 'chatgpt-manual').status,
+    ).toBe('completed');
+    expect(
+      environment.processor.processRequest(startId, 'chatgpt-manual').status,
+    ).toBe('completed');
+    expect(
+      environment.processor.processRequest(editId, 'chatgpt-manual').status,
+    ).toBe('completed');
+    expect(
+      environment.processor.processRequest(completeId, 'chatgpt-manual').status,
+    ).toBe('completed');
+    expect(
+      environment.processor.processRequest(staleId, 'chatgpt-manual').status,
+    ).toBe('failed');
+    expect(
+      environment.processor.processRequest(revertId, 'chatgpt-manual').status,
+    ).toBe('completed');
+    expect(
+      environment.processor.processRequest(profileId, 'chatgpt-manual').status,
+    ).toBe('completed');
+    const processedCreate = environment.processor.processRequest(
+      createId,
+      'chatgpt-manual',
+    );
+    expect(processedCreate.status).toBe('completed');
+
+    const refreshed = await refresh();
+    const quests = (
+      refreshed.quests as { quests: readonly Record<string, unknown>[] }
+    ).quests;
+    expect(quests).toContainEqual(
+      expect.objectContaining({
+        title: 'Processed Quest',
+        status: 'open',
+      }),
+    );
+    expect(quests).toContainEqual(
+      expect.objectContaining({
+        id: 'quest-lantern-hollow',
+        title: 'The Lantern of Ember Hollow',
+        status: 'open',
+        revision: 4,
+      }),
+    );
+    expect(quests).toContainEqual(
+      expect.objectContaining({
+        id: 'quest-picnic-meadow',
+        status: 'completed',
+        completedByMemberId: 'member-robin',
+      }),
+    );
+    const requests = (
+      refreshed.requests as {
+        requests: readonly {
+          id: string;
+          status: string;
+          errorSummary?: string;
+          processedAt?: string;
+        }[];
+      }
+    ).requests;
+    expect(requests).toHaveLength(8);
+    expect(requests.find((entry) => entry.id === createId)).toMatchObject({
+      status: 'completed',
+      processedAt: expect.stringMatching(/Z$/),
+    });
+    expect(requests.find((entry) => entry.id === staleId)).toMatchObject({
+      status: 'failed',
+      errorSummary: expect.stringContaining('Stale target revision'),
+    });
+    expect(requests.find((entry) => entry.id === invalidId)?.status).toBe(
+      'failed',
+    );
+    expect(refreshed.guild).toMatchObject({
+      members: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'member-robin',
+          displayName: 'Processed Robin',
+        }),
+      ]),
+    });
+    const revisions = await api.handle(
+      request('GET', '/api/quests/quest-library-map/revisions', robin),
+    );
+    expect(revisions.status).toBe(200);
+    const revisionViews = (
+      revisions.body as {
+        revisions: readonly {
+          id: string;
+          revertible: boolean;
+          revision: number;
+        }[];
+      }
+    ).revisions;
+    expect(revisionViews).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'revision-quest-library-map-1',
+          revertible: true,
+          revision: 1,
+        }),
+        expect.objectContaining({
+          id: 'revision-quest-library-map-legacy',
+          revertible: false,
+        }),
+      ]),
+    );
   });
 });
