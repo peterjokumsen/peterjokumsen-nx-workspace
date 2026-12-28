@@ -12,6 +12,7 @@ import {
   createFamilyQuestRuntimeVerifier,
   createVerifiedFamilyQuestRepositoryV2,
   exchangeServiceAccountToken,
+  FamilyQuestRuntimeConfigurationError,
   GoogleDriveHttpTransport,
   GoogleSheetsHttpTransport,
   signServiceAccountJwt,
@@ -551,10 +552,8 @@ export async function startLocalStagingServer(
   });
   try {
     await runtime.verifier.verify();
-  } catch {
-    throw new LocalStagingStartupError(
-      'Family Quest staging resources failed startup verification. Check staging credentials, schema compatibility and configured resource targets.',
-    );
+  } catch (error) {
+    throw new LocalStagingStartupError(formatVerificationStartupFailure(error));
   }
   let server: LocalStagingHttpServer;
   try {
@@ -583,12 +582,35 @@ export async function startLocalStagingServer(
   };
 }
 
+export function formatVerificationStartupFailure(error: unknown): string {
+  if (!(error instanceof FamilyQuestRuntimeConfigurationError)) {
+    return 'Family Quest staging resources failed startup verification. Check staging credentials, schema compatibility and configured resource targets.';
+  }
+  switch (error.stage) {
+    case 'schema-mirror':
+      return 'Family Quest staging resources failed startup verification at the environment-local Drive schema.json mirror. Check the configured schema file/folder IDs, Drive read permission and exact canonical schema bytes.';
+    case 'spreadsheet-metadata':
+      return 'Family Quest staging resources failed startup verification at spreadsheet metadata. Check the configured staging spreadsheet ID and Sheets read permission/API enablement.';
+    case 'spreadsheet-schema':
+      return 'Family Quest staging resources failed startup verification: the staging spreadsheet is incompatible with the target v2 schema contract (for example legacy 17-tab layout, missing/extra tabs, headers, Meta values, row validation or relationships). No migration or data changes were attempted; staging reconciliation requires separate owner authorization.';
+    case 'enabled-assets':
+      return 'Family Quest staging resources failed startup verification for enabled Drive assets. Check enabled asset metadata, folder membership, file size and SHA-256 digest.';
+    case 'provider':
+      return 'Family Quest staging resources failed startup verification while reading Google resources. Check staging credential validity/revocation, enabled Sheets/Drive APIs, network access and configured targets; offline checks cannot detect revoked keys or remote permission failures.';
+    case 'configuration':
+      return 'Family Quest staging resources failed startup verification because the runtime configuration is invalid. Check configured resource targets and environment.';
+  }
+}
+
 export function formatStartupFailure(error: unknown): string {
   if (
     error instanceof LocalStagingConfigurationError ||
     error instanceof LocalStagingStartupError
   ) {
     return error.message;
+  }
+  if (error instanceof FamilyQuestRuntimeConfigurationError) {
+    return formatVerificationStartupFailure(error);
   }
   return formatLocalStagingStartupError(error);
 }

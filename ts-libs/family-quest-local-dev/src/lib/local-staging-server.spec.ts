@@ -14,6 +14,7 @@ import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
   FAMILY_QUEST_V2_SHEET_HEADERS,
   FAMILY_QUEST_V2_SHEET_NAMES,
+  FamilyQuestRuntimeConfigurationError,
   GoogleDriveHttpTransport,
   GoogleSheetsHttpTransport,
   loadCanonicalFamilyQuestSchemaContract,
@@ -40,6 +41,7 @@ import {
   createLocalStagingHttpServer,
   createLocalStagingRuntime,
   formatStartupFailure,
+  formatVerificationStartupFailure,
   GOOGLE_DRIVE_READONLY_SCOPE,
   GOOGLE_SHEETS_READONLY_SCOPE,
   isLoopbackAddress,
@@ -476,6 +478,9 @@ describe('local staging backend runtime', () => {
     expect(caught).toBeInstanceOf(LocalStagingStartupError);
     const message = (caught as Error).message;
     expect(message).toMatch(/failed startup verification/);
+    expect(message).toMatch(/incompatible with the target v2 schema contract/);
+    expect(message).toMatch(/legacy 17-tab/);
+    expect(message).toMatch(/No migration or data changes were attempted/);
     for (const sensitive of [
       TEST_SERVICE_ACCOUNT_EMAIL,
       TEST_PROJECT_ID,
@@ -494,8 +499,36 @@ describe('local staging backend runtime', () => {
     fake.state.failToken = true;
 
     await expect(startServer(targetFixture, fake)).rejects.toThrow(
-      LocalStagingStartupError,
+      /credential validity\/revocation/,
     );
+  });
+
+  it('maps each runtime verification failure stage to safe actionable startup guidance', () => {
+    const cases = [
+      ['schema-mirror', /environment-local Drive schema\.json mirror/],
+      ['spreadsheet-metadata', /spreadsheet metadata/],
+      ['spreadsheet-schema', /incompatible with the target v2 schema contract/],
+      ['enabled-assets', /enabled Drive assets/],
+      ['provider', /credential validity\/revocation/],
+      ['configuration', /runtime configuration is invalid/],
+    ] as const;
+    for (const [stage, pattern] of cases) {
+      const message = formatVerificationStartupFailure(
+        new FamilyQuestRuntimeConfigurationError(stage),
+      );
+      expect(message).toMatch(/failed startup verification/);
+      expect(message).toMatch(pattern);
+      expect(message).not.toContain('iam.gserviceaccount.com');
+      expect(message).not.toContain(DEFAULT_SPREADSHEET_ID);
+    }
+    expect(
+      formatVerificationStartupFailure(new Error('secret provider body')),
+    ).toMatch(/failed startup verification/);
+    expect(
+      formatStartupFailure(
+        new FamilyQuestRuntimeConfigurationError('spreadsheet-schema'),
+      ),
+    ).toMatch(/incompatible with the target v2 schema contract/);
   });
 
   it('rejects non-loopback bind hosts and identifies loopback addresses', async () => {
