@@ -362,4 +362,108 @@ describe('canonical row codecs', () => {
       ),
     ).toThrow();
   });
+
+  it('decodes production-shaped unprefixed IDs, date-only values, imported provenance and asset vocabulary', () => {
+    const quest = decodeQuestRow(
+      rowFor('Quests', {
+        id: 'lantern-hollow',
+        title: 'The Lantern of Ember Hollow',
+        description: 'Gather stories.',
+        status: 'open',
+        revision: 2,
+        updatedAt: '2025-11-03',
+      }),
+    );
+    expect(quest).toMatchObject({
+      id: 'lantern-hollow',
+      updatedAt: '2025-11-03',
+    });
+    expect(
+      decodeCharacterRow(
+        rowFor('Characters', {
+          id: 'luna',
+          name: 'Luna',
+          title: 'Lantern Keeper',
+          revision: 2,
+          updatedAt: '2025-11-02',
+        }),
+      ),
+    ).toMatchObject({ id: 'luna', updatedAt: '2025-11-02' });
+    expect(
+      decodeProgressRow(
+        rowFor('QuestProgress', {
+          id: 'lantern-event-1',
+          questId: 'lantern-hollow',
+          eventType: 'imported-completion',
+          actorId: 'member-sage',
+          occurredAt: '2025-11-01',
+          previousStatus: 'open',
+          newStatus: 'completed',
+          revision: 1,
+        }),
+      ),
+    ).toMatchObject({
+      id: 'lantern-event-1',
+      questId: 'lantern-hollow',
+      type: 'imported-completion',
+      occurredAt: '2025-11-01',
+    });
+    for (const [id, purpose, style] of [
+      ['lantern-crest', 'crest', 'any'],
+      ['lantern-map', 'map', 'pixel-art'],
+      ['lantern-card', 'card', 'rpg'],
+    ] as const) {
+      expect(
+        decodeAssetRow(
+          rowFor('Assets', {
+            id,
+            purpose,
+            style,
+            theme: 'any',
+            version: 1,
+            sortOrder: 0,
+            enabled: false,
+          }),
+        ),
+      ).toMatchObject({ id, purpose, style, enabled: false });
+    }
+    expect(() =>
+      decodeRequestRow(
+        rowFor('Requests', {
+          id: 'request-prod',
+          type: 'quest.start',
+          payload: '{}',
+          requesterId: 'member-robin',
+          requestedAt: '2026-01-10',
+          status: 'pending',
+          updatedAt: T0,
+          revision: 1,
+          idempotencyKey: 'key-1',
+        }),
+      ),
+    ).toThrow();
+  });
+
+  it('decodes historical quests with blank descriptions while preserving objectives', () => {
+    const quest = decodeQuestRow(
+      rowFor('Quests', {
+        id: 'picnic-2',
+        title: 'Picnic in Clover Meadow',
+        objective: 'Pack a basket and share memories.',
+        description: '',
+        status: 'in-progress',
+        revision: 1,
+        updatedAt: '2025-11-03',
+      }),
+    );
+    expect(quest).toEqual({
+      id: 'picnic-2',
+      title: 'Picnic in Clover Meadow',
+      objective: 'Pack a basket and share memories.',
+      status: 'in-progress',
+      revision: 1,
+      updatedAt: '2025-11-03',
+    });
+    expect(quest).not.toHaveProperty('description');
+  });
 });
