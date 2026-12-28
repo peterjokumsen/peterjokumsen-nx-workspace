@@ -1,5 +1,4 @@
 import {
-  AuthenticationError,
   AuthorizationError,
   DomainValidationError,
   IdempotencyConflictError,
@@ -7,7 +6,6 @@ import {
   applyQuestTransitionMutation,
   assertActiveMember,
   assertAdmin,
-  assertEnum,
   assertPositiveInteger,
   assertSha256Hex,
   assertText,
@@ -46,6 +44,10 @@ import {
   type VerifiedIdentity,
 } from '@peterjokumsen/family-quest/domain';
 import {
+  assertClaimableInvitation,
+  validateCreateInvitationInput,
+} from './repository-validation';
+import {
   decodeAssetRowV2,
   decodeCharacterRowV2,
   decodeInvitationRowV2,
@@ -60,6 +62,7 @@ import {
   encodeQuestProgressRowV2,
   encodeQuestRevisionRowV2,
   encodeQuestRowV2,
+  toQuestRevisionFromRecord,
   type AssetRecordV2,
   type DurableRequestRecord,
 } from './rows';
@@ -271,45 +274,6 @@ function errorField(error: unknown): string | undefined {
 
 function fail(message: string, field: string): never {
   throw new DomainValidationError(message, { field });
-}
-
-function toQuestRevision(record: {
-  readonly id: string;
-  readonly entityType: string;
-  readonly entityId: string;
-  readonly actorId: string;
-  readonly occurredAt: string;
-  readonly operation: string;
-  readonly newVersion: number;
-  readonly reason?: string;
-  readonly idempotencyKey?: string;
-  readonly schemaVersion?: number;
-  readonly snapshot: Record<string, unknown> | null;
-  readonly previousSnapshot: Record<string, unknown> | null;
-}): QuestRevision {
-  if (record.entityType !== 'quest' || record.schemaVersion === undefined) {
-    fail('Revision is not a versioned quest revision.', 'revision.entityType');
-  }
-  if (record.snapshot === null) {
-    fail('Revision snapshot is missing.', 'revision.snapshot');
-  }
-  return assertValidQuestRevision({
-    id: record.id,
-    schemaVersion: record.schemaVersion,
-    questId: record.entityId,
-    revision: record.newVersion,
-    action: record.operation,
-    actorMemberId: record.actorId,
-    recordedAt: record.occurredAt,
-    snapshot: record.snapshot,
-    ...(record.reason === undefined ? {} : { reason: record.reason }),
-    ...(record.previousSnapshot === null
-      ? {}
-      : { previousSnapshot: record.previousSnapshot }),
-    ...(record.idempotencyKey === undefined
-      ? {}
-      : { idempotencyKey: record.idempotencyKey }),
-  });
 }
 
 function invitationCoreMatches(
@@ -606,7 +570,7 @@ export class SheetsFamilyQuestRepositoryV2
       .filter(
         (record) => record.entityType === 'quest' && record.entityId === id,
       )
-      .map((record) => toQuestRevision(record));
+      .map((record) => toQuestRevisionFromRecord(record));
   }
 
   async listProgressEvents(
@@ -680,36 +644,14 @@ export class SheetsFamilyQuestRepositoryV2
   ): Promise<Invitation> {
     return this.runSerialized(async () => {
       await this.recoverPendingJournalEntries();
-      const recipientLabel = assertText(
-        input.recipientLabel,
-        'invitation.recipientLabel',
-        1,
-        80,
-      );
-      const recipientIdentityProvider = assertEnum(
-        input.recipientIdentityProvider,
-        ['github', 'microsoft-entra'] as const,
-        'invitation.recipientIdentityProvider',
-      );
-      const recipientIdentitySubject = assertText(
-        input.recipientIdentitySubject,
-        'invitation.recipientIdentitySubject',
-        1,
-        160,
-      );
-      const role = assertEnum(
-        input.role,
-        ['member', 'admin'] as const,
-        'invitation.role',
-      );
-      const tokenHash = assertSha256Hex(
-        input.tokenHash,
-        'invitation.tokenHash',
-      );
-      const expiresAt = parseIsoDateTime(
-        input.expiresAt,
-        'invitation.expiresAt',
-      );
+      const {
+        recipientLabel,
+        recipientIdentityProvider,
+        recipientIdentitySubject,
+        role,
+        tokenHash,
+        expiresAt,
+      } = validateCreateInvitationInput(input);
       const idempotencyKey = parseIdempotencyKey(input.idempotencyKey);
       const raw = await this.readRawTables([
         'Members',
@@ -867,31 +809,13 @@ export class SheetsFamilyQuestRepositoryV2
           if (existing === undefined) {
             throw new NotFoundError('invitation', invitationId);
           }
-          if (existing.status === 'revoked') {
-            throw new AuthorizationError('Invitation has been revoked.');
-          }
-          if (existing.status === 'accepted') {
-            throw new AuthorizationError(
-              'Invitation has already been accepted.',
-            );
-          }
-          if (
-            existing.recipientIdentityProvider !== validatedIdentity.provider ||
-            existing.recipientIdentitySubject !== validatedIdentity.subject
-          ) {
-            throw new AuthorizationError(
-              'Invitation is bound to a different recipient.',
-            );
-          }
-          if (existing.tokenHash !== tokenHash) {
-            throw new AuthenticationError('Invitation token is invalid.');
-          }
           const acceptedAt = this.clock.now();
-          if (Date.parse(existing.expiresAt) <= Date.parse(acceptedAt)) {
-            throw new AuthenticationError(
-              'Invitation token is invalid or expired.',
-            );
-          }
+          assertClaimableInvitation(
+            existing,
+            validatedIdentity,
+            tokenHash,
+            acceptedAt,
+          );
           if (storedMembers.some((entry) => entry.member.id === memberId)) {
             throw new DomainValidationError('memberId already exists.', {
               field: 'memberId',

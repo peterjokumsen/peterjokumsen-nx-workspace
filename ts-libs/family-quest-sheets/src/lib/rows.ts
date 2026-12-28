@@ -749,10 +749,9 @@ export function encodeQuestRevisionRowV2(revision: QuestRevision): string[] {
   });
 }
 
-export function decodeQuestRevisionRowV2(
-  row: readonly SheetCellValue[],
+export function toQuestRevisionFromRecord(
+  record: RevisionRecordV2,
 ): QuestRevision {
-  const record = decodeRevisionRowV2(row);
   if (record.entityType !== 'quest') {
     throw new DomainValidationError(
       'revision.entityType must be quest for a QuestRevision.',
@@ -788,6 +787,12 @@ export function decodeQuestRevisionRowV2(
       ? {}
       : { idempotencyKey: record.idempotencyKey }),
   });
+}
+
+export function decodeQuestRevisionRowV2(
+  row: readonly SheetCellValue[],
+): QuestRevision {
+  return toQuestRevisionFromRecord(decodeRevisionRowV2(row));
 }
 
 function parseJsonCell(value: string, field: string): unknown {
