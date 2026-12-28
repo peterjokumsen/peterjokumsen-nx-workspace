@@ -122,7 +122,7 @@ implementation includes:
 - **Offline migration:** `planFamilyQuestMigration` is a read-only dry run
   with deterministic mapping from legacy-live or repository-v1, unresolved
   row reporting (never fabricating historical authors/timestamps) and
-  checksummed output. `migrateFamilyQuestToV2` requires a serializer, writes
+  checksum-protected output. `migrateFamilyQuestToV2` requires a serializer, writes
   a private backup, updates target tabs, verifies readback, writes Meta last,
   revalidates the schema and rolls back on failure. `rollbackFamilyQuestMigration`
   validates the backup checksum before restoring the source layout. No live
