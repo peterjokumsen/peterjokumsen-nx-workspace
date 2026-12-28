@@ -38,6 +38,7 @@ import {
   LocalStagingConfigurationError,
 } from './local-staging-config';
 import {
+  buildVerificationStartupFailure,
   createLocalStagingHttpServer,
   createLocalStagingRuntime,
   formatStartupFailure,
@@ -500,6 +501,89 @@ describe('local staging backend runtime', () => {
 
     await expect(startServer(targetFixture, fake)).rejects.toThrow(
       /credential validity\/revocation/,
+    );
+  });
+
+  it('adds safe detected layout details only for spreadsheet-schema failures', async () => {
+    const legacyReport = {
+      layout: 'legacy-live-17-tab' as const,
+      schemaVersion: null,
+      layoutName: null,
+      tabs: {
+        observed: ['Members'],
+        missing: [],
+        unexpected: ['LegacyOnly'],
+      },
+      headerIssues: [
+        {
+          sheet: 'Members',
+          kind: 'missing-column' as const,
+          missingColumns: ['identityProvider'],
+        },
+      ],
+      meta: {
+        schemaVersion: null,
+        layoutName: null,
+        schemaDigest: null,
+        initializedAt: null,
+        issues: ['missing'],
+      },
+    };
+    const legacyMessage = await buildVerificationStartupFailure(
+      new FamilyQuestRuntimeConfigurationError('spreadsheet-schema'),
+      { detectLayout: async () => legacyReport },
+    );
+    expect(legacyMessage).toContain(
+      'Detected spreadsheet layout: legacy-live-17-tab.',
+    );
+    expect(legacyMessage).toContain('Unexpected tabs: LegacyOnly.');
+    expect(legacyMessage).toContain('Meta issues: missing.');
+    expect(legacyMessage).toContain('Header issues on: Members.');
+    expect(legacyMessage).not.toContain(DEFAULT_SPREADSHEET_ID);
+
+    const targetReport = {
+      ...legacyReport,
+      layout: 'target-v2' as const,
+      tabs: { observed: [], missing: [], unexpected: [] },
+      headerIssues: [],
+      meta: {
+        ...legacyReport.meta,
+        issues: [],
+      },
+    };
+    await expect(
+      buildVerificationStartupFailure(
+        new FamilyQuestRuntimeConfigurationError('spreadsheet-schema'),
+        { detectLayout: async () => targetReport },
+      ),
+    ).resolves.toContain(
+      'Target v2 tabs and headers matched; failure is in Meta, row or relationship validation (values redacted).',
+    );
+
+    await expect(
+      buildVerificationStartupFailure(
+        new FamilyQuestRuntimeConfigurationError('spreadsheet-schema'),
+        {
+          detectLayout: async () => {
+            throw new Error('provider detail');
+          },
+        },
+      ),
+    ).resolves.toBe(
+      formatVerificationStartupFailure(
+        new FamilyQuestRuntimeConfigurationError('spreadsheet-schema'),
+      ),
+    );
+
+    await expect(
+      buildVerificationStartupFailure(
+        new FamilyQuestRuntimeConfigurationError('provider'),
+        { detectLayout: async () => legacyReport },
+      ),
+    ).resolves.toBe(
+      formatVerificationStartupFailure(
+        new FamilyQuestRuntimeConfigurationError('provider'),
+      ),
     );
   });
 

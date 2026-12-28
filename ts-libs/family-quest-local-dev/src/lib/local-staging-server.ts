@@ -11,12 +11,14 @@ import type {
 import {
   createFamilyQuestRuntimeVerifier,
   createVerifiedFamilyQuestRepositoryV2,
+  detectFamilyQuestSchemaLayout,
   exchangeServiceAccountToken,
   FamilyQuestRuntimeConfigurationError,
   GoogleDriveHttpTransport,
   GoogleSheetsHttpTransport,
   signServiceAccountJwt,
   type FamilyQuestRuntimeVerifier,
+  type FamilyQuestSchemaDetectionReport,
   type GoogleDriveTransport,
   type GoogleServiceAccount,
   type GoogleSheetsTransport,
@@ -553,7 +555,15 @@ export async function startLocalStagingServer(
   try {
     await runtime.verifier.verify();
   } catch (error) {
-    throw new LocalStagingStartupError(formatVerificationStartupFailure(error));
+    throw new LocalStagingStartupError(
+      await buildVerificationStartupFailure(error, {
+        detectLayout: () =>
+          detectFamilyQuestSchemaLayout(
+            runtime.sheetsTransport,
+            runtime.verifier.identity.spreadsheetId,
+          ),
+      }),
+    );
   }
   let server: LocalStagingHttpServer;
   try {
@@ -599,6 +609,61 @@ export function formatVerificationStartupFailure(error: unknown): string {
       return 'Family Quest staging resources failed startup verification while reading Google resources. Check staging credential validity/revocation, enabled Sheets/Drive APIs, network access and configured targets; offline checks cannot detect revoked keys or remote permission failures.';
     case 'configuration':
       return 'Family Quest staging resources failed startup verification because the runtime configuration is invalid. Check configured resource targets and environment.';
+  }
+}
+
+function describeSchemaLayout(
+  report: FamilyQuestSchemaDetectionReport,
+): readonly string[] {
+  const details: string[] = [];
+  if (report.layout !== 'target-v2') {
+    if (report.tabs.missing.length > 0) {
+      details.push(`Missing target tabs: ${report.tabs.missing.join(', ')}.`);
+    }
+    if (report.tabs.unexpected.length > 0) {
+      details.push(`Unexpected tabs: ${report.tabs.unexpected.join(', ')}.`);
+    }
+  }
+  if (report.meta.issues.length > 0) {
+    details.push(`Meta issues: ${report.meta.issues.join(', ')}.`);
+  }
+  if (report.headerIssues.length > 0) {
+    const sheets = [
+      ...new Set(report.headerIssues.map((issue) => issue.sheet)),
+    ].sort();
+    details.push(`Header issues on: ${sheets.join(', ')}.`);
+  }
+  if (details.length === 0 && report.layout === 'target-v2') {
+    details.push(
+      'Target v2 tabs and headers matched; failure is in Meta, row or relationship validation (values redacted).',
+    );
+  }
+  return details;
+}
+
+export async function buildVerificationStartupFailure(
+  error: unknown,
+  options?: {
+    readonly detectLayout?: () => Promise<FamilyQuestSchemaDetectionReport>;
+  },
+): Promise<string> {
+  const base = formatVerificationStartupFailure(error);
+  if (
+    !(error instanceof FamilyQuestRuntimeConfigurationError) ||
+    error.stage !== 'spreadsheet-schema' ||
+    options?.detectLayout === undefined
+  ) {
+    return base;
+  }
+  try {
+    const report = await options.detectLayout();
+    const details = describeSchemaLayout(report);
+    return [
+      `${base} Detected spreadsheet layout: ${report.layout}.`,
+      ...details,
+    ].join(' ');
+  } catch {
+    return base;
   }
 }
 
