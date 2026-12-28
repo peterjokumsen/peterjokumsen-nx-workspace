@@ -32,6 +32,11 @@ export interface SpreadsheetMetadata {
   }[];
 }
 
+export interface SheetsAppendOptions {
+  readonly valueInputOption?: 'RAW' | 'USER_ENTERED';
+  readonly insertDataOption?: 'INSERT_ROWS' | 'OVERWRITE';
+}
+
 export interface GoogleSheetsTransport {
   readonly spreadsheetId?: string;
   getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata>;
@@ -43,6 +48,12 @@ export interface GoogleSheetsTransport {
     spreadsheetId: string,
     data: readonly SheetsTransportDataUpdate[],
     valueInputOption?: 'RAW' | 'USER_ENTERED',
+  ): Promise<void>;
+  appendValues(
+    spreadsheetId: string,
+    range: string,
+    values: SheetInputValues,
+    options?: SheetsAppendOptions,
   ): Promise<void>;
 }
 
@@ -152,6 +163,7 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
   readonly environment?: 'staging' | 'production';
   private readonly spreadsheets = new Map<string, FakeSpreadsheet>();
   private readonly failures: QueuedFailure[] = [];
+  private readonly appendFailures: FakeFailureMode[] = [];
 
   constructor(
     readonly spreadsheetId = 'synthetic-family-quest-sheet',
@@ -177,6 +189,10 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
       applyCount: options.applyCount ?? 1,
       match: options.match,
     });
+  }
+
+  queueAppendValuesFailure(mode: FakeFailureMode): void {
+    this.appendFailures.push(mode);
   }
 
   async getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata> {
@@ -253,6 +269,70 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
         503,
       );
     }
+  }
+
+  async appendValues(
+    spreadsheetId: string,
+    range: string,
+    values: SheetInputValues,
+    _options: SheetsAppendOptions = {},
+  ): Promise<void> {
+    const spreadsheet = this.requireSpreadsheet(spreadsheetId);
+    const parsed = parseSheetAndRange(range);
+    if (parsed.headerOnly) {
+      throw new SheetsTransportError(
+        `Append cannot target header-only range ${range}.`,
+        400,
+      );
+    }
+    const sheet = this.requireSheet(spreadsheet, parsed.sheet);
+    const failure = this.appendFailures.shift();
+    if (failure === 'before') {
+      throw new SheetsTransportError(
+        'Synthetic Sheets append failed before apply.',
+        503,
+      );
+    }
+    const rows = values.map((row) => this.validateAppendRow(row));
+    let appendIndex = sheet.values.length;
+    while (
+      appendIndex > 0 &&
+      (sheet.values[appendIndex - 1] as SheetCellValue[]).every(
+        (cell) => cell === '',
+      )
+    ) {
+      appendIndex -= 1;
+    }
+    rows.forEach((row, rowIndex) => {
+      while (sheet.values.length <= appendIndex + rowIndex) {
+        sheet.values.push([]);
+      }
+      sheet.values[appendIndex + rowIndex] = row;
+    });
+    if (failure === 'after' || failure === 'partial') {
+      throw new SheetsTransportError(
+        'Synthetic Sheets append response was ambiguous.',
+        503,
+      );
+    }
+  }
+
+  private validateAppendRow(row: readonly SheetInputCell[]): SheetCellValue[] {
+    const validated: SheetCellValue[] = [];
+    for (const cell of row) {
+      if (cell === null || cell === undefined) {
+        validated.push('');
+        continue;
+      }
+      if (!isInputCell(cell)) {
+        throw new SheetsTransportError(
+          'Google Sheets values must be strings, finite numbers, booleans, null or omitted.',
+          400,
+        );
+      }
+      validated.push(cell);
+    }
+    return validated;
   }
 
   /** Test helper: copy of raw stored values for a sheet. */

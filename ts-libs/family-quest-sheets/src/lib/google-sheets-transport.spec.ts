@@ -15,6 +15,9 @@ describe('GoogleSheetsHttpTransport binding', () => {
     await expect(
       transport.batchUpdateValues('other-sheet', []),
     ).rejects.toThrow(/Spreadsheet binding mismatch/);
+    await expect(
+      transport.appendValues('other-sheet', 'Requests!A1', [['row']]),
+    ).rejects.toThrow(/Spreadsheet binding mismatch/);
     await expect(transport.getSpreadsheet('other-sheet')).rejects.toThrow(
       /Spreadsheet binding mismatch/,
     );

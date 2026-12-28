@@ -237,7 +237,7 @@ describe('Google Sheets transport', () => {
           }),
         };
       }
-      if (url.includes('/values:batchUpdate')) {
+      if (url.includes('/values:batchUpdate') || url.includes(':append')) {
         return { ok: true, json: async () => ({}) };
       }
       return {
@@ -269,6 +269,24 @@ describe('Google Sheets transport', () => {
     expect(fetchImpl).toHaveBeenCalledWith(
       expect.stringContaining('/sheet-1/values:batchUpdate'),
       expect.objectContaining({ method: 'POST' }),
+    );
+    await expect(
+      transport.appendValues('sheet-1', 'Requests!A1', [['a', 'b']], {
+        valueInputOption: 'RAW',
+        insertDataOption: 'INSERT_ROWS',
+      }),
+    ).resolves.toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '/sheet-1/values/Requests!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+      ),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          majorDimension: 'ROWS',
+          values: [['a', 'b']],
+        }),
+      }),
     );
     const failing = new GoogleSheetsHttpTransport({
       spreadsheetId: 'sheet-1',

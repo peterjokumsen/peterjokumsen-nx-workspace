@@ -1,8 +1,4 @@
 import {
-  AuthorizationError,
-  DomainValidationError,
-  IdempotencyConflictError,
-  NotFoundError,
   assertActiveMember,
   assertAdmin,
   assertClaimableInvitation,
@@ -10,8 +6,12 @@ import {
   assertValidInvitation,
   assertValidMember,
   assertVerifiedIdentity,
+  AuthorizationError,
   buildInvitationId,
   createSystemClock,
+  DomainValidationError,
+  IdempotencyConflictError,
+  NotFoundError,
   parseIdempotencyKey,
   parseInvitationId,
   parseMemberId,
@@ -53,11 +53,14 @@ import {
   encodeRequestRow,
 } from './rows';
 import type { FamilyQuestRuntimeIdentity } from './runtime-verification';
-import { assertFamilyQuestSheetHeader } from './schema';
-import type {
-  GoogleSheetsTransport,
-  SheetCellValue,
-  SheetsTransportDataUpdate,
+import {
+  assertFamilyQuestSheetHeader,
+  FAMILY_QUEST_SHEET_HEADERS,
+} from './schema';
+import {
+  SheetsTransportError,
+  type GoogleSheetsTransport,
+  type SheetCellValue,
 } from './transport';
 
 export interface SheetsFamilyQuestRepositoryOptions {
@@ -69,21 +72,6 @@ export interface SheetsFamilyQuestRepositoryOptions {
 }
 
 type TableRows = readonly (readonly SheetCellValue[])[];
-
-function rowsEqual(
-  left: readonly SheetCellValue[],
-  right: readonly SheetCellValue[],
-): boolean {
-  const width = Math.max(left.length, right.length);
-  for (let index = 0; index < width; index += 1) {
-    const leftCell = left[index] ?? '';
-    const rightCell = right[index] ?? '';
-    if (String(leftCell) !== String(rightCell)) {
-      return false;
-    }
-  }
-  return true;
-}
 
 /**
  * The single sheets repository. Canonical content tabs are read-only: the only
@@ -255,7 +243,7 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         issuedAt: this.clock.now(),
         status: 'pending',
       });
-      await this.appendRow('Invitations', encodeInvitationRow(invitation));
+      await this.appendSheetRow('Invitations', encodeInvitationRow(invitation));
       return invitation;
     });
   }
@@ -345,7 +333,10 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
             identityProvider: validatedIdentity.provider,
             identitySubject: validatedIdentity.subject,
           });
-          await this.appendRow('Members', encodeMemberRow(recoveredMember));
+          await this.appendSheetRow(
+            'Members',
+            encodeMemberRow(recoveredMember),
+          );
           return { invitation, member: recoveredMember };
         }
         throw new AuthorizationError('Invitation has already been accepted.');
@@ -390,15 +381,12 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         acceptedByMemberId: memberId,
         claimedAt: acceptedAt,
       });
-      await this.writeRows([
-        {
-          sheet: 'Invitations',
-          id: String(invitationId),
-          row: encodeInvitationRow(accepted),
-          mode: 'update',
-        },
-        { sheet: 'Members', row: encodeMemberRow(member), mode: 'append' },
-      ]);
+      await this.replaceRow(
+        'Invitations',
+        invitationId,
+        encodeInvitationRow(accepted),
+      );
+      await this.appendSheetRow('Members', encodeMemberRow(member));
       return { invitation: accepted, member };
     });
   }
@@ -412,17 +400,12 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       const tables = await this.readTables(['Members', 'Requests']);
       const member = this.authorizeActor(tables['Members'] ?? [], actor);
       const submission = validateRequestSubmission(actor, input);
-      const requests = this.decodeTable(
-        tables['Requests'] ?? [],
-        'Requests',
-        decodeRequestRow,
-      );
-      const existing = requests.find(
-        (candidate) => candidate.id === submission.id,
+      const existing = this.requestEntries(tables['Requests'] ?? []).find(
+        (entry) => entry.request.id === submission.id,
       );
       if (existing !== undefined) {
-        if (requestsMatch(existing, submission, member.id)) {
-          return existing;
+        if (requestsMatch(existing.request, submission, member.id)) {
+          return existing.request;
         }
         throw new IdempotencyConflictError();
       }
@@ -446,8 +429,29 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
           ? {}
           : { targetVersion: submission.targetVersion }),
       });
-      await this.appendRow('Requests', encodeRequestRow(request));
-      return request;
+      try {
+        await this.transport.appendValues(
+          this.spreadsheetId,
+          'Requests!A1',
+          [encodeRequestRow(request)],
+          { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
+        );
+      } catch (error) {
+        const reconciled = await this.reconcileRequestAppend(
+          submission,
+          member,
+          true,
+        );
+        if (reconciled !== null) {
+          return reconciled;
+        }
+        throw error;
+      }
+      return (await this.reconcileRequestAppend(
+        submission,
+        member,
+        false,
+      )) as FamilyQuestRequest;
     });
   }
 
@@ -637,6 +641,76 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     return previous.then(operation).finally(() => release());
   }
 
+  private requestEntries(rows: TableRows): readonly {
+    readonly rowNumber: number;
+    readonly request: FamilyQuestRequest;
+  }[] {
+    if (rows.length === 0) {
+      throw new DomainValidationError(
+        'Family Quest sheet Requests is missing headers.',
+        { field: 'Requests.headers' },
+      );
+    }
+    assertFamilyQuestSheetHeader('Requests', rows[0]);
+    return rows
+      .slice(1)
+      .flatMap((row, index) =>
+        row.some((cell) => cell !== '')
+          ? [{ rowNumber: index + 2, request: decodeRequestRow(row) }]
+          : [],
+      );
+  }
+
+  private async reconcileRequestAppend(
+    submission: ValidatedRequestSubmission,
+    member: Member,
+    allowMissing: boolean,
+  ): Promise<FamilyQuestRequest | null> {
+    const entries = this.requestEntries(await this.rawTable('Requests')).filter(
+      (entry) => entry.request.id === submission.id,
+    );
+    if (entries.length === 0) {
+      if (allowMissing) {
+        return null;
+      }
+      throw new SheetsTransportError(
+        'Family Quest request append could not be verified.',
+        503,
+      );
+    }
+    const [first, ...rest] = entries as [
+      (typeof entries)[number],
+      ...(typeof entries)[number][],
+    ];
+    if (!requestsMatch(first.request, submission, member.id)) {
+      const ownRows = rest.filter((entry) =>
+        requestsMatch(entry.request, submission, member.id),
+      );
+      await this.clearRequestRows(ownRows.map((entry) => entry.rowNumber));
+      throw new IdempotencyConflictError();
+    }
+    await this.clearRequestRows(rest.map((entry) => entry.rowNumber));
+    return first.request;
+  }
+
+  private async clearRequestRows(rowNumbers: readonly number[]): Promise<void> {
+    if (rowNumbers.length === 0) {
+      return;
+    }
+    const width = (FAMILY_QUEST_SHEET_HEADERS['Requests'] as readonly string[])
+      .length;
+    const blankRow = new Array<SheetCellValue>(width).fill('');
+    await this.transport.batchUpdateValues(
+      this.spreadsheetId,
+      rowNumbers.map((rowNumber) => ({
+        range: `Requests!A${rowNumber}`,
+        majorDimension: 'ROWS' as const,
+        values: [blankRow],
+      })),
+      'RAW',
+    );
+  }
+
   private async rawTable(sheet: string): Promise<SheetCellValue[][]> {
     const valueRanges = await this.transport.batchGetValues(
       this.spreadsheetId,
@@ -649,18 +723,15 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     return rows;
   }
 
-  private async appendRow(sheet: string, row: SheetCellValue[]): Promise<void> {
-    const rows = await this.rawTable(sheet);
-    await this.transport.batchUpdateValues(
+  private async appendSheetRow(
+    sheet: string,
+    row: SheetCellValue[],
+  ): Promise<void> {
+    await this.transport.appendValues(
       this.spreadsheetId,
-      [
-        {
-          range: `${sheet}!A${rows.length + 1}`,
-          majorDimension: 'ROWS',
-          values: [row],
-        },
-      ],
-      'RAW',
+      `${sheet}!A1`,
+      [row],
+      { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' },
     );
   }
 
@@ -687,41 +758,5 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
       ],
       'RAW',
     );
-  }
-
-  private async writeRows(
-    operations: readonly {
-      readonly sheet: string;
-      readonly id?: string;
-      readonly row: SheetCellValue[];
-      readonly mode: 'append' | 'update';
-    }[],
-  ): Promise<void> {
-    const updates: SheetsTransportDataUpdate[] = [];
-    for (const operation of operations) {
-      const rows = await this.rawTable(operation.sheet);
-      if (operation.mode === 'append') {
-        updates.push({
-          range: `${operation.sheet}!A${rows.length + 1}`,
-          majorDimension: 'ROWS',
-          values: [operation.row],
-        });
-      } else {
-        const index = rows
-          .slice(1)
-          .findIndex(
-            (candidate) => String(candidate[0] ?? '') === operation.id,
-          );
-        if (index === -1) {
-          throw new NotFoundError(operation.sheet, operation.id ?? '');
-        }
-        updates.push({
-          range: `${operation.sheet}!A${index + 2}`,
-          majorDimension: 'ROWS',
-          values: [operation.row],
-        });
-      }
-    }
-    await this.transport.batchUpdateValues(this.spreadsheetId, updates, 'RAW');
   }
 }

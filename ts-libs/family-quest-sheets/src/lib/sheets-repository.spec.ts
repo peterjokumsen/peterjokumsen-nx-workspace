@@ -16,7 +16,15 @@ import {
   type SheetsFamilyQuestRepositoryOptions,
 } from './sheets-repository';
 import { createCanonicalTables } from './test-fixtures';
-import { FakeGoogleSheetsTransport } from './transport';
+import {
+  FakeGoogleSheetsTransport,
+  type GoogleSheetsTransport,
+  type SheetInputValues,
+  type SheetsAppendOptions,
+  type SheetsTransportDataUpdate,
+  type SheetsTransportValueRange,
+  type SpreadsheetMetadata,
+} from './transport';
 
 const spreadsheetId = 'repository-test-sheet';
 const robin: AuthenticatedActor = { memberId: parseMemberId('member-robin') };
@@ -45,6 +53,82 @@ function setup(options: Partial<SheetsFamilyQuestRepositoryOptions> = {}): {
     ...options,
   });
   return { transport, repository };
+}
+
+function createRepository(
+  base: FakeGoogleSheetsTransport,
+  transport: GoogleSheetsTransport = base,
+): SheetsFamilyQuestRepository {
+  return new SheetsFamilyQuestRepository({
+    transport,
+    spreadsheetId: base.spreadsheetId,
+    environment: 'staging',
+    clock: createDeterministicClock(),
+    writeEnabled: true,
+  });
+}
+
+function requestRows(
+  transport: FakeGoogleSheetsTransport,
+): readonly (readonly (string | number | boolean)[])[] {
+  return transport
+    .readSheet('Requests')
+    .slice(1)
+    .filter((row) => row.some((cell) => cell !== ''));
+}
+
+class BarrierSheetsTransport implements GoogleSheetsTransport {
+  private arrivals = 0;
+  private readonly gate: Promise<void>;
+  private release!: () => void;
+
+  constructor(
+    private readonly base: FakeGoogleSheetsTransport,
+    private readonly expected: number,
+  ) {
+    this.gate = new Promise<void>((resolve) => {
+      this.release = resolve;
+    });
+  }
+
+  get spreadsheetId(): string | undefined {
+    return this.base.spreadsheetId;
+  }
+
+  getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata> {
+    return this.base.getSpreadsheet(spreadsheetId);
+  }
+
+  async batchGetValues(
+    spreadsheetId: string,
+    ranges: readonly string[],
+  ): Promise<readonly SheetsTransportValueRange[]> {
+    if (this.arrivals < this.expected) {
+      this.arrivals += 1;
+      if (this.arrivals === this.expected) {
+        this.release();
+      }
+      await this.gate;
+    }
+    return this.base.batchGetValues(spreadsheetId, ranges);
+  }
+
+  batchUpdateValues(
+    spreadsheetId: string,
+    data: readonly SheetsTransportDataUpdate[],
+    valueInputOption?: 'RAW' | 'USER_ENTERED',
+  ): Promise<void> {
+    return this.base.batchUpdateValues(spreadsheetId, data, valueInputOption);
+  }
+
+  appendValues(
+    spreadsheetId: string,
+    range: string,
+    values: SheetInputValues,
+    options?: SheetsAppendOptions,
+  ): Promise<void> {
+    return this.base.appendValues(spreadsheetId, range, values, options);
+  }
 }
 
 describe('SheetsFamilyQuestRepository', () => {
@@ -115,6 +199,7 @@ describe('SheetsFamilyQuestRepository', () => {
         (name) => [name, transport.readSheet(name)],
       ),
     );
+    const appendSpy = jest.spyOn(transport, 'appendValues');
     const writeSpy = jest.spyOn(transport, 'batchUpdateValues');
     const inputs = [
       {
@@ -204,13 +289,16 @@ describe('SheetsFamilyQuestRepository', () => {
         request,
       );
     }
-    expect(writeSpy).toHaveBeenCalledTimes(inputs.length);
-    for (const call of writeSpy.mock.calls) {
-      const updates = call[1];
-      expect(
-        updates.every((update) => update.range.startsWith('Requests!')),
-      ).toBe(true);
+    expect(appendSpy).toHaveBeenCalledTimes(inputs.length);
+    for (const call of appendSpy.mock.calls) {
+      expect(call[1]).toBe('Requests!A1');
+      expect(call[2]).toHaveLength(1);
+      expect(call[3]).toEqual({
+        valueInputOption: 'RAW',
+        insertDataOption: 'INSERT_ROWS',
+      });
     }
+    expect(writeSpy).not.toHaveBeenCalled();
     for (const [name, rows] of Object.entries(before)) {
       expect(transport.readSheet(name)).toEqual(rows);
     }
@@ -326,6 +414,7 @@ describe('SheetsFamilyQuestRepository', () => {
       expiresAt: '2030-01-01T00:00:00.000Z',
     };
     const writeSpy = jest.spyOn(transport, 'batchUpdateValues');
+    const appendSpy = jest.spyOn(transport, 'appendValues');
     const created = await repository.createInvitation(robin, createInput);
     expect(created.id).toMatch(/^invitation-[a-f0-9]{16}$/);
     await expect(
@@ -344,6 +433,9 @@ describe('SheetsFamilyQuestRepository', () => {
       writeSpy.mock.calls.every((call) =>
         call[1].every((update) => update.range.startsWith('Invitations!')),
       ),
+    ).toBe(true);
+    expect(
+      appendSpy.mock.calls.every((call) => call[1].startsWith('Invitations!')),
     ).toBe(true);
 
     const revoked = await repository.revokeInvitation(robin, {
@@ -514,5 +606,148 @@ describe('SheetsFamilyQuestRepository', () => {
         },
       ),
     ).resolves.toMatchObject({ member: { id: 'member-accepted-sheets' } });
+  });
+
+  it('uses native append and deduplicates concurrent identical submissions from independent instances', async () => {
+    const base = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'Synthetic Repository Sheet',
+      'staging',
+    );
+    for (const [name, rows] of Object.entries(createCanonicalTables())) {
+      base.setSheetValues(name, rows);
+    }
+    const transport = new BarrierSheetsTransport(base, 2);
+    const first = createRepository(base, transport);
+    const second = createRepository(base, transport);
+    const input = {
+      idempotencyKey: 'concurrent-identical-1',
+      type: 'quest.start',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 1,
+      payload: {},
+    };
+    const [left, right] = await Promise.all([
+      first.submitRequest(robin, input),
+      second.submitRequest(robin, input),
+    ]);
+    expect(left.id).toBe(right.id);
+    expect(left.idempotencyKey).toBe(input.idempotencyKey);
+    const requests = requestRows(base);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.[0]).toBe(left.id);
+    expect(
+      requests[0]?.[
+        FAMILY_QUEST_SHEET_HEADERS['Requests']?.indexOf('status') as number
+      ],
+    ).toBe('pending');
+  });
+
+  it('preserves both concurrent distinct submissions and rejects concurrent conflicting duplicates', async () => {
+    const base = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'Synthetic Repository Sheet',
+      'staging',
+    );
+    for (const [name, rows] of Object.entries(createCanonicalTables())) {
+      base.setSheetValues(name, rows);
+    }
+    const transport = new BarrierSheetsTransport(base, 2);
+    const first = createRepository(base, transport);
+    const second = createRepository(base, transport);
+    const [left, right] = await Promise.all([
+      first.submitRequest(robin, {
+        idempotencyKey: 'concurrent-distinct-1',
+        type: 'quest.start',
+        targetEntityId: 'quest-lantern-hollow',
+        payload: {},
+      }),
+      second.submitRequest(robin, {
+        idempotencyKey: 'concurrent-distinct-2',
+        type: 'quest.start',
+        targetEntityId: 'quest-lantern-hollow',
+        payload: {},
+      }),
+    ]);
+    expect(left.id).not.toBe(right.id);
+    expect(requestRows(base)).toHaveLength(2);
+
+    const conflictBase = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'Synthetic Repository Sheet',
+      'staging',
+    );
+    for (const [name, rows] of Object.entries(createCanonicalTables())) {
+      conflictBase.setSheetValues(name, rows);
+    }
+    const conflictTransport = new BarrierSheetsTransport(conflictBase, 2);
+    const conflictFirst = createRepository(conflictBase, conflictTransport);
+    const conflictSecond = createRepository(conflictBase, conflictTransport);
+    const results = await Promise.allSettled([
+      conflictFirst.submitRequest(robin, {
+        idempotencyKey: 'concurrent-conflict-1',
+        type: 'quest.start',
+        targetEntityId: 'quest-lantern-hollow',
+        payload: {},
+      }),
+      conflictSecond.submitRequest(robin, {
+        idempotencyKey: 'concurrent-conflict-1',
+        type: 'quest.complete',
+        targetEntityId: 'quest-picnic-meadow',
+        payload: {},
+      }),
+    ]);
+    expect(
+      results.filter((entry) => entry.status === 'fulfilled'),
+    ).toHaveLength(1);
+    expect(
+      results.filter(
+        (entry) =>
+          entry.status === 'rejected' &&
+          entry.reason instanceof IdempotencyConflictError,
+      ),
+    ).toHaveLength(1);
+    expect(requestRows(conflictBase)).toHaveLength(1);
+  });
+
+  it('handles ambiguous append failures and safe retries without duplicate rows', async () => {
+    const { transport, repository } = setup();
+    const input = {
+      idempotencyKey: 'after-append',
+      type: 'quest.start',
+      targetEntityId: 'quest-lantern-hollow',
+      payload: {},
+    };
+    transport.queueAppendValuesFailure('after');
+    const reconciled = await repository.submitRequest(robin, input);
+    expect(reconciled.status).toBe('pending');
+    expect(requestRows(transport)).toHaveLength(1);
+    const reloaded = createRepository(transport);
+    await expect(reloaded.submitRequest(robin, input)).resolves.toEqual(
+      reconciled,
+    );
+    expect(requestRows(transport)).toHaveLength(1);
+
+    const beforeFailure = setup();
+    beforeFailure.transport.queueAppendValuesFailure('before');
+    await expect(
+      beforeFailure.repository.submitRequest(robin, {
+        idempotencyKey: 'before-append',
+        type: 'quest.start',
+        targetEntityId: 'quest-lantern-hollow',
+        payload: {},
+      }),
+    ).rejects.toThrow(/append failed before apply/);
+    expect(requestRows(beforeFailure.transport)).toHaveLength(0);
+    const retried = await createRepository(
+      beforeFailure.transport,
+    ).submitRequest(robin, {
+      idempotencyKey: 'before-append',
+      type: 'quest.start',
+      targetEntityId: 'quest-lantern-hollow',
+      payload: {},
+    });
+    expect(retried.status).toBe('pending');
+    expect(requestRows(beforeFailure.transport)).toHaveLength(1);
   });
 });
