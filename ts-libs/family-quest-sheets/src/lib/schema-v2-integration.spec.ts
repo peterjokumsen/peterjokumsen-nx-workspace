@@ -293,30 +293,30 @@ const fullCampaign: Campaign = {
 };
 
 const fullAsset: AssetRecordV2 = {
-  id: parseV2Id('asset-synthetic-map', 'asset', 'id'),
-  entityType: 'quest',
-  entityId: 'quest-library-map',
-  screen: 'map',
-  purpose: 'cover',
-  style: 'rpg',
-  theme: 'dark',
-  driveFileId: 'drive-file-synthetic',
-  version: 2,
-  altText: 'A friendly map',
-  sortOrder: 1,
+  id: parseV2Id('asset-contract-atlas', 'asset', 'id'),
+  entityType: 'character',
+  entityId: 'character-luna',
+  screen: 'atlas',
+  purpose: 'avatar',
+  style: 'pixel',
+  theme: 'light',
+  driveFileId: 'drive-contract-atlas',
+  version: 3,
+  altText: 'Contract atlas',
+  sortOrder: 2,
   enabled: true,
-  fileName: 'map.png',
-  folder: 'assets/maps',
-  sourceBlockId: 'block-asset',
-  sourceReference: 'source-ref',
-  sha256: 'c'.repeat(64),
-  ownerMemberId: parseMemberId('member-rowan'),
+  fileName: 'atlas.png',
+  folder: 'assets/atlas',
+  sourceBlockId: 'block-contract-atlas',
+  sourceReference: 'contract-reference',
+  sha256: 'e'.repeat(64),
+  ownerMemberId: parseMemberId('member-sage'),
   kind: 'image',
   mediaType: 'image/png',
-  byteSize: 1024,
-  storageProvider: 'google-drive',
+  byteSize: 2048,
+  storageProvider: 'synthetic',
   visibility: 'private',
-  createdAt: T0,
+  createdAt: T1,
 };
 
 const fullInvitation = {
@@ -338,7 +338,7 @@ const fullRevision: RevisionRecordV2 = {
   previousVersion: 1,
   newVersion: 2,
   reason: 'Synthetic completion',
-  idempotencyKey: 'synthetic-key-0001',
+  idempotencyKey: 'synthetic-0001',
   schemaVersion: 2,
   snapshot: { id: 'quest-library-map', revision: 2 },
   previousSnapshot: { id: 'quest-library-map', revision: 1 },
@@ -361,7 +361,7 @@ const fullRequest = {
   errorSummary: 'Retry scheduled',
   updatedAt: T1,
   revision: 2,
-  idempotencyKey: 'editorial-key-1',
+  idempotencyKey: 'editorial-0001',
   processorId: 'worker-synthetic-1',
 };
 
@@ -401,7 +401,7 @@ const fullMeta = { key: 'schemaDigest', value: 'a'.repeat(64) };
 const fullJournal: DurableRequestRecord = {
   requestKey: '["member:member-robin","synthetic-key-1"]',
   actorKey: 'member:member-robin',
-  idempotencyKey: 'synthetic-key-1',
+  idempotencyKey: 'synthetic-0001',
   operation: 'transitionQuest',
   fingerprint: 'd'.repeat(64),
   status: 'completed',
@@ -603,38 +603,45 @@ describe('Family Quest v2 schema integration', () => {
       expect(FAMILY_QUEST_SHEET_HEADERS[name]).toEqual(headers);
     }
 
-    for (const stored of SYNTHETIC_MEMBERS.map((member) => ({
-      member,
-      identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
-    }))) {
-      expect(decodeMemberRow(encodeMemberRow(stored))).toEqual(stored);
-    }
-    for (const character of SYNTHETIC_CHARACTERS) {
-      expect(decodeCharacterRow(encodeCharacterRow(character))).toEqual(
-        character,
-      );
-    }
-    for (const quest of SYNTHETIC_FAMILY_QUESTS) {
-      expect(decodeQuestRow(encodeQuestRow(quest))).toEqual(quest);
-    }
-    for (const event of SYNTHETIC_PROGRESS_EVENTS) {
-      expect(decodeProgressEventRow(encodeProgressEventRow(event))).toEqual(
-        event,
-      );
-    }
-    for (const revision of SYNTHETIC_QUEST_REVISIONS) {
-      expect(decodeQuestRevisionRow(encodeQuestRevisionRow(revision))).toEqual(
-        revision,
-      );
-    }
-    for (const invitation of SYNTHETIC_INVITATIONS) {
-      expect(decodeInvitationRow(encodeInvitationRow(invitation))).toEqual(
-        invitation,
-      );
-    }
-    for (const asset of SYNTHETIC_ASSETS) {
-      expect(decodeAssetRow(encodeAssetRow(asset))).toEqual(asset);
-    }
+    const roundTrip = <T>(
+      values: readonly T[],
+      encode: (value: T) => string[],
+      decode: (row: string[]) => T,
+    ): void => {
+      for (const value of values) {
+        expect(decode(encode(value))).toEqual(value);
+      }
+    };
+    roundTrip(
+      SYNTHETIC_MEMBERS.map((member) => ({
+        member,
+        identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
+      })),
+      encodeMemberRow,
+      decodeMemberRow,
+    );
+    roundTrip(
+      SYNTHETIC_CHARACTERS,
+      encodeCharacterRow,
+      decodeCharacterRow,
+    );
+    roundTrip(SYNTHETIC_FAMILY_QUESTS, encodeQuestRow, decodeQuestRow);
+    roundTrip(
+      SYNTHETIC_PROGRESS_EVENTS,
+      encodeProgressEventRow,
+      decodeProgressEventRow,
+    );
+    roundTrip(
+      SYNTHETIC_QUEST_REVISIONS,
+      encodeQuestRevisionRow,
+      decodeQuestRevisionRow,
+    );
+    roundTrip(
+      SYNTHETIC_INVITATIONS,
+      encodeInvitationRow,
+      decodeInvitationRow,
+    );
+    roundTrip(SYNTHETIC_ASSETS, encodeAssetRow, decodeAssetRow);
     const durable: DurableRequestRecord = {
       requestKey: '["member:member-robin","key-1"]',
       actorKey: 'member:member-robin',
