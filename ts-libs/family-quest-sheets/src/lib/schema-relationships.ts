@@ -350,12 +350,12 @@ function validateInvitationRefs(
           'Invitations.claimedBy',
         );
       }
-      const claimingMember = membersById.get(invitation.acceptedByMemberId);
+      const claimingIdentity = membersById.get(
+        invitation.acceptedByMemberId,
+      )?.identity;
       if (
-        claimingMember === undefined ||
-        claimingMember.identity.provider !==
-          invitation.recipientIdentityProvider ||
-        claimingMember.identity.subject !== invitation.recipientIdentitySubject
+        claimingIdentity?.provider !== invitation.recipientIdentityProvider ||
+        claimingIdentity?.subject !== invitation.recipientIdentitySubject
       ) {
         fail(
           'Accepted invitation recipient identity must match the claiming member identity.',
