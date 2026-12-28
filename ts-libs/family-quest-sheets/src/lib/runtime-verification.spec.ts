@@ -430,8 +430,8 @@ describe('Family Quest runtime schema and digest verification', () => {
     verifier.invalidate();
     await expectGenericRejection(verifier.verify());
     release();
-    await expect(first).resolves.toMatchObject({ environment: 'staging' });
-    await expect(concurrent).resolves.toMatchObject({ environment: 'staging' });
+    await expectGenericRejection(first);
+    await expectGenericRejection(concurrent);
     await expectGenericRejection(verifier.verify());
     expect(contentSpy).toHaveBeenCalledTimes(3);
   });
@@ -468,7 +468,7 @@ describe('Family Quest runtime schema and digest verification', () => {
     await expect(postWrite).resolves.toMatchObject({ environment: 'staging' });
     expect(batchSpy).toHaveBeenCalledTimes(2);
     release();
-    await expect(preWrite).resolves.toMatchObject({ environment: 'staging' });
+    await expectGenericRejection(preWrite);
     const callsAfterPostWrite = batchSpy.mock.calls.length;
     await expect(verifier.verify()).resolves.toMatchObject({
       environment: 'staging',

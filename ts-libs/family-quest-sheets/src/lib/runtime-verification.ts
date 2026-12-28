@@ -222,16 +222,17 @@ export function createFamilyQuestRuntimeVerifier(
       clock,
     )
       .then((verified) => {
-        if (requestGeneration === generation) {
-          const verifiedAtMs = Date.parse(verified.verifiedAt);
-          if (!Number.isFinite(verifiedAtMs)) {
-            throw new FamilyQuestRuntimeConfigurationError();
-          }
-          cached = {
-            verified,
-            expiresAtMs: verifiedAtMs + ttl,
-          };
+        if (requestGeneration !== generation) {
+          throw new FamilyQuestRuntimeConfigurationError();
         }
+        const verifiedAtMs = Date.parse(verified.verifiedAt);
+        if (!Number.isFinite(verifiedAtMs)) {
+          throw new FamilyQuestRuntimeConfigurationError();
+        }
+        cached = {
+          verified,
+          expiresAtMs: verifiedAtMs + ttl,
+        };
         return verified;
       })
       .catch((error: unknown) => {
