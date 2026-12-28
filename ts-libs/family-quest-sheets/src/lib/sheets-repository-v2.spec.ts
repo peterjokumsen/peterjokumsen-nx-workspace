@@ -172,7 +172,7 @@ function baseTables(): Record<FamilyQuestV2SheetName, SheetCellValue[][]> {
     version: 1,
     altText: 'A friendly map',
     sortOrder: 0,
-    enabled: false,
+    enabled: true,
     fileName: 'map.png',
     folder: 'assets/maps',
     sha256: 'c'.repeat(64),
@@ -180,11 +180,19 @@ function baseTables(): Record<FamilyQuestV2SheetName, SheetCellValue[][]> {
     kind: 'image',
     mediaType: 'image/png',
     byteSize: 1024,
-    storageProvider: 'synthetic',
+    storageProvider: 'google-drive',
     visibility: 'private',
     createdAt: T2,
   };
   push('Assets', encodeAssetRowV2(asset));
+  push(
+    'Assets',
+    encodeAssetRowV2({
+      ...asset,
+      id: 'asset-disabled-complete',
+      enabled: false,
+    }),
+  );
   push(
     'Assets',
     encodeAssetRowV2({
@@ -235,7 +243,7 @@ function createInvitationInput(overrides: Record<string, unknown> = {}) {
     recipientIdentityProvider: 'github' as const,
     recipientIdentitySubject: 'synthetic-v2-recipient',
     role: 'member' as const,
-    tokenHash: 'a'.repeat(64),
+    tokenHash: 'f'.repeat(64),
     expiresAt: T3,
     ...overrides,
   } as Parameters<SheetsFamilyQuestRepositoryV2['createInvitation']>[1];
@@ -300,6 +308,19 @@ describe('SheetsFamilyQuestRepositoryV2 activation and reads', () => {
       environment: 'staging',
       activation: 'enabled',
     });
+    expect(
+      () =>
+        new SheetsFamilyQuestRepositoryV2({
+          transport: new FakeGoogleSheetsTransport(
+            'other-sheet',
+            'Other',
+            'staging',
+          ),
+          spreadsheetId,
+          environment: 'staging',
+          activation: 'enabled',
+        }),
+    ).toThrow(/does not match the transport/);
     expect(repository.runtimeIdentity).toEqual({
       environment: 'staging',
       spreadsheetId,
@@ -381,7 +402,7 @@ describe('SheetsFamilyQuestRepositoryV2 activation and reads', () => {
         mediaType: 'image/png',
         byteSize: 1024,
         checksumSha256: 'c'.repeat(64),
-        storageProvider: 'synthetic',
+        storageProvider: 'google-drive',
         storageKey: 'drive-asset-map',
         visibility: 'private',
         createdAt: T2,
@@ -832,11 +853,31 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
       repository.createInvitation(
         SYNTHETIC_PREVIEW_ACTOR,
         createInvitationInput({
-          idempotencyKey: parseIdempotencyKey('v2-invite-conflict'),
+          idempotencyKey: parseIdempotencyKey('v2-invite-duplicate-recipient'),
           recipientLabel: 'Different',
+          tokenHash: 'e'.repeat(64),
         }),
       ),
-    ).resolves.toMatchObject({ recipientLabel: 'Different' });
+    ).rejects.toThrow(/recipient identities must be unique/);
+    await expect(
+      repository.createInvitation(
+        SYNTHETIC_PREVIEW_ACTOR,
+        createInvitationInput({
+          idempotencyKey: parseIdempotencyKey('v2-invite-duplicate-token'),
+          recipientIdentitySubject: 'synthetic-other-recipient',
+        }),
+      ),
+    ).rejects.toThrow(/token hashes must be unique/);
+    const extraInvitation = await repository.createInvitation(
+      SYNTHETIC_PREVIEW_ACTOR,
+      createInvitationInput({
+        idempotencyKey: parseIdempotencyKey('v2-invite-extra'),
+        recipientLabel: 'Different',
+        recipientIdentitySubject: 'synthetic-extra-recipient',
+        tokenHash: 'e'.repeat(64),
+      }),
+    );
+    expect(extraInvitation).toMatchObject({ recipientLabel: 'Different' });
     await expect(
       repository.createInvitation(
         SYNTHETIC_PREVIEW_ACTOR,
@@ -890,6 +931,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
         idempotencyKey: parseIdempotencyKey('v2-invite-fresh'),
         recipientIdentitySubject: 'synthetic-fresh-member',
         recipientLabel: 'Fresh Member',
+        tokenHash: 'd'.repeat(64),
       }),
     );
     await expect(
@@ -910,7 +952,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
         {
           invitationId: freshInvitation.id,
           idempotencyKey: parseIdempotencyKey('v2-claim-wrong-identity'),
-          tokenHash: 'a'.repeat(64),
+          tokenHash: 'd'.repeat(64),
           memberId: parseMemberId('member-fresh'),
           displayName: 'Fresh',
         },
@@ -921,7 +963,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
       {
         invitationId: freshInvitation.id,
         idempotencyKey: parseIdempotencyKey('v2-claim-fresh'),
-        tokenHash: 'a'.repeat(64),
+        tokenHash: 'd'.repeat(64),
         memberId: parseMemberId('member-fresh'),
         displayName: 'Fresh',
       },
@@ -944,7 +986,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
         {
           invitationId: freshInvitation.id,
           idempotencyKey: parseIdempotencyKey('v2-claim-fresh'),
-          tokenHash: 'a'.repeat(64),
+          tokenHash: 'd'.repeat(64),
           memberId: parseMemberId('member-fresh'),
           displayName: 'Fresh',
         },
@@ -956,7 +998,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
         {
           invitationId: freshInvitation.id,
           idempotencyKey: parseIdempotencyKey('v2-claim-duplicate'),
-          tokenHash: 'a'.repeat(64),
+          tokenHash: 'd'.repeat(64),
           memberId: parseMemberId('member-other'),
           displayName: 'Other',
         },
@@ -969,6 +1011,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
         idempotencyKey: parseIdempotencyKey('v2-invite-expiring'),
         recipientIdentitySubject: 'synthetic-expiring',
         recipientLabel: 'Expiring',
+        tokenHash: 'c'.repeat(64),
         expiresAt: parseIsoDateTime('2026-01-10T00:01:00.000Z'),
       }),
     );
@@ -979,7 +1022,7 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
         {
           invitationId: expiring.id,
           idempotencyKey: parseIdempotencyKey('v2-claim-expired'),
-          tokenHash: 'a'.repeat(64),
+          tokenHash: 'c'.repeat(64),
           memberId: parseMemberId('member-expired'),
           displayName: 'Expired',
         },
@@ -994,6 +1037,43 @@ describe('SheetsFamilyQuestRepositoryV2 mutations', () => {
       assertValidInvitation(decodeInvitationRowV2(createdRow)).status,
     ).toBe('revoked');
     expect(assertValidMember(claimed.member).identityProvider).toBe('github');
+  });
+
+  it('rejects duplicate invitation state before persisting rows or journal entries', async () => {
+    const { repository, transport } = await setup();
+    const created = await repository.createInvitation(
+      SYNTHETIC_PREVIEW_ACTOR,
+      createInvitationInput(),
+    );
+    const invitationCount = transport.readSheet('Invitations').length;
+    const journalCount = transport.readSheet('MutationJournal').length;
+    await expect(
+      repository.createInvitation(
+        SYNTHETIC_PREVIEW_ACTOR,
+        createInvitationInput({
+          idempotencyKey: parseIdempotencyKey('v2-duplicate-recipient'),
+          tokenHash: 'e'.repeat(64),
+        }),
+      ),
+    ).rejects.toThrow(/recipient identities must be unique/);
+    await expect(
+      repository.createInvitation(
+        SYNTHETIC_PREVIEW_ACTOR,
+        createInvitationInput({
+          idempotencyKey: parseIdempotencyKey('v2-duplicate-token'),
+          recipientIdentitySubject: 'synthetic-duplicate-other',
+        }),
+      ),
+    ).rejects.toThrow(/token hashes must be unique/);
+    expect(transport.readSheet('Invitations')).toHaveLength(invitationCount);
+    expect(transport.readSheet('MutationJournal')).toHaveLength(journalCount);
+    await expect(
+      repository.listInvitations(SYNTHETIC_PREVIEW_ACTOR),
+    ).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: created.id, status: 'pending' }),
+      ]),
+    );
   });
 
   it('keeps v1 schema writes compatible while v2 activation remains explicit', async () => {

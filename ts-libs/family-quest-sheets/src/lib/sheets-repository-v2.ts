@@ -450,6 +450,7 @@ function buildPlannedWritesV2(
 
 function toAssetMetadata(record: AssetRecordV2): AssetMetadata | null {
   if (
+    !record.enabled ||
     record.ownerMemberId === undefined ||
     record.kind === undefined ||
     record.mediaType === undefined ||
@@ -526,6 +527,15 @@ export class SheetsFamilyQuestRepositoryV2
       throw new DomainValidationError(
         'Family Quest repository environment does not match the transport.',
         { field: 'repository.environment' },
+      );
+    }
+    const transportSpreadsheetId = (
+      options.transport as { readonly spreadsheetId?: unknown }
+    ).spreadsheetId;
+    if (transportSpreadsheetId !== options.spreadsheetId) {
+      throw new DomainValidationError(
+        'Family Quest repository spreadsheet does not match the transport.',
+        { field: 'repository.spreadsheetId' },
       );
     }
     this.transport = options.transport;
@@ -681,6 +691,29 @@ export class SheetsFamilyQuestRepositoryV2
         operation: 'createInvitation',
         fingerprint,
         createResult: () => {
+          if (
+            invitations.some((invitation) => invitation.tokenHash === tokenHash)
+          ) {
+            fail(
+              'Invitation token hashes must be unique.',
+              'Invitations.tokenHash',
+            );
+          }
+          if (
+            invitations.some(
+              (invitation) =>
+                invitation.status === 'pending' &&
+                invitation.recipientIdentityProvider ===
+                  recipientIdentityProvider &&
+                invitation.recipientIdentitySubject ===
+                  recipientIdentitySubject,
+            )
+          ) {
+            fail(
+              'Pending invitation recipient identities must be unique.',
+              'Invitations.recipientIdentitySubject',
+            );
+          }
           const issuedAt = this.clock.now();
           const invitation = assertValidInvitation({
             id: parseInvitationId(
