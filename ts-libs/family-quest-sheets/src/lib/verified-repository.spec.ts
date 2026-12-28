@@ -1,0 +1,175 @@
+import {
+  AuthorizationError,
+  createDeterministicClock,
+  parseIdempotencyKey,
+  parseIsoDateTime,
+  parseMemberId,
+  parseQuestId,
+  SYNTHETIC_PREVIEW_ACTOR,
+  SyntheticFamilyQuestRepository,
+  type AuthenticatedActor,
+  type FamilyQuestRepository,
+} from '@peterjokumsen/family-quest/domain';
+import {
+  FamilyQuestRuntimeConfigurationError,
+  type FamilyQuestRuntimeVerifier,
+  type VerifiedFamilyQuestRuntime,
+} from './runtime-verification';
+import {
+  FAMILY_QUEST_SHEET_HEADERS,
+  initializeFamilyQuestSchema,
+} from './schema';
+import { seedFamilyQuestSheets } from './seed';
+import { createInMemoryWriteSerializer } from './serializer';
+import { SheetsFamilyQuestRepository } from './sheets-repository';
+import { FakeGoogleSheetsTransport } from './transport';
+import {
+  createVerifiedFamilyQuestRepository,
+  VerifiedFamilyQuestRepository,
+} from './verified-repository';
+
+const spreadsheetId = 'verified-repository-sheet';
+const verifiedRuntime: VerifiedFamilyQuestRuntime = {
+  environment: 'staging',
+  schemaVersion: 2,
+  layoutName: 'family-quest',
+  schemaDigest:
+    '85d33707b60a60e8fd12d6be5f32458130141ecee0f6e2bb63a3ab81b0fcf351',
+  verifiedAt: parseIsoDateTime('2026-01-10T00:00:00.000Z'),
+};
+
+function stubVerifier(
+  overrides: {
+    readonly verify?: () => Promise<VerifiedFamilyQuestRuntime>;
+    readonly verifyAfterWrite?: () => Promise<VerifiedFamilyQuestRuntime>;
+    readonly invalidate?: () => void;
+  } = {},
+): FamilyQuestRuntimeVerifier {
+  return {
+    verify: overrides.verify ?? jest.fn(async () => verifiedRuntime),
+    verifyAfterWrite:
+      overrides.verifyAfterWrite ?? jest.fn(async () => verifiedRuntime),
+    invalidate: overrides.invalidate ?? jest.fn(),
+  };
+}
+
+describe('VerifiedFamilyQuestRepository runtime guard', () => {
+  it('verifies before reads and revalidates after writes without caching authorization', async () => {
+    const verify = jest.fn(async () => verifiedRuntime);
+    const verifyAfterWrite = jest.fn(async () => verifiedRuntime);
+    const repository = new SyntheticFamilyQuestRepository({
+      clock: createDeterministicClock(),
+    });
+    const wrapped = new VerifiedFamilyQuestRepository(
+      repository,
+      stubVerifier({ verify, verifyAfterWrite }),
+    );
+    const actor: AuthenticatedActor = SYNTHETIC_PREVIEW_ACTOR;
+    await wrapped.listQuests(actor);
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(verifyAfterWrite).not.toHaveBeenCalled();
+
+    const created = await wrapped.createInvitation(actor, {
+      idempotencyKey: parseIdempotencyKey('guard-invite-1'),
+      recipientLabel: 'Synthetic Recipient',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-guard',
+      role: 'member',
+      tokenHash: 'a'.repeat(64),
+      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z'),
+    });
+    expect(created.status).toBe('pending');
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(verifyAfterWrite).toHaveBeenCalledTimes(1);
+
+    const transition = await wrapped.transitionQuest(actor, {
+      questId: parseQuestId('quest-lantern-hollow'),
+      expectedRevision: 1,
+      idempotencyKey: parseIdempotencyKey('guard-transition-1'),
+      transition: { type: 'start' },
+    });
+    expect(transition.quest.status).toBe('in-progress');
+    expect(verifyAfterWrite).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed before touching the repository when verification is unavailable', async () => {
+    const repository = new SyntheticFamilyQuestRepository();
+    const listSpy = jest.spyOn(repository, 'listQuests');
+    const failingVerifier = stubVerifier({
+      verify: async () => {
+        throw new FamilyQuestRuntimeConfigurationError();
+      },
+    });
+    const wrapped = createVerifiedFamilyQuestRepository(
+      repository,
+      failingVerifier,
+    );
+    await expect(wrapped.listQuests(SYNTHETIC_PREVIEW_ACTOR)).rejects.toThrow(
+      FamilyQuestRuntimeConfigurationError,
+    );
+    expect(listSpy).not.toHaveBeenCalled();
+  });
+
+  it('uses fresh member authorization reads even while runtime schema cache is warm', async () => {
+    const transport = new FakeGoogleSheetsTransport(spreadsheetId);
+    const serializer = createInMemoryWriteSerializer();
+    const clock = createDeterministicClock();
+    const schemaOptions = { transport, spreadsheetId, serializer, clock };
+    await initializeFamilyQuestSchema(schemaOptions);
+    await seedFamilyQuestSheets(schemaOptions);
+    const sheetsRepository = new SheetsFamilyQuestRepository({
+      transport,
+      spreadsheetId,
+      serializer,
+      clock,
+    });
+    const verify = jest.fn(async () => verifiedRuntime);
+    const wrapped = new VerifiedFamilyQuestRepository(
+      sheetsRepository,
+      stubVerifier({ verify }),
+    );
+    const activeActor: AuthenticatedActor = {
+      memberId: parseMemberId('member-rowan'),
+    };
+    await expect(wrapped.listQuests(activeActor)).resolves.toHaveLength(3);
+    expect(verify).toHaveBeenCalledTimes(1);
+
+    const members = transport.readSheet('Members');
+    const memberRowIndex = members.findIndex(
+      (row) => row[0] === 'member-rowan',
+    );
+    expect(memberRowIndex).toBeGreaterThan(0);
+    const statusColumn = FAMILY_QUEST_SHEET_HEADERS.Members.indexOf('status');
+    (members[memberRowIndex] as string[])[statusColumn] = 'revoked';
+    transport.setSheetValues('Members', members);
+
+    await expect(wrapped.listQuests(activeActor)).rejects.toThrow(
+      AuthorizationError,
+    );
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('surfaces verification failures after writes without silently succeeding', async () => {
+    const repository: FamilyQuestRepository =
+      new SyntheticFamilyQuestRepository();
+    const wrapped = createVerifiedFamilyQuestRepository(
+      repository,
+      stubVerifier({
+        verifyAfterWrite: async () => {
+          throw new FamilyQuestRuntimeConfigurationError();
+        },
+      }),
+    );
+    await expect(
+      wrapped.createInvitation(SYNTHETIC_PREVIEW_ACTOR, {
+        idempotencyKey: parseIdempotencyKey('guard-invite-2'),
+        recipientLabel: 'Synthetic Recipient',
+        recipientIdentityProvider: 'github',
+        recipientIdentitySubject: 'synthetic-guard-2',
+        role: 'member',
+        tokenHash: 'b'.repeat(64),
+        expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z'),
+      }),
+    ).rejects.toThrow(FamilyQuestRuntimeConfigurationError);
+  });
+});
