@@ -630,7 +630,7 @@ function describeSchemaLayout(
   if (report.headerIssues.length > 0) {
     const sheets = [
       ...new Set(report.headerIssues.map((issue) => issue.sheet)),
-    ].sort();
+    ].sort((left, right) => left.localeCompare(right));
     details.push(`Header issues on: ${sheets.join(', ')}.`);
   }
   if (details.length === 0 && report.layout === 'target-v2') {
