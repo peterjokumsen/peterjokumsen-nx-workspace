@@ -57,43 +57,44 @@ const adminSage: AuthenticatedActor = {
 };
 
 function v1Tables(): Record<string, string[][]> {
-  return {
-    Meta: [
-      ['key', 'value'],
-      ['schemaVersion', '1'],
-      ['initializedAt', T0],
-    ],
-    Members: [
-      [...FAMILY_QUEST_SHEET_HEADERS.Members],
-      ...SYNTHETIC_MEMBERS.map((member) =>
-        encodeMemberRow({
-          member,
-          identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
-        }),
-      ),
-    ],
-    Characters: [
-      [...FAMILY_QUEST_SHEET_HEADERS.Characters],
-      ...SYNTHETIC_CHARACTERS.map((character) => encodeCharacterRow(character)),
-    ],
-    Quests: [
-      [...FAMILY_QUEST_SHEET_HEADERS.Quests],
-      ...SYNTHETIC_FAMILY_QUESTS.map((quest) => encodeQuestRow(quest)),
-    ],
-    QuestProgress: [[...FAMILY_QUEST_SHEET_HEADERS.QuestProgress]],
-    Revisions: [
-      [...FAMILY_QUEST_SHEET_HEADERS.Revisions],
-      ...SYNTHETIC_QUEST_REVISIONS.map((revision) =>
-        encodeQuestRevisionRow(revision),
-      ),
-    ],
-    Invitations: [
-      [...FAMILY_QUEST_SHEET_HEADERS.Invitations],
-      encodeInvitationRow(SYNTHETIC_INVITATIONS[0]),
-    ],
-    Assets: [[...FAMILY_QUEST_SHEET_HEADERS.Assets]],
-    Requests: [[...FAMILY_QUEST_SHEET_HEADERS.Requests]],
+  const tables: Record<string, string[][]> = {};
+  const headers = FAMILY_QUEST_SHEET_HEADERS as Record<
+    string,
+    readonly string[]
+  >;
+  const add = (name: string, rows: string[][]): void => {
+    tables[name] = [[...headers[name]], ...rows];
   };
+  add('Meta', [
+    ['schemaVersion', '1'],
+    ['initializedAt', T0],
+  ]);
+  add(
+    'Members',
+    SYNTHETIC_MEMBERS.map((member) =>
+      encodeMemberRow({
+        member,
+        identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
+      }),
+    ),
+  );
+  add(
+    'Characters',
+    SYNTHETIC_CHARACTERS.map((c) => encodeCharacterRow(c)),
+  );
+  add(
+    'Quests',
+    SYNTHETIC_FAMILY_QUESTS.map((q) => encodeQuestRow(q)),
+  );
+  add('QuestProgress', []);
+  add(
+    'Revisions',
+    SYNTHETIC_QUEST_REVISIONS.map((r) => encodeQuestRevisionRow(r)),
+  );
+  add('Invitations', [encodeInvitationRow(SYNTHETIC_INVITATIONS[0])]);
+  add('Assets', []);
+  add('Requests', []);
+  return tables;
 }
 
 function createInMemoryMigrationStores(): {
