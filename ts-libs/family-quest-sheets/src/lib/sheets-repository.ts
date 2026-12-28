@@ -1,5 +1,4 @@
 import {
-  AuthenticationError,
   AuthorizationError,
   DomainValidationError,
   IdempotencyConflictError,
@@ -7,7 +6,6 @@ import {
   applyQuestTransitionMutation,
   assertActiveMember,
   assertAdmin,
-  assertEnum,
   assertPositiveInteger,
   assertRecord,
   assertSha256Hex,
@@ -20,7 +18,6 @@ import {
   normalizeQuestTransitionRequest,
   parseIdempotencyKey,
   parseInvitationId,
-  parseIsoDateTime,
   parseMemberId,
   parseQuestId,
   type AssetMetadata,
@@ -41,6 +38,10 @@ import {
   type TransitionQuestInput,
   type VerifiedIdentity,
 } from '@peterjokumsen/family-quest/domain';
+import {
+  assertClaimableInvitation,
+  validateCreateInvitationInput,
+} from './repository-validation';
 import {
   decodeAssetRow,
   decodeCharacterRow,
@@ -337,36 +338,14 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
     input: CreateInvitationInput,
   ): Promise<Invitation> {
     return this.runSerialized(async () => {
-      const recipientLabel = assertText(
-        input.recipientLabel,
-        'invitation.recipientLabel',
-        1,
-        80,
-      );
-      const recipientIdentityProvider = assertEnum(
-        input.recipientIdentityProvider,
-        ['github', 'microsoft-entra'] as const,
-        'invitation.recipientIdentityProvider',
-      );
-      const recipientIdentitySubject = assertText(
-        input.recipientIdentitySubject,
-        'invitation.recipientIdentitySubject',
-        1,
-        160,
-      );
-      const role = assertEnum(
-        input.role,
-        ['member', 'admin'] as const,
-        'invitation.role',
-      );
-      const tokenHash = assertSha256Hex(
-        input.tokenHash,
-        'invitation.tokenHash',
-      );
-      const expiresAt = parseIsoDateTime(
-        input.expiresAt,
-        'invitation.expiresAt',
-      );
+      const {
+        recipientLabel,
+        recipientIdentityProvider,
+        recipientIdentitySubject,
+        role,
+        tokenHash,
+        expiresAt,
+      } = validateCreateInvitationInput(input);
       await this.recoverAllPendingRequests();
       const { tables, member, invitations, requests } =
         await this.loadAdminInvitationContext(actor);
@@ -511,31 +490,13 @@ export class SheetsFamilyQuestRepository implements FamilyQuestRepository {
         ),
         createResult: () => {
           const existing = this.findInvitation(invitations, invitationId);
-          if (existing.status === 'revoked') {
-            throw new AuthorizationError('Invitation has been revoked.');
-          }
-          if (existing.status === 'accepted') {
-            throw new AuthorizationError(
-              'Invitation has already been accepted.',
-            );
-          }
-          if (
-            existing.recipientIdentityProvider !== validatedIdentity.provider ||
-            existing.recipientIdentitySubject !== validatedIdentity.subject
-          ) {
-            throw new AuthorizationError(
-              'Invitation is bound to a different recipient.',
-            );
-          }
-          if (existing.tokenHash !== tokenHash) {
-            throw new AuthenticationError('Invitation token is invalid.');
-          }
           const acceptedAt = this.clock.now();
-          if (Date.parse(existing.expiresAt) <= Date.parse(acceptedAt)) {
-            throw new AuthenticationError(
-              'Invitation token is invalid or expired.',
-            );
-          }
+          assertClaimableInvitation(
+            existing,
+            validatedIdentity,
+            tokenHash,
+            acceptedAt,
+          );
           if (members.some((candidate) => candidate.id === memberId)) {
             throw new DomainValidationError('memberId already exists.', {
               field: 'memberId',
