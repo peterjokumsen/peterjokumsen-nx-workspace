@@ -44,9 +44,9 @@ const T0 = parseIsoDateTime('2026-01-10T00:00:00.000Z');
 
 function v1SourceTables(): Record<string, string[][]> {
   const durable: DurableRequestRecord = {
-    requestKey: '["member:member-robin","migration-key-1"]',
+    requestKey: '["member:member-robin","migration-0001"]',
     actorKey: 'member:member-robin',
-    idempotencyKey: 'migration-key-1',
+    idempotencyKey: 'migration-0001',
     operation: 'transitionQuest',
     fingerprint: '{"operation":"transitionQuest"}',
     status: 'completed',
@@ -238,7 +238,7 @@ describe('Family Quest offline v2 migration', () => {
     ]);
     expect(plan.tables.MutationJournal).toHaveLength(2);
     expect(plan.tables.MutationJournal[1]?.[0]).toBe(
-      '["member:member-robin","migration-key-1"]',
+      '["member:member-robin","migration-0001"]',
     );
     expect(plan.tables.MutationJournal[1]?.[4]).toBe(
       sha256Hex('{"operation":"transitionQuest"}'),

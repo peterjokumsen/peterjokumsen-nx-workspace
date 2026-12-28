@@ -125,7 +125,9 @@ function targetTablesChecksum(
 function backupChecksum(
   backup: Omit<FamilyQuestMigrationBackup, 'checksumSha256'>,
 ): string {
-  const names = Object.keys(backup.tables).sort();
+  const names = Object.keys(backup.tables).sort((left, right) =>
+    left.localeCompare(right),
+  );
   return createHash('sha256')
     .update(
       JSON.stringify({
@@ -316,65 +318,77 @@ interface BuiltPlan {
   readonly detection: FamilyQuestSchemaDetectionReport;
 }
 
+function collectSourceMetaValues(
+  layout: FamilyQuestMigrationSourceLayout,
+  sourceTables: Readonly<Record<string, string[][]>>,
+  issues: FamilyQuestMigrationIssue[],
+): Map<string, string> {
+  const values = new Map<string, string>();
+  if (layout !== 'repository-v1') {
+    return values;
+  }
+  const duplicate = new Set<string>();
+  for (const row of (sourceTables['Meta'] ?? []).slice(1)) {
+    const key = row[0] ?? '';
+    const value = row[1] ?? '';
+    if (key === '') {
+      continue;
+    }
+    if (values.has(key)) {
+      duplicate.add(key);
+    } else {
+      values.set(key, value);
+    }
+    if (key !== 'schemaVersion' && key !== 'initializedAt') {
+      issues.push({
+        tab: 'Meta',
+        rowNumber: null,
+        code: 'unexpected-meta-key',
+        field: key,
+      });
+    }
+  }
+  for (const key of duplicate) {
+    issues.push({
+      tab: 'Meta',
+      rowNumber: null,
+      code: 'duplicate-meta-key',
+      field: key,
+    });
+  }
+  return values;
+}
+
+function resolveInitializedAt(
+  values: ReadonlyMap<string, string>,
+  clock: Clock,
+  issues: FamilyQuestMigrationIssue[],
+): string {
+  const sourceInitializedAt = values.get('initializedAt');
+  if (sourceInitializedAt === undefined) {
+    return clock.now();
+  }
+  try {
+    return parseIsoDateTime(sourceInitializedAt, 'Meta.initializedAt');
+  } catch {
+    issues.push({
+      tab: 'Meta',
+      rowNumber: null,
+      code: 'invalid-meta-initializedAt',
+      field: 'Meta.initializedAt',
+    });
+    return clock.now();
+  }
+}
+
 function buildMetaRows(
   layout: FamilyQuestMigrationSourceLayout,
   sourceTables: Readonly<Record<string, string[][]>>,
   clock: Clock,
   issues: FamilyQuestMigrationIssue[],
 ): string[][] {
-  const values = new Map<string, string>();
-  if (layout === 'repository-v1') {
-    const metaRows = sourceTables['Meta'] ?? [];
-    const duplicate = new Set<string>();
-    for (const row of metaRows.slice(1)) {
-      const key = row[0] ?? '';
-      const value = row[1] ?? '';
-      if (key === '') {
-        continue;
-      }
-      if (values.has(key)) {
-        duplicate.add(key);
-      } else {
-        values.set(key, value);
-      }
-      if (key !== 'schemaVersion' && key !== 'initializedAt') {
-        issues.push({
-          tab: 'Meta',
-          rowNumber: null,
-          code: 'unexpected-meta-key',
-          field: key,
-        });
-      }
-    }
-    for (const key of duplicate) {
-      issues.push({
-        tab: 'Meta',
-        rowNumber: null,
-        code: 'duplicate-meta-key',
-        field: key,
-      });
-    }
-  }
-  let initializedAt: string;
-  const sourceInitializedAt = values.get('initializedAt');
-  if (sourceInitializedAt === undefined) {
-    initializedAt = clock.now();
-  } else {
-    try {
-      initializedAt = parseIsoDateTime(
-        sourceInitializedAt,
-        'Meta.initializedAt',
-      );
-    } catch {
-      issues.push({
-        tab: 'Meta',
-        rowNumber: null,
-        code: 'invalid-meta-initializedAt',
-        field: 'Meta.initializedAt',
-      });
-      initializedAt = clock.now();
-    }
-  }
+  const values = collectSourceMetaValues(layout, sourceTables, issues);
+  const initializedAt = resolveInitializedAt(values, clock, issues);
   return [
     ['key', 'value'],
     ['schemaVersion', '2'],
@@ -382,6 +396,379 @@ function buildMetaRows(
     ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
     ['initializedAt', initializedAt],
   ];
+}
+
+type AddMappedRow = (
+  tab: FamilyQuestV2SheetName,
+  mapped: string[],
+  rowNumber: number,
+) => void;
+
+const V1_QUEST_PROGRESS_FIELDS: Readonly<Record<string, string>> = {
+  id: 'id',
+  questId: 'questId',
+  eventType: 'type',
+  actorId: 'actorMemberId',
+  occurredAt: 'occurredAt',
+  revision: 'revision',
+  note: 'note',
+};
+
+const V1_REVISION_FIELDS: Readonly<Record<string, string>> = {
+  id: 'id',
+  entityId: 'questId',
+  actorId: 'actorMemberId',
+  occurredAt: 'recordedAt',
+  operation: 'action',
+  newVersion: 'revision',
+  schemaVersion: 'schemaVersion',
+};
+
+const V1_INVITATION_FIELDS: Readonly<Record<string, string>> = {
+  id: 'id',
+  recipientReference: 'recipientLabel',
+  tokenHash: 'tokenHash',
+  intendedRole: 'role',
+  expiresAt: 'expiresAt',
+  status: 'status',
+  issuerId: 'issuedByMemberId',
+  claimedBy: 'acceptedByMemberId',
+  createdAt: 'issuedAt',
+  recipientIdentityProvider: 'recipientIdentityProvider',
+  recipientIdentitySubject: 'recipientIdentitySubject',
+  revokedAt: 'revokedAt',
+};
+
+const V1_ASSET_FIELDS: Readonly<Record<string, string>> = {
+  id: 'id',
+  driveFileId: 'storageKey',
+  sha256: 'checksumSha256',
+  ownerMemberId: 'ownerMemberId',
+  kind: 'kind',
+  mediaType: 'mediaType',
+  byteSize: 'byteSize',
+  storageProvider: 'storageProvider',
+  visibility: 'visibility',
+  createdAt: 'createdAt',
+};
+
+const V1_JOURNAL_FIELDS: Readonly<Record<string, string>> = {
+  requestKey: 'requestKey',
+  actorKey: 'actorKey',
+  idempotencyKey: 'idempotencyKey',
+  operation: 'operation',
+  status: 'status',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+};
+
+function mapV1QuestProgressRow(
+  headers: readonly string[],
+  row: readonly string[],
+): string[] {
+  const get = getterFor(headers, row);
+  return FAMILY_QUEST_V2_SHEET_HEADERS.QuestProgress.map((header) => {
+    const source = V1_QUEST_PROGRESS_FIELDS[header];
+    return source === undefined ? '' : get(source);
+  });
+}
+
+function mapV1RevisionRow(
+  headers: readonly string[],
+  row: readonly string[],
+): string[] {
+  const get = getterFor(headers, row);
+  return FAMILY_QUEST_V2_SHEET_HEADERS.Revisions.map((header) => {
+    if (header === 'entityType') {
+      return 'quest';
+    }
+    if (header === 'snapshot') {
+      return normalizeJsonCell(get('snapshot'));
+    }
+    const source = V1_REVISION_FIELDS[header];
+    return source === undefined ? '' : get(source);
+  });
+}
+
+function mapV1InvitationRow(
+  headers: readonly string[],
+  row: readonly string[],
+): string[] {
+  const get = getterFor(headers, row);
+  return FAMILY_QUEST_V2_SHEET_HEADERS.Invitations.map((header) => {
+    const source = V1_INVITATION_FIELDS[header];
+    return source === undefined ? '' : get(source);
+  });
+}
+
+function mapV1AssetRow(
+  headers: readonly string[],
+  row: readonly string[],
+): string[] {
+  const get = getterFor(headers, row);
+  const questId = get('questId');
+  return FAMILY_QUEST_V2_SHEET_HEADERS.Assets.map((header) => {
+    if (header === 'entityType') {
+      return questId === '' ? '' : 'quest';
+    }
+    if (header === 'entityId') {
+      return questId;
+    }
+    const source = V1_ASSET_FIELDS[header];
+    return source === undefined ? '' : get(source);
+  });
+}
+
+function mapV1JournalRow(
+  headers: readonly string[],
+  row: readonly string[],
+  rowNumber: number,
+  notices: FamilyQuestMigrationNotice[],
+): string[] {
+  const get = getterFor(headers, row);
+  const rawFingerprint = get('fingerprint');
+  let fingerprint = rawFingerprint;
+  if (!/^[a-fA-F0-9]{64}$/.test(rawFingerprint)) {
+    fingerprint = sha256Hex(rawFingerprint);
+    notices.push({
+      tab: 'MutationJournal',
+      rowNumber,
+      code: 'hashed-legacy-fingerprint',
+      field: 'fingerprint',
+    });
+  }
+  return FAMILY_QUEST_V2_SHEET_HEADERS.MutationJournal.map((header) => {
+    if (header === 'fingerprint') {
+      return fingerprint;
+    }
+    if (header === 'result') {
+      return normalizeJsonCell(get('result'));
+    }
+    const source = V1_JOURNAL_FIELDS[header];
+    return source === undefined ? '' : get(source);
+  });
+}
+
+function addMappedRows(
+  targetTab: FamilyQuestV2SheetName,
+  sourceTab: string,
+  source: {
+    readonly rows: Record<string, SourceRowEntry[]>;
+  },
+  sourceHeaders: Readonly<Record<string, readonly string[]>>,
+  addRow: AddMappedRow,
+  mapRow: (
+    headers: readonly string[],
+    row: readonly string[],
+    rowNumber: number,
+  ) => string[],
+): void {
+  const headers = sourceHeaders[sourceTab] ?? [];
+  for (const entry of source.rows[sourceTab] ?? []) {
+    addRow(
+      targetTab,
+      mapRow(headers, entry.row, entry.rowNumber),
+      entry.rowNumber,
+    );
+  }
+}
+
+function addLegacyRows(
+  source: { readonly rows: Record<string, SourceRowEntry[]> },
+  sourceHeaders: Readonly<Record<string, readonly string[]>>,
+  addRow: AddMappedRow,
+): void {
+  for (const [sourceTab, headers] of Object.entries(sourceHeaders)) {
+    if (
+      !(FAMILY_QUEST_V2_SHEET_NAMES as readonly string[]).includes(sourceTab)
+    ) {
+      continue;
+    }
+    const targetTab = sourceTab as FamilyQuestV2SheetName;
+    addMappedRows(
+      targetTab,
+      sourceTab,
+      source,
+      sourceHeaders,
+      addRow,
+      (rowHeaders, row) =>
+        mapByHeader(rowHeaders, FAMILY_QUEST_V2_SHEET_HEADERS[targetTab], row),
+    );
+    void headers;
+  }
+}
+
+function addV1Rows(
+  source: { readonly rows: Record<string, SourceRowEntry[]> },
+  sourceHeaders: Readonly<Record<string, readonly string[]>>,
+  addRow: AddMappedRow,
+  notices: FamilyQuestMigrationNotice[],
+): void {
+  const mapGeneric = (
+    targetTab: FamilyQuestV2SheetName,
+    sourceTab: string,
+    transform?: (mapped: string[], rowNumber: number) => string[],
+  ): void => {
+    addMappedRows(
+      targetTab,
+      sourceTab,
+      source,
+      sourceHeaders,
+      addRow,
+      (headers, row, rowNumber) => {
+        const base = mapByHeader(
+          headers,
+          FAMILY_QUEST_V2_SHEET_HEADERS[targetTab],
+          row,
+        );
+        return transform === undefined ? base : transform(base, rowNumber);
+      },
+    );
+  };
+  mapGeneric('Members', 'Members');
+  mapGeneric('Characters', 'Characters', (row, rowNumber) =>
+    setDefaultRevision(
+      row,
+      FAMILY_QUEST_V2_SHEET_HEADERS.Characters,
+      rowNumber,
+      'Characters',
+      notices,
+    ),
+  );
+  mapGeneric('Quests', 'Quests', (row) =>
+    normalizeJsonColumns(row, FAMILY_QUEST_V2_SHEET_HEADERS.Quests, [
+      'completion',
+      'completionHistory',
+      'dispute',
+      'disputeResolution',
+    ]),
+  );
+  addMappedRows(
+    'QuestProgress',
+    'QuestProgress',
+    source,
+    sourceHeaders,
+    addRow,
+    mapV1QuestProgressRow,
+  );
+  addMappedRows(
+    'Revisions',
+    'Revisions',
+    source,
+    sourceHeaders,
+    addRow,
+    mapV1RevisionRow,
+  );
+  addMappedRows(
+    'Invitations',
+    'Invitations',
+    source,
+    sourceHeaders,
+    addRow,
+    mapV1InvitationRow,
+  );
+  addMappedRows(
+    'Assets',
+    'Assets',
+    source,
+    sourceHeaders,
+    addRow,
+    mapV1AssetRow,
+  );
+  addMappedRows(
+    'MutationJournal',
+    'Requests',
+    source,
+    sourceHeaders,
+    addRow,
+    (headers, row, rowNumber) =>
+      mapV1JournalRow(headers, row, rowNumber, notices),
+  );
+  if ((source.rows['Requests'] ?? []).length > 0) {
+    notices.push({
+      tab: 'Requests',
+      rowNumber: null,
+      code: 'mapped-to-mutation-journal',
+    });
+  }
+}
+
+function appendDetectionIssues(
+  detection: FamilyQuestSchemaDetectionReport,
+  issues: FamilyQuestMigrationIssue[],
+): void {
+  for (const tab of detection.tabs.unexpected) {
+    issues.push({ tab, rowNumber: null, code: 'unexpected-sheet' });
+  }
+  for (const headerIssue of detection.headerIssues) {
+    issues.push({
+      tab: headerIssue.sheet,
+      rowNumber: null,
+      code: `header-${headerIssue.kind}`,
+    });
+  }
+}
+
+function errorField(error: unknown): string | undefined {
+  if (
+    error instanceof DomainValidationError &&
+    typeof error.details?.['field'] === 'string'
+  ) {
+    return error.details['field'];
+  }
+  return undefined;
+}
+
+function validatePlanMeta(
+  targetTables: Record<FamilyQuestV2SheetName, string[][]>,
+  issues: FamilyQuestMigrationIssue[],
+): void {
+  try {
+    validateFamilyQuestV2Table('Meta', targetTables.Meta);
+  } catch (error) {
+    const field = errorField(error);
+    issues.push({
+      tab: 'Meta',
+      rowNumber: null,
+      code: 'invalid-meta',
+      ...(field === undefined ? {} : { field }),
+    });
+  }
+}
+
+function validatePlanTables(
+  targetTables: Record<FamilyQuestV2SheetName, string[][]>,
+  issues: FamilyQuestMigrationIssue[],
+): void {
+  if (issues.length > 0) {
+    return;
+  }
+  try {
+    validateFamilyQuestV2Tables(targetTables);
+  } catch (error) {
+    const field = errorField(error);
+    issues.push({
+      tab: field?.split('.')[0] ?? 'schema',
+      rowNumber: null,
+      code: 'validation-failure',
+      ...(field === undefined ? {} : { field }),
+    });
+  }
+}
+
+function createRowAdder(
+  targetTables: Record<FamilyQuestV2SheetName, string[][]>,
+  issues: FamilyQuestMigrationIssue[],
+): AddMappedRow {
+  return (tab, mapped, rowNumber) => {
+    const expectedWidth = FAMILY_QUEST_V2_SHEET_HEADERS[tab].length;
+    const normalized = [
+      ...mapped.slice(0, expectedWidth),
+      ...new Array<string>(Math.max(0, expectedWidth - mapped.length)).fill(''),
+    ];
+    targetTables[tab].push(normalized);
+    validateMappedRow(tab, normalized, rowNumber, issues);
+  };
 }
 
 async function buildMigrationPlan(
@@ -404,16 +791,7 @@ async function buildMigrationPlan(
   const layout: FamilyQuestMigrationSourceLayout = detection.layout;
   const issues: FamilyQuestMigrationIssue[] = [];
   const notices: FamilyQuestMigrationNotice[] = [];
-  for (const tab of detection.tabs.unexpected) {
-    issues.push({ tab, rowNumber: null, code: 'unexpected-sheet' });
-  }
-  for (const headerIssue of detection.headerIssues) {
-    issues.push({
-      tab: headerIssue.sheet,
-      rowNumber: null,
-      code: `header-${headerIssue.kind}`,
-    });
-  }
+  appendDetectionIssues(detection, issues);
   const rawTables = await readRawTables(
     options.transport,
     options.spreadsheetId,
@@ -422,290 +800,15 @@ async function buildMigrationPlan(
   const source = normalizeSourceTables(layout, rawTables, issues);
   const targetTables = targetTablesWithHeaders();
   const sourceHeaders = sourceLayoutHeaders(layout);
-
-  const addRow = (
-    tab: FamilyQuestV2SheetName,
-    mapped: string[],
-    rowNumber: number,
-  ): void => {
-    const expectedWidth = FAMILY_QUEST_V2_SHEET_HEADERS[tab].length;
-    const normalized = [
-      ...mapped.slice(0, expectedWidth),
-      ...new Array<string>(Math.max(0, expectedWidth - mapped.length)).fill(''),
-    ];
-    targetTables[tab].push(normalized);
-    validateMappedRow(tab, normalized, rowNumber, issues);
-  };
-
+  const addRow = createRowAdder(targetTables, issues);
   if (layout === 'legacy-live-17-tab') {
-    for (const [sourceTab, headers] of Object.entries(sourceHeaders)) {
-      if (
-        !(FAMILY_QUEST_V2_SHEET_NAMES as readonly string[]).includes(sourceTab)
-      ) {
-        continue;
-      }
-      const targetTab = sourceTab as FamilyQuestV2SheetName;
-      for (const entry of source.rows[sourceTab] ?? []) {
-        const mapped = mapByHeader(
-          headers,
-          FAMILY_QUEST_V2_SHEET_HEADERS[targetTab],
-          entry.row,
-        );
-        addRow(targetTab, mapped, entry.rowNumber);
-      }
-    }
+    addLegacyRows(source, sourceHeaders, addRow);
   } else {
-    const mapGeneric = (
-      targetTab: FamilyQuestV2SheetName,
-      sourceTab: string,
-      transform?: (mapped: string[], rowNumber: number) => string[],
-    ): void => {
-      const headers = sourceHeaders[sourceTab] ?? [];
-      for (const entry of source.rows[sourceTab] ?? []) {
-        const base = mapByHeader(
-          headers,
-          FAMILY_QUEST_V2_SHEET_HEADERS[targetTab],
-          entry.row,
-        );
-        addRow(
-          targetTab,
-          transform === undefined ? base : transform(base, entry.rowNumber),
-          entry.rowNumber,
-        );
-      }
-    };
-
-    mapGeneric('Members', 'Members');
-    mapGeneric('Characters', 'Characters', (row, rowNumber) =>
-      setDefaultRevision(
-        row,
-        FAMILY_QUEST_V2_SHEET_HEADERS.Characters,
-        rowNumber,
-        'Characters',
-        notices,
-      ),
-    );
-    mapGeneric('Quests', 'Quests', (row) =>
-      normalizeJsonColumns(row, FAMILY_QUEST_V2_SHEET_HEADERS.Quests, [
-        'completion',
-        'completionHistory',
-        'dispute',
-        'disputeResolution',
-      ]),
-    );
-
-    for (const entry of source.rows['QuestProgress'] ?? []) {
-      const get = getterFor(sourceHeaders['QuestProgress'] ?? [], entry.row);
-      const mapped = FAMILY_QUEST_V2_SHEET_HEADERS.QuestProgress.map(
-        (header) => {
-          switch (header) {
-            case 'id':
-              return get('id');
-            case 'questId':
-              return get('questId');
-            case 'eventType':
-              return get('type');
-            case 'actorId':
-              return get('actorMemberId');
-            case 'occurredAt':
-              return get('occurredAt');
-            case 'revision':
-              return get('revision');
-            case 'note':
-              return get('note');
-            default:
-              return '';
-          }
-        },
-      );
-      addRow('QuestProgress', mapped, entry.rowNumber);
-    }
-
-    for (const entry of source.rows['Revisions'] ?? []) {
-      const get = getterFor(sourceHeaders['Revisions'] ?? [], entry.row);
-      const mapped = FAMILY_QUEST_V2_SHEET_HEADERS.Revisions.map((header) => {
-        switch (header) {
-          case 'id':
-            return get('id');
-          case 'entityType':
-            return 'quest';
-          case 'entityId':
-            return get('questId');
-          case 'actorId':
-            return get('actorMemberId');
-          case 'occurredAt':
-            return get('recordedAt');
-          case 'operation':
-            return get('action');
-          case 'newVersion':
-            return get('revision');
-          case 'schemaVersion':
-            return get('schemaVersion');
-          case 'snapshot':
-            return normalizeJsonCell(get('snapshot'));
-          default:
-            return '';
-        }
-      });
-      addRow('Revisions', mapped, entry.rowNumber);
-    }
-
-    for (const entry of source.rows['Invitations'] ?? []) {
-      const get = getterFor(sourceHeaders['Invitations'] ?? [], entry.row);
-      const mapped = FAMILY_QUEST_V2_SHEET_HEADERS.Invitations.map((header) => {
-        switch (header) {
-          case 'id':
-            return get('id');
-          case 'recipientReference':
-            return get('recipientLabel');
-          case 'tokenHash':
-            return get('tokenHash');
-          case 'intendedRole':
-            return get('role');
-          case 'expiresAt':
-            return get('expiresAt');
-          case 'status':
-            return get('status');
-          case 'issuerId':
-            return get('issuedByMemberId');
-          case 'claimedBy':
-            return get('acceptedByMemberId');
-          case 'createdAt':
-            return get('issuedAt');
-          case 'recipientIdentityProvider':
-            return get('recipientIdentityProvider');
-          case 'recipientIdentitySubject':
-            return get('recipientIdentitySubject');
-          case 'revokedAt':
-            return get('revokedAt');
-          default:
-            return '';
-        }
-      });
-      addRow('Invitations', mapped, entry.rowNumber);
-    }
-
-    for (const entry of source.rows['Assets'] ?? []) {
-      const get = getterFor(sourceHeaders['Assets'] ?? [], entry.row);
-      const questId = get('questId');
-      const mapped = FAMILY_QUEST_V2_SHEET_HEADERS.Assets.map((header) => {
-        switch (header) {
-          case 'id':
-            return get('id');
-          case 'entityType':
-            return questId === '' ? '' : 'quest';
-          case 'entityId':
-            return questId;
-          case 'driveFileId':
-            return get('storageKey');
-          case 'sha256':
-            return get('checksumSha256');
-          case 'ownerMemberId':
-            return get('ownerMemberId');
-          case 'kind':
-            return get('kind');
-          case 'mediaType':
-            return get('mediaType');
-          case 'byteSize':
-            return get('byteSize');
-          case 'storageProvider':
-            return get('storageProvider');
-          case 'visibility':
-            return get('visibility');
-          case 'createdAt':
-            return get('createdAt');
-          default:
-            return '';
-        }
-      });
-      addRow('Assets', mapped, entry.rowNumber);
-    }
-
-    for (const entry of source.rows['Requests'] ?? []) {
-      const get = getterFor(sourceHeaders['Requests'] ?? [], entry.row);
-      const rawFingerprint = get('fingerprint');
-      let fingerprint = rawFingerprint;
-      if (!/^[a-fA-F0-9]{64}$/.test(rawFingerprint)) {
-        fingerprint = sha256Hex(rawFingerprint);
-        notices.push({
-          tab: 'MutationJournal',
-          rowNumber: entry.rowNumber,
-          code: 'hashed-legacy-fingerprint',
-          field: 'fingerprint',
-        });
-      }
-      const mapped = FAMILY_QUEST_V2_SHEET_HEADERS.MutationJournal.map(
-        (header) => {
-          switch (header) {
-            case 'requestKey':
-              return get('requestKey');
-            case 'actorKey':
-              return get('actorKey');
-            case 'idempotencyKey':
-              return get('idempotencyKey');
-            case 'operation':
-              return get('operation');
-            case 'fingerprint':
-              return fingerprint;
-            case 'status':
-              return get('status');
-            case 'createdAt':
-              return get('createdAt');
-            case 'updatedAt':
-              return get('updatedAt');
-            case 'result':
-              return normalizeJsonCell(get('result'));
-            default:
-              return '';
-          }
-        },
-      );
-      addRow('MutationJournal', mapped, entry.rowNumber);
-    }
-    if ((source.rows['Requests'] ?? []).length > 0) {
-      notices.push({
-        tab: 'Requests',
-        rowNumber: null,
-        code: 'mapped-to-mutation-journal',
-      });
-    }
+    addV1Rows(source, sourceHeaders, addRow, notices);
   }
-
   targetTables.Meta = buildMetaRows(layout, source.tables, clock, issues);
-  try {
-    validateFamilyQuestV2Table('Meta', targetTables.Meta);
-  } catch (error) {
-    const field =
-      error instanceof DomainValidationError &&
-      typeof error.details?.['field'] === 'string'
-        ? error.details['field']
-        : undefined;
-    issues.push({
-      tab: 'Meta',
-      rowNumber: null,
-      code: 'invalid-meta',
-      ...(field === undefined ? {} : { field }),
-    });
-  }
-
-  if (issues.length === 0) {
-    try {
-      validateFamilyQuestV2Tables(targetTables);
-    } catch (error) {
-      const field =
-        error instanceof DomainValidationError &&
-        typeof error.details?.['field'] === 'string'
-          ? error.details['field']
-          : undefined;
-      issues.push({
-        tab: field?.split('.')[0] ?? 'schema',
-        rowNumber: null,
-        code: 'validation-failure',
-        ...(field === undefined ? {} : { field }),
-      });
-    }
-  }
-
+  validatePlanMeta(targetTables, issues);
+  validatePlanTables(targetTables, issues);
   return {
     plan: {
       sourceLayout: layout,
@@ -1011,8 +1114,9 @@ export async function migrateFamilyQuestToV2(
       const existingTitles = metadata.sheets.map(
         (sheet) => sheet.properties.title,
       );
+      const existingTitleSet = new Set(existingTitles);
       const missingTabs = FAMILY_QUEST_V2_SHEET_NAMES.filter(
-        (name) => !existingTitles.includes(name),
+        (name) => !existingTitleSet.has(name),
       );
       if (missingTabs.length > 0) {
         await options.transport.batchUpdateSpreadsheet(
@@ -1023,7 +1127,7 @@ export async function migrateFamilyQuestToV2(
         );
       }
       const existingTargetNames = FAMILY_QUEST_V2_SHEET_NAMES.filter((name) =>
-        existingTitles.includes(name),
+        existingTitleSet.has(name),
       );
       const currentRaw = await readRawTables(
         options.transport,
