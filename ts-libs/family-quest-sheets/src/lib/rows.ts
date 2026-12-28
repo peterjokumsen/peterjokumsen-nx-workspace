@@ -57,6 +57,7 @@ import {
   type FamilyQuestSheetName,
   type FamilyQuestV2SheetName,
 } from './schema';
+import type { SheetCellValue } from './transport';
 
 export function encodeEntityTable(
   name: FamilyQuestSheetName,
@@ -84,8 +85,8 @@ const V2_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 function normalizeV2Row(
   sheet: FamilyQuestV2SheetName,
-  row: readonly string[],
-): string[] {
+  row: readonly SheetCellValue[],
+): SheetCellValue[] {
   const width = FAMILY_QUEST_V2_SHEET_HEADERS[sheet].length;
   if (row.length > width) {
     throw new DomainValidationError(
@@ -94,14 +95,18 @@ function normalizeV2Row(
     );
   }
   for (const cell of row) {
-    if (typeof cell !== 'string') {
+    if (
+      typeof cell !== 'string' &&
+      typeof cell !== 'boolean' &&
+      !(typeof cell === 'number' && Number.isFinite(cell))
+    ) {
       throw new DomainValidationError(
-        `Family Quest v2 sheet ${sheet} cells must be strings.`,
+        `Family Quest v2 sheet ${sheet} cells must be strings, finite numbers, or booleans.`,
         { field: `${sheet}.row` },
       );
     }
   }
-  return [...row, ...new Array<string>(width - row.length).fill('')];
+  return [...row, ...new Array<SheetCellValue>(width - row.length).fill('')];
 }
 
 export function parseV2Id<T extends string>(
@@ -129,7 +134,7 @@ export function parseV2Id<T extends string>(
 }
 
 export function parseV2OptionalId<T extends string>(
-  value: string,
+  value: unknown,
   prefix: string,
   field: string,
 ): T | undefined {
@@ -145,33 +150,46 @@ export function parseV2RequiredText(
 }
 
 export function parseV2OptionalText(
-  value: string,
+  value: unknown,
   field: string,
   maxLength = MAX_SHEET_TEXT_LENGTH,
 ): string | undefined {
   return value === '' ? undefined : assertText(value, field, 1, maxLength);
 }
 
-export function parseV2Boolean(value: string, field: string): boolean {
+export function parseV2Boolean(value: unknown, field: string): boolean {
+  if (typeof value === 'boolean') {
+    return value;
+  }
   if (value === 'true') {
     return true;
   }
   if (value === 'false') {
     return false;
   }
-  throw new DomainValidationError(`${field} must be 'true' or 'false'.`, {
-    field,
-  });
+  throw new DomainValidationError(
+    `${field} must be a boolean or canonical 'true'/'false' string.`,
+    { field },
+  );
 }
 
 export function parseV2Integer(
-  value: string,
+  value: unknown,
   field: string,
   minimum: number,
 ): number {
-  if (!/^(?:0|[1-9]\d*)$/.test(value)) {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < minimum) {
+      throw new DomainValidationError(
+        `${field} must be a safe integer >= ${minimum}.`,
+        { field },
+      );
+    }
+    return value;
+  }
+  if (typeof value !== 'string' || !/^(?:0|[1-9]\d*)$/.test(value)) {
     throw new DomainValidationError(
-      `${field} must be a canonical non-negative integer.`,
+      `${field} must be a canonical non-negative integer or safe integer.`,
       { field },
     );
   }
@@ -186,36 +204,41 @@ export function parseV2Integer(
 }
 
 export function parseV2OptionalInteger(
-  value: string,
+  value: unknown,
   field: string,
   minimum: number,
 ): number | undefined {
   return value === '' ? undefined : parseV2Integer(value, field, minimum);
 }
 
-export function parseV2Date(value: string, field: string): IsoDate {
+export function parseV2Date(value: unknown, field: string): IsoDate {
   return parseIsoDate(value, field);
 }
 
 export function parseV2OptionalDate(
-  value: string,
+  value: unknown,
   field: string,
 ): IsoDate | undefined {
   return value === '' ? undefined : parseIsoDate(value, field);
 }
 
-export function parseV2DateTime(value: string, field: string): IsoDateTime {
+export function parseV2DateTime(value: unknown, field: string): IsoDateTime {
   return parseIsoDateTime(value, field);
 }
 
 export function parseV2OptionalDateTime(
-  value: string,
+  value: unknown,
   field: string,
 ): IsoDateTime | undefined {
   return value === '' ? undefined : parseIsoDateTime(value, field);
 }
 
-export function parseV2Json(value: string, field: string): unknown {
+export function parseV2Json(value: unknown, field: string): unknown {
+  if (typeof value !== 'string') {
+    throw new DomainValidationError(`${field} must contain JSON text.`, {
+      field,
+    });
+  }
   if (value.length > MAX_SHEET_JSON_LENGTH) {
     throw new DomainValidationError(`${field} is too large.`, { field });
   }
@@ -229,7 +252,7 @@ export function parseV2Json(value: string, field: string): unknown {
 }
 
 export function parseV2JsonObjectOrNull(
-  value: string,
+  value: unknown,
   field: string,
 ): Record<string, unknown> | null {
   if (value === '') {
@@ -245,7 +268,7 @@ export function parseV2JsonObjectOrNull(
 }
 
 export function parseV2JsonObject(
-  value: string,
+  value: unknown,
   field: string,
 ): Record<string, unknown> {
   const parsed = parseV2Json(value, field);
@@ -257,7 +280,7 @@ export function parseV2JsonObject(
   return parsed as Record<string, unknown>;
 }
 
-export function parseV2JsonArray(value: string, field: string): unknown[] {
+export function parseV2JsonArray(value: unknown, field: string): unknown[] {
   if (value === '') {
     throw new DomainValidationError(`${field} must be a JSON array.`, {
       field,
@@ -343,7 +366,9 @@ export function encodeMemberRowV2(value: StoredMember): string[] {
   ];
 }
 
-export function decodeMemberRowV2(row: readonly string[]): StoredMember {
+export function decodeMemberRowV2(
+  row: readonly SheetCellValue[],
+): StoredMember {
   const r = normalizeV2Row('Members', row);
   const legacy = parseV2OptionalText(
     r[1],
@@ -418,7 +443,9 @@ export function encodeCharacterRowV2(character: Character): string[] {
   ];
 }
 
-export function decodeCharacterRowV2(row: readonly string[]): Character {
+export function decodeCharacterRowV2(
+  row: readonly SheetCellValue[],
+): Character {
   const r = normalizeV2Row('Characters', row);
   const memberId = parseV2OptionalId<MemberId>(
     r[14],
@@ -505,7 +532,7 @@ export function encodeQuestRowV2(quest: Quest): string[] {
   ];
 }
 
-export function decodeQuestRowV2(row: readonly string[]): Quest {
+export function decodeQuestRowV2(row: readonly SheetCellValue[]): Quest {
   const r = normalizeV2Row('Quests', row);
   const completion = parseV2JsonObjectOrNull(r[15], 'quest.completion');
   const completionHistory = parseV2JsonArray(r[16], 'quest.completionHistory');
@@ -661,7 +688,9 @@ export function encodeRevisionRowV2(record: RevisionRecordV2): string[] {
   ];
 }
 
-export function decodeRevisionRowV2(row: readonly string[]): RevisionRecordV2 {
+export function decodeRevisionRowV2(
+  row: readonly SheetCellValue[],
+): RevisionRecordV2 {
   const r = normalizeV2Row('Revisions', row);
   const reason = parseV2OptionalText(r[8], 'revision.reason', 1000);
   const idempotencyKey =
@@ -721,7 +750,7 @@ export function encodeQuestRevisionRowV2(revision: QuestRevision): string[] {
 }
 
 export function decodeQuestRevisionRowV2(
-  row: readonly string[],
+  row: readonly SheetCellValue[],
 ): QuestRevision {
   const record = decodeRevisionRowV2(row);
   if (record.entityType !== 'quest') {
@@ -916,7 +945,7 @@ export function encodeQuestProgressRowV2(event: ProgressEvent): string[] {
 }
 
 export function decodeQuestProgressRowV2(
-  row: readonly string[],
+  row: readonly SheetCellValue[],
 ): ProgressEvent {
   const r = normalizeV2Row('QuestProgress', row);
   const eventType = assertEnum(
@@ -1166,7 +1195,7 @@ export function encodeAbilityRowV2(ability: Ability): string[] {
   ];
 }
 
-export function decodeAbilityRowV2(row: readonly string[]): Ability {
+export function decodeAbilityRowV2(row: readonly SheetCellValue[]): Ability {
   const r = normalizeV2Row('Abilities', row);
   return {
     id: parseV2Id(r[0], 'ability', 'ability.id'),
@@ -1202,7 +1231,7 @@ export function encodeQuestMilestoneRowV2(milestone: QuestMilestone): string[] {
 }
 
 export function decodeQuestMilestoneRowV2(
-  row: readonly string[],
+  row: readonly SheetCellValue[],
 ): QuestMilestone {
   const r = normalizeV2Row('QuestMilestones', row);
   const description = parseV2OptionalText(r[3], 'questMilestone.description');
@@ -1250,7 +1279,9 @@ export function encodeAdventureRowV2(adventure: Adventure): string[] {
   ];
 }
 
-export function decodeAdventureRowV2(row: readonly string[]): Adventure {
+export function decodeAdventureRowV2(
+  row: readonly SheetCellValue[],
+): Adventure {
   const r = normalizeV2Row('Adventures', row);
   const episode = parseV2OptionalInteger(r[1], 'adventure.episode', 0);
   const questId = parseV2OptionalId<QuestId>(
@@ -1304,7 +1335,9 @@ export function encodeInventoryRowV2(item: InventoryItem): string[] {
   ];
 }
 
-export function decodeInventoryRowV2(row: readonly string[]): InventoryItem {
+export function decodeInventoryRowV2(
+  row: readonly SheetCellValue[],
+): InventoryItem {
   const r = normalizeV2Row('Inventory', row);
   const rarity = parseV2OptionalText(r[2], 'inventory.rarity');
   const effect = parseV2OptionalText(r[3], 'inventory.effect');
@@ -1343,7 +1376,7 @@ export function encodeLocationRowV2(location: Location): string[] {
   ];
 }
 
-export function decodeLocationRowV2(row: readonly string[]): Location {
+export function decodeLocationRowV2(row: readonly SheetCellValue[]): Location {
   const r = normalizeV2Row('Locations', row);
   const description = parseV2OptionalText(r[2], 'location.description');
   const status = parseV2OptionalText(r[3], 'location.status');
@@ -1374,7 +1407,7 @@ export function encodeVillainRowV2(villain: Villain): string[] {
   ];
 }
 
-export function decodeVillainRowV2(row: readonly string[]): Villain {
+export function decodeVillainRowV2(row: readonly SheetCellValue[]): Villain {
   const r = normalizeV2Row('Villains', row);
   const description = parseV2OptionalText(r[2], 'villain.description');
   const sourceBlockId = parseV2OptionalText(r[4], 'villain.sourceBlockId', 200);
@@ -1397,7 +1430,7 @@ export function encodePromptRowV2(prompt: Prompt): string[] {
   ];
 }
 
-export function decodePromptRowV2(row: readonly string[]): Prompt {
+export function decodePromptRowV2(row: readonly SheetCellValue[]): Prompt {
   const r = normalizeV2Row('Prompts', row);
   const sourceBlockId = parseV2OptionalText(r[4], 'prompt.sourceBlockId', 200);
   return {
@@ -1419,7 +1452,7 @@ export function encodeCampaignRowV2(campaign: Campaign): string[] {
   ];
 }
 
-export function decodeCampaignRowV2(row: readonly string[]): Campaign {
+export function decodeCampaignRowV2(row: readonly SheetCellValue[]): Campaign {
   const r = normalizeV2Row('Campaign', row);
   const sourceBlockId = parseV2OptionalText(
     r[4],
@@ -1445,7 +1478,9 @@ export function encodeGuideBlockRowV2(block: GuideBlock): string[] {
   ];
 }
 
-export function decodeGuideBlockRowV2(row: readonly string[]): GuideBlock {
+export function decodeGuideBlockRowV2(
+  row: readonly SheetCellValue[],
+): GuideBlock {
   const r = normalizeV2Row('GuideBlocks', row);
   return {
     blockId: parseV2RequiredText(r[0], 'guideBlock.blockId', 200),
@@ -1512,7 +1547,9 @@ export function encodeInvitationRowV2(invitation: Invitation): string[] {
   ];
 }
 
-export function decodeInvitationRowV2(row: readonly string[]): Invitation {
+export function decodeInvitationRowV2(
+  row: readonly SheetCellValue[],
+): Invitation {
   const r = normalizeV2Row('Invitations', row);
   const recipientLabel = parseV2OptionalText(
     r[1],
@@ -1655,7 +1692,9 @@ export function encodeAssetRowV2(asset: AssetRecordV2): string[] {
   ];
 }
 
-export function decodeAssetRowV2(row: readonly string[]): AssetRecordV2 {
+export function decodeAssetRowV2(
+  row: readonly SheetCellValue[],
+): AssetRecordV2 {
   const r = normalizeV2Row('Assets', row);
   const entityType = parseV2OptionalText(r[1], 'asset.entityType', 200);
   const entityId = parseV2OptionalText(r[2], 'asset.entityId', 200);
@@ -1778,7 +1817,9 @@ export function encodeRequestRowV2(request: EditorialRequest): string[] {
   ];
 }
 
-export function decodeRequestRowV2(row: readonly string[]): EditorialRequest {
+export function decodeRequestRowV2(
+  row: readonly SheetCellValue[],
+): EditorialRequest {
   const r = normalizeV2Row('Requests', row);
   const targetEntityId = parseV2OptionalText(
     r[5],
@@ -1826,7 +1867,7 @@ export function encodeMetaRowV2(key: string, value: string): string[] {
   ];
 }
 
-export function decodeMetaRowV2(row: readonly string[]): {
+export function decodeMetaRowV2(row: readonly SheetCellValue[]): {
   readonly key: string;
   readonly value: string;
 } {
@@ -1879,10 +1920,14 @@ export function encodeMutationJournalRowV2(
 }
 
 export function decodeMutationJournalRowV2(
-  row: readonly string[],
+  row: readonly SheetCellValue[],
 ): DurableRequestRecord {
   const r = normalizeV2Row('MutationJournal', row);
-  if (!SHA256_HEX_PATTERN.test(r[4])) {
+  const fingerprint = r[4];
+  if (
+    typeof fingerprint !== 'string' ||
+    !SHA256_HEX_PATTERN.test(fingerprint)
+  ) {
     throw new DomainValidationError(
       'mutationJournal.fingerprint must be a 64-character SHA-256 hex digest.',
       { field: 'mutationJournal.fingerprint' },
@@ -1895,7 +1940,7 @@ export function decodeMutationJournalRowV2(
     actorKey: parseV2RequiredText(r[1], 'mutationJournal.actorKey', 200),
     idempotencyKey: String(parseIdempotencyKey(r[2])),
     operation: parseV2RequiredText(r[3], 'mutationJournal.operation', 80),
-    fingerprint: r[4],
+    fingerprint,
     status: assertEnum(
       r[5],
       DURABLE_REQUEST_STATUSES,

@@ -75,7 +75,12 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
     spreadsheetId: string,
     ranges: readonly string[],
   ): Promise<readonly SheetsTransportValueRange[]> {
-    const params = new URLSearchParams({ ranges: ranges.join(',') });
+    const params = new URLSearchParams({
+      valueRenderOption: 'UNFORMATTED_VALUE',
+    });
+    for (const range of ranges) {
+      params.append('ranges', range);
+    }
     const response = await this.request(
       `/${spreadsheetId}/values:batchGet?${params.toString()}`,
     );

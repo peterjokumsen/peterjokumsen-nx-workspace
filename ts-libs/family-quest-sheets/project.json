@@ -12,7 +12,10 @@
         "outputPath": "dist/ts-libs/family-quest-sheets",
         "main": "ts-libs/family-quest-sheets/src/index.ts",
         "tsConfig": "ts-libs/family-quest-sheets/tsconfig.lib.json",
-        "assets": ["ts-libs/family-quest-sheets/*.md"]
+        "assets": [
+          "ts-libs/family-quest-sheets/*.md",
+          "ts-libs/family-quest-sheets/schema.json"
+        ]
       }
     }
   }

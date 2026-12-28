@@ -252,7 +252,7 @@ describe('Family Quest Sheets schema lifecycle', () => {
         ...FAMILY_QUEST_SHEET_HEADERS.Members,
       ]),
     ).not.toThrow();
-    expect(sheetReadRange('Members')).toBe('Members!A1:Z');
+    expect(sheetReadRange('Members')).toBe('Members');
     expect(sheetWriteRange('Members')).toBe('Members!A1');
 
     const before = await inspectFamilyQuestSchema(transport, spreadsheetId);
