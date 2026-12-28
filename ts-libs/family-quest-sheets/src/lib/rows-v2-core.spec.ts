@@ -158,7 +158,7 @@ describe('Family Quest v2 core row mappers', () => {
       previousVersion: 1,
       newVersion: 2,
       reason: 'Synthetic completion',
-      idempotencyKey: 'synthetic-key-0001',
+      idempotencyKey: 'synthetic-0001',
       schemaVersion: 2,
       snapshot: { id: 'quest-library-map', revision: 2 },
       previousSnapshot: { id: 'quest-library-map', revision: 1 },

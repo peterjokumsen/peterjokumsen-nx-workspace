@@ -694,12 +694,12 @@ export function assertValidQuestRevision(value: unknown): QuestRevision {
     1000,
   );
   const rawPreviousSnapshot = revisionRecord['previousSnapshot'];
-  const previousSnapshot =
-    rawPreviousSnapshot === undefined || rawPreviousSnapshot === null
-      ? rawPreviousSnapshot === null
-        ? null
-        : undefined
-      : assertValidQuest(rawPreviousSnapshot);
+  let previousSnapshot: Quest | null | undefined;
+  if (rawPreviousSnapshot === null) {
+    previousSnapshot = null;
+  } else if (rawPreviousSnapshot !== undefined) {
+    previousSnapshot = assertValidQuest(rawPreviousSnapshot);
+  }
   const rawIdempotencyKey = revisionRecord['idempotencyKey'];
   const idempotencyKey =
     rawIdempotencyKey === undefined

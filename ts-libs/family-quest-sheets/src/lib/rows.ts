@@ -149,7 +149,7 @@ export function parseV2Integer(
   field: string,
   minimum: number,
 ): number {
-  if (!/^(?:0|[1-9][0-9]*)$/.test(value)) {
+  if (!/^(?:0|[1-9]\d*)$/.test(value)) {
     throw new DomainValidationError(
       `${field} must be a canonical non-negative integer.`,
       { field },
