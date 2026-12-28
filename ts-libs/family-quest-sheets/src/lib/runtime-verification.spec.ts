@@ -9,6 +9,7 @@ import {
 } from './google-drive-transport';
 import {
   FamilyQuestRuntimeConfigurationError,
+  MAX_SCHEMA_CACHE_TTL_MS,
   createFamilyQuestRuntimeVerifier,
   verifyFamilyQuestRuntime,
   type FamilyQuestRuntimeConfig,
@@ -331,7 +332,7 @@ describe('Family Quest runtime schema and digest verification', () => {
     await verifier.verify();
     expect(sheetsBatchSpy).toHaveBeenCalledTimes(1);
 
-    nowMs += 2;
+    nowMs += 1;
     await verifier.verify();
     expect(sheetsBatchSpy).toHaveBeenCalledTimes(2);
 
@@ -354,5 +355,158 @@ describe('Family Quest runtime schema and digest verification', () => {
     nowMs += 60_000;
     await expectGenericRejection(verifier.verify());
     await expectGenericRejection(verifier.verify());
+  });
+
+  it('bounds cache TTL configuration and rejects excessive TTL values generically', async () => {
+    for (const schemaCacheTtlMs of [
+      MAX_SCHEMA_CACHE_TTL_MS + 1,
+      86_400_000,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      await expectGenericRejection(
+        verifyFamilyQuestRuntime({
+          config: config({ schemaCacheTtlMs }),
+          sheetsTransport: createSheetsTransport('staging'),
+          driveTransport: createDriveTransport('staging'),
+        }),
+      );
+      const verifier = createFamilyQuestRuntimeVerifier({
+        config: config({ schemaCacheTtlMs }),
+        sheetsTransport: createSheetsTransport('staging'),
+        driveTransport: createDriveTransport('staging'),
+      });
+      await expectGenericRejection(verifier.verify());
+    }
+    await expect(
+      verifyFamilyQuestRuntime({
+        config: config({ schemaCacheTtlMs: MAX_SCHEMA_CACHE_TTL_MS }),
+        sheetsTransport: createSheetsTransport('staging'),
+        driveTransport: createDriveTransport('staging'),
+      }),
+    ).resolves.toMatchObject({ environment: 'staging' });
+  });
+
+  it('does not let conditional in-flight verification repopulate stale cache after invalidation', async () => {
+    const sheets = createSheetsTransport('staging');
+    const drive = createDriveTransport('staging');
+    const originalContent = drive.getFileContent.bind(drive);
+    let startedResolve!: () => void;
+    const started = new Promise<void>((resolve) => {
+      startedResolve = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const contentSpy = jest
+      .spyOn(drive, 'getFileContent')
+      .mockImplementationOnce(async (fileId) => {
+        const content = await originalContent(fileId);
+        startedResolve();
+        await gate;
+        return content;
+      });
+    const verifier = createFamilyQuestRuntimeVerifier({
+      config: config({ schemaCacheTtlMs: 60_000 }),
+      sheetsTransport: sheets,
+      driveTransport: drive,
+      clock: { now: () => T0 },
+    });
+
+    const first = verifier.verify();
+    const concurrent = verifier.verify();
+    await started;
+    expect(contentSpy).toHaveBeenCalledTimes(1);
+
+    drive.setFile(
+      {
+        id: schemaAssetFileId,
+        name: 'schema.json',
+        mimeType: 'application/json',
+        parents: [schemaAssetFolderId],
+      },
+      '{"tampered":true}',
+    );
+    verifier.invalidate();
+    await expectGenericRejection(verifier.verify());
+    release();
+    await expect(first).resolves.toMatchObject({ environment: 'staging' });
+    await expect(concurrent).resolves.toMatchObject({ environment: 'staging' });
+    await expectGenericRejection(verifier.verify());
+    expect(contentSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('starts a fresh request for post-write verification during an in-flight pre-write request', async () => {
+    const sheets = createSheetsTransport('staging');
+    const drive = createDriveTransport('staging');
+    const originalBatchGet = sheets.batchGetValues.bind(sheets);
+    let startedResolve!: () => void;
+    const started = new Promise<void>((resolve) => {
+      startedResolve = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const batchSpy = jest
+      .spyOn(sheets, 'batchGetValues')
+      .mockImplementationOnce(async (...args) => {
+        const result = await originalBatchGet(...args);
+        startedResolve();
+        await gate;
+        return result;
+      });
+    const verifier = createFamilyQuestRuntimeVerifier({
+      config: config({ schemaCacheTtlMs: 60_000 }),
+      sheetsTransport: sheets,
+      driveTransport: drive,
+      clock: { now: () => T0 },
+    });
+    const preWrite = verifier.verify();
+    await started;
+    const postWrite = verifier.verifyAfterWrite();
+    await expect(postWrite).resolves.toMatchObject({ environment: 'staging' });
+    expect(batchSpy).toHaveBeenCalledTimes(2);
+    release();
+    await expect(preWrite).resolves.toMatchObject({ environment: 'staging' });
+    const callsAfterPostWrite = batchSpy.mock.calls.length;
+    await expect(verifier.verify()).resolves.toMatchObject({
+      environment: 'staging',
+    });
+    expect(batchSpy).toHaveBeenCalledTimes(callsAfterPostWrite);
+  });
+
+  it('fails closed on provider failures without caching and retries with a new request', async () => {
+    const sheets = createSheetsTransport('staging');
+    const drive = createDriveTransport('staging');
+    const contentSpy = jest
+      .spyOn(drive, 'getFileContent')
+      .mockRejectedValueOnce(new Error('provider unavailable'));
+    const verifier = createFamilyQuestRuntimeVerifier({
+      config: config({ schemaCacheTtlMs: 60_000 }),
+      sheetsTransport: sheets,
+      driveTransport: drive,
+      clock: { now: () => T0 },
+    });
+    const first = verifier.verify();
+    const shared = verifier.verify();
+    await expectGenericRejection(first);
+    await expectGenericRejection(shared);
+    expect(contentSpy).toHaveBeenCalledTimes(1);
+    await expect(verifier.verify()).resolves.toMatchObject({
+      environment: 'staging',
+    });
+    expect(contentSpy).toHaveBeenCalledTimes(2);
+    await expect(verifier.verify()).resolves.toMatchObject({
+      environment: 'staging',
+    });
+    expect(contentSpy).toHaveBeenCalledTimes(2);
+
+    contentSpy.mockRejectedValueOnce(new Error('write-time provider failure'));
+    await expectGenericRejection(verifier.verifyAfterWrite());
+    await expect(verifier.verify()).resolves.toMatchObject({
+      environment: 'staging',
+    });
+    expect(contentSpy).toHaveBeenCalledTimes(4);
   });
 });

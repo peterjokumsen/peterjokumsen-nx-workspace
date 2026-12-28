@@ -19,6 +19,7 @@ import type { GoogleSheetsTransport } from './transport';
 const RUNTIME_CONFIGURATION_MESSAGE =
   'Family Quest runtime configuration is unavailable.';
 const DEFAULT_CACHE_TTL_MS = 300_000;
+export const MAX_SCHEMA_CACHE_TTL_MS = 300_000;
 
 export class FamilyQuestRuntimeConfigurationError extends FamilyQuestError {
   constructor() {
@@ -82,7 +83,7 @@ function validateConfig(config: FamilyQuestRuntimeConfig): void {
     throw new FamilyQuestRuntimeConfigurationError();
   }
   const ttl = config.schemaCacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
-  if (!Number.isInteger(ttl) || ttl <= 0) {
+  if (!Number.isInteger(ttl) || ttl <= 0 || ttl > MAX_SCHEMA_CACHE_TTL_MS) {
     throw new FamilyQuestRuntimeConfigurationError();
   }
 }
@@ -177,20 +178,29 @@ export function createFamilyQuestRuntimeVerifier(
   options: FamilyQuestRuntimeVerificationOptions,
 ): FamilyQuestRuntimeVerifier {
   const clock = options.clock ?? createSystemClock();
-  const ttl = options.config.schemaCacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   let cached:
     | {
         readonly verified: VerifiedFamilyQuestRuntime;
         readonly expiresAtMs: number;
       }
     | undefined;
-  let inFlight: Promise<VerifiedFamilyQuestRuntime> | undefined;
+  let inFlight:
+    | {
+        readonly generation: number;
+        readonly promise: Promise<VerifiedFamilyQuestRuntime>;
+      }
+    | undefined;
+  let generation = 0;
 
   const invalidate = (): void => {
+    generation += 1;
     cached = undefined;
+    inFlight = undefined;
   };
 
   const verify = async (): Promise<VerifiedFamilyQuestRuntime> => {
+    validateConfig(options.config);
+    const ttl = options.config.schemaCacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
     let nowMs: number;
     try {
       nowMs = Date.parse(clock.now());
@@ -203,28 +213,43 @@ export function createFamilyQuestRuntimeVerifier(
     if (cached !== undefined && nowMs < cached.expiresAtMs) {
       return cached.verified;
     }
-    if (inFlight !== undefined) {
-      return inFlight;
+    const requestGeneration = generation;
+    if (inFlight !== undefined && inFlight.generation === requestGeneration) {
+      return inFlight.promise;
     }
-    inFlight = performVerification(options, clock)
+    const promise: Promise<VerifiedFamilyQuestRuntime> = performVerification(
+      options,
+      clock,
+    )
       .then((verified) => {
-        cached = {
-          verified,
-          expiresAtMs: Date.parse(verified.verifiedAt) + ttl,
-        };
+        if (requestGeneration === generation) {
+          const verifiedAtMs = Date.parse(verified.verifiedAt);
+          if (!Number.isFinite(verifiedAtMs)) {
+            throw new FamilyQuestRuntimeConfigurationError();
+          }
+          cached = {
+            verified,
+            expiresAtMs: verifiedAtMs + ttl,
+          };
+        }
         return verified;
       })
       .catch((error: unknown) => {
-        cached = undefined;
+        if (requestGeneration === generation) {
+          cached = undefined;
+        }
         if (error instanceof FamilyQuestRuntimeConfigurationError) {
           throw error;
         }
         throw new FamilyQuestRuntimeConfigurationError();
       })
       .finally(() => {
-        inFlight = undefined;
+        if (inFlight?.promise === promise) {
+          inFlight = undefined;
+        }
       });
-    return inFlight;
+    inFlight = { generation: requestGeneration, promise };
+    return promise;
   };
 
   return {
