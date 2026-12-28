@@ -578,7 +578,7 @@ function addLegacyRows(
   sourceHeaders: Readonly<Record<string, readonly string[]>>,
   addRow: AddMappedRow,
 ): void {
-  for (const [sourceTab, headers] of Object.entries(sourceHeaders)) {
+  for (const sourceTab of Object.keys(sourceHeaders)) {
     if (
       !(FAMILY_QUEST_V2_SHEET_NAMES as readonly string[]).includes(sourceTab)
     ) {
@@ -594,7 +594,6 @@ function addLegacyRows(
       (rowHeaders, row) =>
         mapByHeader(rowHeaders, FAMILY_QUEST_V2_SHEET_HEADERS[targetTab], row),
     );
-    void headers;
   }
 }
 
