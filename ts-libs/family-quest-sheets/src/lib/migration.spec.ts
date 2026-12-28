@@ -798,6 +798,63 @@ describe('Family Quest offline v2 migration', () => {
     ).toBeUndefined();
   });
 
+  it('aborts if source rows change after backup and preserves internal blank rows on rollback', async () => {
+    const changedStores = await createStores();
+    const changedTransport = seedTransport(v1SourceTables());
+    let mutated = false;
+    const mutatingBackupStore: FamilyQuestMigrationBackupStore = {
+      save: async (backupId, backup) => {
+        await changedStores.backupStore.save(backupId, backup);
+        if (!mutated) {
+          mutated = true;
+          const rows = changedTransport.readSheet('Quests');
+          const row = [...(rows[1] as SheetCellValue[])];
+          row[1] = 'Edited after backup';
+          rows[1] = row;
+          changedTransport.setSheetValues('Quests', rows);
+        }
+      },
+      load: (backupId) => changedStores.backupStore.load(backupId),
+    };
+    const writeSpy = jest.spyOn(changedTransport, 'batchUpdateValues');
+    const sheetSpy = jest.spyOn(changedTransport, 'batchUpdateSpreadsheet');
+    await expect(
+      migrateFamilyQuestToV2(
+        applyOptions(changedTransport, changedStores, {
+          backupStore: mutatingBackupStore,
+        }),
+      ),
+    ).rejects.toThrow(/changed after backup/);
+    expect(changedTransport.readSheet('Quests')[1]?.[1]).toBe(
+      'Edited after backup',
+    );
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(sheetSpy).not.toHaveBeenCalled();
+    expect(
+      await changedStores.stateStore.load('staging', spreadsheetId),
+    ).toBeUndefined();
+
+    const blankTables = v1SourceTables();
+    const characterRows = blankTables['Characters'] as SheetCellValue[][];
+    characterRows.splice(2, 0, []);
+    const blankTransport = seedTransport(blankTables);
+    const blankStores = await createStores();
+    const blankOptions = applyOptions(blankTransport, blankStores);
+    const result = await migrateFamilyQuestToV2(blankOptions);
+    expect(result.migrated).toBe(true);
+    await rollbackFamilyQuestMigration(
+      blankOptions,
+      result.backup as FamilyQuestMigrationBackup,
+    );
+    const [characters] = await blankTransport.batchGetValues(spreadsheetId, [
+      'Characters',
+    ]);
+    expect(characters?.values).toHaveLength(5);
+    expect(characters?.values?.[2]?.every((cell) => cell === '')).toBe(true);
+    expect(characters?.values?.[1]?.[0]).toBe('character-luna');
+    expect(characters?.values?.[3]?.[0]).toBe('character-bramble');
+  });
+
   it('refuses non-migratable layouts and requires a serializer', async () => {
     const targetTransport = seedTransport({
       ...Object.fromEntries(

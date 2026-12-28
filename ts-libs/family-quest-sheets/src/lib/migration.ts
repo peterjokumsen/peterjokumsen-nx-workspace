@@ -231,9 +231,6 @@ function normalizeSourceTables(
     const entries: SourceRowEntry[] = [];
     for (let index = 1; index < rawRows.length; index += 1) {
       const rawRow = rawRows[index] as SheetCellValue[];
-      if (rawRow.every((cell) => cell === '')) {
-        continue;
-      }
       const rowNumber = index + 1;
       if (
         rawRow.length > width &&
@@ -252,7 +249,9 @@ function normalizeSourceTables(
         ),
       ];
       dataRows.push(row);
-      entries.push({ row, rowNumber });
+      if (row.some((cell) => cell !== '')) {
+        entries.push({ row, rowNumber });
+      }
     }
     tables[name] = [header, ...dataRows];
     rowsByTab[name] = entries;
@@ -1846,6 +1845,7 @@ interface MigrationRuntime {
   readonly existingTitleSet: ReadonlySet<string>;
   readonly missingTabs: readonly string[];
   state: FamilyQuestMigrationState;
+  mutationsStarted: boolean;
 }
 
 async function saveMigrationPhase(
@@ -1979,13 +1979,65 @@ async function prepareDurableMigration(
     existingTitleSet,
     missingTabs,
     state,
+    mutationsStarted: false,
   };
+}
+
+function assertSourceRowsMatchBackup(
+  backup: FamilyQuestMigrationBackup,
+  currentRaw: Readonly<Record<string, SheetCellValue[][]>>,
+): void {
+  const sourceNames = sourceLayoutNames(backup.sourceLayout);
+  const sourceHeaders = sourceLayoutHeaders(backup.sourceLayout);
+  for (const name of sourceNames) {
+    const backupRows = backup.tables[name] as readonly (
+      | readonly SheetCellValue[]
+      | undefined
+    )[];
+    const sourceWidth = (sourceHeaders[name] as readonly string[]).length;
+    if (
+      !matchesExpectedTable(
+        currentRaw[name] ?? [],
+        backupRows as readonly (readonly SheetCellValue[])[],
+        sourceWidth,
+      )
+    ) {
+      throw new DomainValidationError(
+        `Family Quest source sheet ${name} changed after backup; migration aborted.`,
+        { field: `migration.source.${name}` },
+      );
+    }
+  }
+}
+
+async function assertSourceTablesMatchBackup(
+  runtime: MigrationRuntime,
+): Promise<void> {
+  const sourceNames = sourceLayoutNames(runtime.backup.sourceLayout);
+  const properties = await readSheetProperties(runtime.options);
+  const titles = new Set(properties.map((sheet) => sheet.title));
+  for (const name of sourceNames) {
+    if (!titles.has(name)) {
+      throw new DomainValidationError(
+        `Family Quest source sheet ${name} missing after backup; migration aborted.`,
+        { field: `migration.source.${name}` },
+      );
+    }
+  }
+  const currentRaw = await readRawTables(
+    runtime.options.transport,
+    runtime.options.spreadsheetId,
+    sourceNames,
+  );
+  assertSourceRowsMatchBackup(runtime.backup, currentRaw);
 }
 
 async function writeMigrationData(
   runtime: MigrationRuntime,
 ): Promise<Record<string, { rows: number; columns: number }>> {
   const { options, built, existingTitleSet, missingTabs } = runtime;
+  await assertSourceTablesMatchBackup(runtime);
+  runtime.mutationsStarted = true;
   if (missingTabs.length > 0) {
     await options.transport.batchUpdateSpreadsheet(
       options.spreadsheetId,
@@ -2003,6 +2055,7 @@ async function writeMigrationData(
     options.spreadsheetId,
     existingTargetNames,
   );
+  assertSourceRowsMatchBackup(runtime.backup, currentRaw);
   const dimensions = currentDimensions(currentRaw);
   const dataTabNames = FAMILY_QUEST_V2_SHEET_NAMES.filter(
     (name) => name !== 'Meta',
@@ -2107,6 +2160,10 @@ async function rollbackFailedMigration(
   error: unknown,
 ): Promise<never> {
   const { options, clock, backup } = runtime;
+  if (!runtime.mutationsStarted) {
+    await options.stateStore.clear(options.environment, options.spreadsheetId);
+    throw error;
+  }
   const rollbackState: FamilyQuestMigrationState = {
     ...runtime.state,
     phase: 'rolling-back',
