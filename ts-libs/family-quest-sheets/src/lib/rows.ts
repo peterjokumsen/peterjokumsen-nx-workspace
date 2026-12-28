@@ -1,6 +1,8 @@
 import {
   DomainValidationError,
   IDENTITY_PROVIDERS,
+  PROGRESS_EVENT_TYPES,
+  QUEST_STATUSES,
   assertEnum,
   assertPositiveInteger,
   assertRecord,
@@ -25,9 +27,12 @@ import {
   type Member,
   type MemberId,
   type ProgressEvent,
+  type ProgressEventId,
+  type ProgressEventType,
   type Quest,
   type QuestId,
   type QuestRevision,
+  type QuestStatus,
   type RevisionId,
   type VerifiedIdentity,
 } from '@peterjokumsen/family-quest/domain';
@@ -820,6 +825,127 @@ export function decodeProgressEventRow(row: readonly string[]): ProgressEvent {
     actorMemberId: row[4],
     occurredAt: row[5],
     ...(row[6] === '' ? {} : { note: row[6] }),
+  });
+}
+
+const PROGRESS_STATUS_TRANSITIONS: Readonly<
+  Record<ProgressEventType, readonly [QuestStatus, QuestStatus]>
+> = {
+  started: ['open', 'in-progress'],
+  completed: ['in-progress', 'completed'],
+  disputed: ['completed', 'disputed'],
+  'dispute-resolved': ['disputed', 'completed'],
+  reopened: ['disputed', 'open'],
+};
+
+function assertProgressTransition(
+  type: ProgressEventType,
+  previousStatus: QuestStatus,
+  newStatus: QuestStatus,
+  fieldPrefix: string,
+): void {
+  const [expectedPrevious, expectedNew] = PROGRESS_STATUS_TRANSITIONS[type];
+  if (previousStatus !== expectedPrevious || newStatus !== expectedNew) {
+    throw new DomainValidationError(
+      `${fieldPrefix} statuses must describe a ${type} transition (${expectedPrevious} -> ${expectedNew}).`,
+      { field: `${fieldPrefix}.newStatus` },
+    );
+  }
+}
+
+export function encodeQuestProgressRowV2(event: ProgressEvent): string[] {
+  const validated = assertValidProgressEvent(event);
+  if (
+    validated.previousStatus === undefined ||
+    validated.newStatus === undefined
+  ) {
+    throw new DomainValidationError(
+      'progressEvent.previousStatus and newStatus are required for a v2 row.',
+      { field: 'progressEvent.previousStatus' },
+    );
+  }
+  assertProgressTransition(
+    validated.type,
+    validated.previousStatus,
+    validated.newStatus,
+    'progressEvent',
+  );
+  const relatedEventId =
+    validated.relatedEventId === undefined
+      ? ''
+      : parseV2Id<ProgressEventId>(
+          validated.relatedEventId,
+          'progress',
+          'progressEvent.relatedEventId',
+        );
+  return [
+    parseV2Id<ProgressEventId>(validated.id, 'progress', 'progressEvent.id'),
+    parseV2Id<QuestId>(validated.questId, 'quest', 'progressEvent.questId'),
+    validated.type,
+    parseV2Id<MemberId>(
+      validated.actorMemberId,
+      'member',
+      'progressEvent.actorMemberId',
+    ),
+    parseV2DateTime(validated.occurredAt, 'progressEvent.occurredAt'),
+    validated.previousStatus,
+    validated.newStatus,
+    validated.reason ?? '',
+    relatedEventId,
+    String(
+      parseV2Integer(String(validated.revision), 'progressEvent.revision', 1),
+    ),
+    validated.sourceBlockId ?? '',
+    validated.note ?? '',
+  ];
+}
+
+export function decodeQuestProgressRowV2(
+  row: readonly string[],
+): ProgressEvent {
+  const r = normalizeV2Row('QuestProgress', row);
+  const eventType = assertEnum(
+    r[2],
+    PROGRESS_EVENT_TYPES,
+    'progressEvent.type',
+  );
+  const previousStatus = assertEnum(
+    r[5],
+    QUEST_STATUSES,
+    'progressEvent.previousStatus',
+  );
+  const newStatus = assertEnum(r[6], QUEST_STATUSES, 'progressEvent.newStatus');
+  assertProgressTransition(
+    eventType,
+    previousStatus,
+    newStatus,
+    'progressEvent',
+  );
+  const reason = parseV2OptionalText(r[7], 'progressEvent.reason', 1000);
+  const relatedEventId = parseV2OptionalId<ProgressEventId>(
+    r[8],
+    'progress',
+    'progressEvent.relatedEventId',
+  );
+  const sourceBlockId = parseV2OptionalText(
+    r[10],
+    'progressEvent.sourceBlockId',
+    200,
+  );
+  const note = parseV2OptionalText(r[11], 'progressEvent.note', 2000);
+  return assertValidProgressEvent({
+    id: parseV2Id<ProgressEventId>(r[0], 'progress', 'progressEvent.id'),
+    questId: parseV2Id<QuestId>(r[1], 'quest', 'progressEvent.questId'),
+    revision: parseV2Integer(r[9], 'progressEvent.revision', 1),
+    type: eventType,
+    actorMemberId: parseV2Id<MemberId>(r[3], 'member', 'progressEvent.actorId'),
+    occurredAt: parseV2DateTime(r[4], 'progressEvent.occurredAt'),
+    previousStatus,
+    newStatus,
+    ...(reason === undefined ? {} : { reason }),
+    ...(relatedEventId === undefined ? {} : { relatedEventId }),
+    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+    ...(note === undefined ? {} : { note }),
   });
 }
 

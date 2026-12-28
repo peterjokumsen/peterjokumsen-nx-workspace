@@ -160,6 +160,8 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
       type: 'started',
       actorMemberId: 'member-rowan',
       occurredAt: '2026-01-10T00:00:00.000Z',
+      previousStatus: 'open',
+      newStatus: 'in-progress',
     });
     expect(first.revision).toMatchObject({
       id: 'revision-quest-lantern-hollow-2',
@@ -268,8 +270,11 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     });
     expect(disputed.progressEvent).toMatchObject({
       type: 'disputed',
-      note: 'Check details',
+      reason: 'Check details',
+      previousStatus: 'completed',
+      newStatus: 'disputed',
     });
+    expect(disputed.progressEvent).not.toHaveProperty('note');
     expect(disputed.revision.action).toBe('disputed');
 
     const reopened = await repository.transitionQuest(adminRobin, {
@@ -295,8 +300,11 @@ describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => 
     });
     expect(reopened.progressEvent).toMatchObject({
       type: 'reopened',
-      note: 'Reopen for context',
+      reason: 'Reopen for context',
+      previousStatus: 'disputed',
+      newStatus: 'open',
     });
+    expect(reopened.progressEvent).not.toHaveProperty('note');
     expect(reopened.revision.action).toBe('reopened');
 
     const revisions = await repository.listQuestRevisions(adminRobin, picnicId);
