@@ -200,7 +200,7 @@ describe('Family Quest v2 operational row mappers', () => {
       errorSummary: 'Retry scheduled',
       updatedAt: T1,
       revision: 2,
-      idempotencyKey: 'editorial-key-1',
+      idempotencyKey: 'editorial-0001',
       processorId: 'worker-synthetic-1',
     };
     const row = encodeRequestRowV2(request);
@@ -218,7 +218,7 @@ describe('Family Quest v2 operational row mappers', () => {
       resultReferences: null,
       updatedAt: T0,
       revision: 1,
-      idempotencyKey: 'editorial-key-2',
+      idempotencyKey: 'editorial-0002',
     };
     expect(decodeRequestRowV2(encodeRequestRowV2(minimal))).toEqual(minimal);
 
@@ -243,7 +243,7 @@ describe('Family Quest v2 operational row mappers', () => {
     const journal: DurableRequestRecord = {
       requestKey: '["member:member-robin","synthetic-key-1"]',
       actorKey: 'member:member-robin',
-      idempotencyKey: 'synthetic-key-1',
+      idempotencyKey: 'synthetic-0001',
       operation: 'transitionQuest',
       fingerprint: 'd'.repeat(64),
       status: 'completed',
@@ -261,7 +261,7 @@ describe('Family Quest v2 operational row mappers', () => {
     const nullResult: DurableRequestRecord = {
       ...journal,
       requestKey: '["member:member-robin","synthetic-key-2"]',
-      idempotencyKey: 'synthetic-key-2',
+      idempotencyKey: 'synthetic-0002',
       status: 'pending',
       result: null,
     };

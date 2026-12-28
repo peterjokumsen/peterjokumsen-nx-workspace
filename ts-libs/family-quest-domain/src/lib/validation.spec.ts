@@ -969,7 +969,7 @@ describe('v2 schema validation primitives and extended contracts', () => {
       errorSummary: 'Retry scheduled',
       updatedAt: T5,
       revision: 1,
-      idempotencyKey: 'editorial-key-1',
+      idempotencyKey: 'editorial-0001',
       processorId: 'worker-1',
     };
     expect(assertValidEditorialRequest(request)).toEqual(request);
@@ -984,7 +984,7 @@ describe('v2 schema validation primitives and extended contracts', () => {
       resultReferences: null,
       updatedAt: T4,
       revision: 1,
-      idempotencyKey: 'editorial-key-2',
+      idempotencyKey: 'editorial-0002',
     };
     expect(assertValidEditorialRequest(minimal)).toEqual(minimal);
 

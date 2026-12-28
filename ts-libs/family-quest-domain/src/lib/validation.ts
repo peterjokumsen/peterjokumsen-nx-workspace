@@ -674,6 +674,23 @@ function assertValidResultReference(
   return reference;
 }
 
+function parseResultReferences(
+  value: unknown,
+): readonly Record<string, unknown>[] | null {
+  if (value === null) {
+    return null;
+  }
+  if (!Array.isArray(value)) {
+    throw new DomainValidationError(
+      'request.resultReferences must be an array or null.',
+      { field: 'request.resultReferences' },
+    );
+  }
+  return value.map((entry, index) =>
+    assertValidResultReference(entry, `request.resultReferences[${index}]`),
+  );
+}
+
 export function assertValidEditorialRequest(value: unknown): EditorialRequest {
   const request = assertRecord(value, 'request');
   const payload = assertRecord(request['payload'], 'request.payload');
@@ -682,20 +699,7 @@ export function assertValidEditorialRequest(value: unknown): EditorialRequest {
       field: 'request.payload',
     });
   }
-  const rawReferences = request['resultReferences'];
-  let resultReferences: readonly Record<string, unknown>[] | null;
-  if (rawReferences === null) {
-    resultReferences = null;
-  } else if (Array.isArray(rawReferences)) {
-    resultReferences = rawReferences.map((entry, index) =>
-      assertValidResultReference(entry, `request.resultReferences[${index}]`),
-    );
-  } else {
-    throw new DomainValidationError(
-      'request.resultReferences must be an array or null.',
-      { field: 'request.resultReferences' },
-    );
-  }
+  const resultReferences = parseResultReferences(request['resultReferences']);
   const items = assertRecord(request, 'request');
   const requesterId = parseMemberId(items['requesterId']);
   const targetEntityId = optionalText(

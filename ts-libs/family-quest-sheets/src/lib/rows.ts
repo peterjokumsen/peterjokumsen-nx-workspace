@@ -1689,50 +1689,59 @@ export function decodeAssetRowV2(row: readonly string[]): AssetRecordV2 {
   );
   const visibility = parseV2OptionalText(r[22], 'asset.visibility', 40);
   const createdAt = parseV2OptionalDateTime(r[23], 'asset.createdAt');
-  return {
+  const decoded: Record<string, unknown> = {
     id: parseV2Id(r[0], 'asset', 'asset.id'),
-    ...(entityType === undefined ? {} : { entityType }),
-    ...(entityId === undefined ? {} : { entityId }),
-    ...(screen === undefined ? {} : { screen }),
     purpose: assertEnum(r[4], ASSET_PURPOSES, 'asset.purpose'),
     style: assertEnum(r[5], ASSET_STYLES, 'asset.style'),
     theme: assertEnum(r[6], ASSET_THEMES, 'asset.theme'),
-    ...(driveFileId === undefined ? {} : { driveFileId }),
     version: parseV2Integer(r[8], 'asset.version', 1),
-    ...(altText === undefined ? {} : { altText }),
     sortOrder: parseV2Integer(r[10], 'asset.sortOrder', 0),
     enabled: parseV2Boolean(r[11], 'asset.enabled'),
-    ...(fileName === undefined ? {} : { fileName }),
-    ...(folder === undefined ? {} : { folder }),
-    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
-    ...(sourceReference === undefined ? {} : { sourceReference }),
-    ...(sha256 === undefined ? {} : { sha256 }),
-    ...(ownerMemberId === undefined ? {} : { ownerMemberId }),
-    ...(kind === undefined
-      ? {}
-      : { kind: assertEnum(kind, ASSET_KINDS, 'asset.kind') }),
-    ...(mediaType === undefined ? {} : { mediaType }),
-    ...(byteSize === undefined ? {} : { byteSize }),
-    ...(storageProvider === undefined
-      ? {}
-      : {
-          storageProvider: assertEnum(
+  };
+  const optionalFields: readonly (readonly [string, unknown])[] = [
+    ['entityType', entityType],
+    ['entityId', entityId],
+    ['screen', screen],
+    ['driveFileId', driveFileId],
+    ['altText', altText],
+    ['fileName', fileName],
+    ['folder', folder],
+    ['sourceBlockId', sourceBlockId],
+    ['sourceReference', sourceReference],
+    ['sha256', sha256],
+    ['ownerMemberId', ownerMemberId],
+    [
+      'kind',
+      kind === undefined
+        ? undefined
+        : assertEnum(kind, ASSET_KINDS, 'asset.kind'),
+    ],
+    ['mediaType', mediaType],
+    ['byteSize', byteSize],
+    [
+      'storageProvider',
+      storageProvider === undefined
+        ? undefined
+        : assertEnum(
             storageProvider,
             ASSET_STORAGE_PROVIDERS,
             'asset.storageProvider',
           ),
-        }),
-    ...(visibility === undefined
-      ? {}
-      : {
-          visibility: assertEnum(
-            visibility,
-            ASSET_VISIBILITIES,
-            'asset.visibility',
-          ),
-        }),
-    ...(createdAt === undefined ? {} : { createdAt }),
-  };
+    ],
+    [
+      'visibility',
+      visibility === undefined
+        ? undefined
+        : assertEnum(visibility, ASSET_VISIBILITIES, 'asset.visibility'),
+    ],
+    ['createdAt', createdAt],
+  ];
+  for (const [key, value] of optionalFields) {
+    if (value !== undefined) {
+      decoded[key] = value;
+    }
+  }
+  return decoded as unknown as AssetRecordV2;
 }
 
 export function encodeRequestRowV2(request: EditorialRequest): string[] {
