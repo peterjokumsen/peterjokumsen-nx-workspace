@@ -2,6 +2,23 @@
 
 # environments
 *.env
+.env.local
+.env.local.*
+!.env.local.example
+
+# Family Quest backend-only local staging configuration and credential files
+.family-quest.local.json
+.family-quest/
+service-account*.json
+*service-account*.json
+*service_account*.json
+credentials.json
+local.settings.json
+appsettings.json
+*.pem
+*.key
+*.p12
+*.pfx
 
 # compiled output
 dist

@@ -44,6 +44,9 @@
       ],
       "@peterjokumsen/family-quest/sheets": [
         "ts-libs/family-quest-sheets/src/index.ts"
+      ],
+      "@peterjokumsen/family-quest/local-dev": [
+        "ts-libs/family-quest-local-dev/src/index.ts"
       ]
     },
     "strict": false,
