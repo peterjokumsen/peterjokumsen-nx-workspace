@@ -184,88 +184,69 @@ function parseRowReference(reference: string, range: string): number {
   return row;
 }
 
-function parseSheetRange(range: string): ParsedSheetRange {
-  const { sheetName, cellPart } = splitSheetRange(range);
-  if (sheetName === '') {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
+function invalidRange(range: string): never {
+  throw new SheetsTransportError(`Invalid Google Sheets range: ${range}`, 400);
+}
+
+function parseRowReferenceRange(
+  sheetName: string,
+  start: string,
+  end: string | undefined,
+  range: string,
+): ParsedSheetRange {
+  if (end !== undefined && !/^\$?\d+$/.test(end)) {
+    invalidRange(range);
   }
-  if (cellPart === '') {
-    return {
-      sheetName,
-      startRow: 0,
-      startColumn: 0,
-      hasCellPart: false,
-      hasColon: false,
-      rowOnly: false,
-      columnOnly: false,
-    };
+  const startRow = parseRowReference(start, range);
+  const endRow = end === undefined ? startRow : parseRowReference(end, range);
+  if (endRow < startRow) {
+    invalidRange(range);
   }
-  const parts = cellPart.split(':');
-  if (parts.length > 2 || parts.some((part) => part === '')) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
+  return {
+    sheetName,
+    startRow,
+    endRow,
+    startColumn: 0,
+    hasCellPart: true,
+    hasColon: end !== undefined,
+    rowOnly: true,
+    columnOnly: false,
+  };
+}
+
+function parseColumnReferenceRange(
+  sheetName: string,
+  start: string,
+  end: string | undefined,
+  range: string,
+): ParsedSheetRange {
+  if (end !== undefined && !/^\$?[A-Za-z]{1,3}\$?$/.test(end)) {
+    invalidRange(range);
   }
-  const start = parts[0] as string;
-  const end = parts[1];
-  const hasColon = parts.length === 2;
-  if (/^\$?\d+$/.test(start)) {
-    if (end !== undefined && !/^\$?\d+$/.test(end)) {
-      throw new SheetsTransportError(
-        `Invalid Google Sheets range: ${range}`,
-        400,
-      );
-    }
-    const startRow = parseRowReference(start, range);
-    const endRow = end === undefined ? startRow : parseRowReference(end, range);
-    if (endRow < startRow) {
-      throw new SheetsTransportError(
-        `Invalid Google Sheets range: ${range}`,
-        400,
-      );
-    }
-    return {
-      sheetName,
-      startRow,
-      endRow,
-      startColumn: 0,
-      hasCellPart: true,
-      hasColon,
-      rowOnly: true,
-      columnOnly: false,
-    };
+  const startColumn = parseColumnReference(start, range);
+  const endColumn =
+    end === undefined ? startColumn : parseColumnReference(end, range);
+  if (endColumn < startColumn) {
+    invalidRange(range);
   }
-  if (/^\$?[A-Za-z]{1,3}\$?$/.test(start)) {
-    if (end !== undefined && !/^\$?[A-Za-z]{1,3}\$?$/.test(end)) {
-      throw new SheetsTransportError(
-        `Invalid Google Sheets range: ${range}`,
-        400,
-      );
-    }
-    const startColumn = parseColumnReference(start, range);
-    const endColumn =
-      end === undefined ? startColumn : parseColumnReference(end, range);
-    if (endColumn < startColumn) {
-      throw new SheetsTransportError(
-        `Invalid Google Sheets range: ${range}`,
-        400,
-      );
-    }
-    return {
-      sheetName,
-      startRow: 0,
-      startColumn,
-      endColumn,
-      hasCellPart: true,
-      hasColon,
-      rowOnly: false,
-      columnOnly: true,
-    };
-  }
+  return {
+    sheetName,
+    startRow: 0,
+    startColumn,
+    endColumn,
+    hasCellPart: true,
+    hasColon: end !== undefined,
+    rowOnly: false,
+    columnOnly: true,
+  };
+}
+
+function parseCellReferenceRange(
+  sheetName: string,
+  start: string,
+  end: string | undefined,
+  range: string,
+): ParsedSheetRange {
   const startCell = parseCellReference(start, range);
   if (end === undefined) {
     return {
@@ -281,10 +262,7 @@ function parseSheetRange(range: string): ParsedSheetRange {
   if (/^\$?[A-Za-z]{1,3}\$?$/.test(end)) {
     const endColumn = parseColumnReference(end, range);
     if (endColumn < startCell.column) {
-      throw new SheetsTransportError(
-        `Invalid Google Sheets range: ${range}`,
-        400,
-      );
+      invalidRange(range);
     }
     return {
       sheetName,
@@ -300,10 +278,7 @@ function parseSheetRange(range: string): ParsedSheetRange {
   if (/^\$?\d+$/.test(end)) {
     const endRow = parseRowReference(end, range);
     if (endRow < startCell.row) {
-      throw new SheetsTransportError(
-        `Invalid Google Sheets range: ${range}`,
-        400,
-      );
+      invalidRange(range);
     }
     return {
       sheetName,
@@ -318,10 +293,7 @@ function parseSheetRange(range: string): ParsedSheetRange {
   }
   const endCell = parseCellReference(end, range);
   if (endCell.row < startCell.row || endCell.column < startCell.column) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
+    invalidRange(range);
   }
   return {
     sheetName,
@@ -334,6 +306,37 @@ function parseSheetRange(range: string): ParsedSheetRange {
     rowOnly: false,
     columnOnly: false,
   };
+}
+
+function parseSheetRange(range: string): ParsedSheetRange {
+  const { sheetName, cellPart } = splitSheetRange(range);
+  if (sheetName === '') {
+    invalidRange(range);
+  }
+  if (cellPart === '') {
+    return {
+      sheetName,
+      startRow: 0,
+      startColumn: 0,
+      hasCellPart: false,
+      hasColon: false,
+      rowOnly: false,
+      columnOnly: false,
+    };
+  }
+  const parts = cellPart.split(':');
+  if (parts.length > 2 || parts.includes('')) {
+    invalidRange(range);
+  }
+  const start = parts[0] as string;
+  const end = parts[1];
+  if (/^\$?\d+$/.test(start)) {
+    return parseRowReferenceRange(sheetName, start, end, range);
+  }
+  if (/^\$?[A-Za-z]{1,3}\$?$/.test(start)) {
+    return parseColumnReferenceRange(sheetName, start, end, range);
+  }
+  return parseCellReferenceRange(sheetName, start, end, range);
 }
 
 function trimSheetValues(
@@ -478,13 +481,9 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
       const sheet = this.requireSheet(spreadsheet, parsed.sheetName);
       const dimensions = sheetDimensions(sheet.values);
       let startRow = parsed.startRow;
-      let endRow =
-        parsed.endRow === undefined ? dimensions.rows - 1 : parsed.endRow;
+      let endRow = parsed.endRow ?? dimensions.rows - 1;
       let startColumn = parsed.startColumn;
-      let endColumn =
-        parsed.endColumn === undefined
-          ? dimensions.columns - 1
-          : parsed.endColumn;
+      let endColumn = parsed.endColumn ?? dimensions.columns - 1;
       if (
         parsed.hasCellPart &&
         !parsed.hasColon &&
