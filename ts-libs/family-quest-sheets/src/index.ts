@@ -5,6 +5,7 @@ export * from './lib/google-sheets-transport';
 export * from './lib/migration';
 export * from './lib/migration-storage';
 export * from './lib/rows';
+export * from './lib/runtime-verification';
 export * from './lib/schema';
 export * from './lib/schema-contract';
 export * from './lib/schema-relationships';

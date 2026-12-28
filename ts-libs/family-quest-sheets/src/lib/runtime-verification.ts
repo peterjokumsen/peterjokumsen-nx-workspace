@@ -1,0 +1,238 @@
+import {
+  FamilyQuestError,
+  createSystemClock,
+  type Clock,
+  type IsoDateTime,
+} from '@peterjokumsen/family-quest/domain';
+import type {
+  FamilyQuestRuntimeEnvironment,
+  GoogleDriveTransport,
+} from './google-drive-transport';
+import {
+  FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
+  loadCanonicalFamilyQuestSchemaContract,
+  sha256Hex,
+} from './schema-contract';
+import { validateFamilyQuestV2Schema } from './schema-v2-validation';
+import type { GoogleSheetsTransport } from './transport';
+
+const RUNTIME_CONFIGURATION_MESSAGE =
+  'Family Quest runtime configuration is unavailable.';
+const DEFAULT_CACHE_TTL_MS = 300_000;
+
+export class FamilyQuestRuntimeConfigurationError extends FamilyQuestError {
+  constructor() {
+    super('internal-error', RUNTIME_CONFIGURATION_MESSAGE);
+    this.name = 'FamilyQuestRuntimeConfigurationError';
+  }
+}
+
+export interface FamilyQuestRuntimeConfig {
+  readonly environment: FamilyQuestRuntimeEnvironment;
+  readonly spreadsheetId: string;
+  readonly schemaAssetFileId: string;
+  readonly schemaAssetFolderId: string;
+  readonly expectedSchemaDigest?: string;
+  readonly schemaCacheTtlMs?: number;
+}
+
+export interface FamilyQuestRuntimeVerificationOptions {
+  readonly config: FamilyQuestRuntimeConfig;
+  readonly sheetsTransport: GoogleSheetsTransport;
+  readonly driveTransport: GoogleDriveTransport;
+  readonly clock?: Clock;
+}
+
+export interface VerifiedFamilyQuestRuntime {
+  readonly environment: FamilyQuestRuntimeEnvironment;
+  readonly schemaVersion: 2;
+  readonly layoutName: string;
+  readonly schemaDigest: string;
+  readonly verifiedAt: IsoDateTime;
+}
+
+export interface FamilyQuestRuntimeVerifier {
+  verify(): Promise<VerifiedFamilyQuestRuntime>;
+  verifyAfterWrite(): Promise<VerifiedFamilyQuestRuntime>;
+  invalidate(): void;
+}
+
+function assertNonEmptyIdentifier(value: unknown): asserts value is string {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 300 ||
+    /\s/.test(value)
+  ) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
+
+function validateConfig(config: FamilyQuestRuntimeConfig): void {
+  if (config.environment !== 'staging' && config.environment !== 'production') {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+  assertNonEmptyIdentifier(config.spreadsheetId);
+  assertNonEmptyIdentifier(config.schemaAssetFileId);
+  assertNonEmptyIdentifier(config.schemaAssetFolderId);
+  if (
+    config.expectedSchemaDigest !== undefined &&
+    config.expectedSchemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
+  ) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+  const ttl = config.schemaCacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  if (!Number.isInteger(ttl) || ttl <= 0) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
+
+function assertTransportEnvironment(
+  transport: unknown,
+  expected: FamilyQuestRuntimeEnvironment,
+): void {
+  const environment = (transport as { readonly environment?: unknown })
+    .environment;
+  if (environment !== expected) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
+
+async function performVerification(
+  options: FamilyQuestRuntimeVerificationOptions,
+  clock: Clock,
+): Promise<VerifiedFamilyQuestRuntime> {
+  try {
+    validateConfig(options.config);
+    assertTransportEnvironment(
+      options.sheetsTransport,
+      options.config.environment,
+    );
+    assertTransportEnvironment(
+      options.driveTransport,
+      options.config.environment,
+    );
+    const canonical = loadCanonicalFamilyQuestSchemaContract();
+    if (canonical.digest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    const metadata = await options.driveTransport.getFileMetadata(
+      options.config.schemaAssetFileId,
+    );
+    if (
+      metadata.id !== options.config.schemaAssetFileId ||
+      metadata.name !== 'schema.json' ||
+      !(metadata.parents ?? []).includes(options.config.schemaAssetFolderId)
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    const content = await options.driveTransport.getFileContent(
+      options.config.schemaAssetFileId,
+    );
+    if (
+      content !== canonical.raw ||
+      sha256Hex(content) !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    const spreadsheetMetadata = await options.sheetsTransport.getSpreadsheet(
+      options.config.spreadsheetId,
+    );
+    if (spreadsheetMetadata.spreadsheetId !== options.config.spreadsheetId) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    const validated = await validateFamilyQuestV2Schema(
+      options.sheetsTransport,
+      options.config.spreadsheetId,
+    );
+    if (
+      validated.schemaVersion !== 2 ||
+      validated.layoutName !== 'family-quest' ||
+      validated.schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
+    ) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    return {
+      environment: options.config.environment,
+      schemaVersion: 2,
+      layoutName: validated.layoutName,
+      schemaDigest: validated.schemaDigest,
+      verifiedAt: clock.now(),
+    };
+  } catch (error) {
+    if (error instanceof FamilyQuestRuntimeConfigurationError) {
+      throw error;
+    }
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
+
+export async function verifyFamilyQuestRuntime(
+  options: FamilyQuestRuntimeVerificationOptions,
+): Promise<VerifiedFamilyQuestRuntime> {
+  return performVerification(options, options.clock ?? createSystemClock());
+}
+
+export function createFamilyQuestRuntimeVerifier(
+  options: FamilyQuestRuntimeVerificationOptions,
+): FamilyQuestRuntimeVerifier {
+  const clock = options.clock ?? createSystemClock();
+  const ttl = options.config.schemaCacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  let cached:
+    | {
+        readonly verified: VerifiedFamilyQuestRuntime;
+        readonly expiresAtMs: number;
+      }
+    | undefined;
+  let inFlight: Promise<VerifiedFamilyQuestRuntime> | undefined;
+
+  const invalidate = (): void => {
+    cached = undefined;
+  };
+
+  const verify = async (): Promise<VerifiedFamilyQuestRuntime> => {
+    let nowMs: number;
+    try {
+      nowMs = Date.parse(clock.now());
+    } catch {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    if (!Number.isFinite(nowMs)) {
+      throw new FamilyQuestRuntimeConfigurationError();
+    }
+    if (cached !== undefined && nowMs < cached.expiresAtMs) {
+      return cached.verified;
+    }
+    if (inFlight !== undefined) {
+      return inFlight;
+    }
+    inFlight = performVerification(options, clock)
+      .then((verified) => {
+        cached = {
+          verified,
+          expiresAtMs: Date.parse(verified.verifiedAt) + ttl,
+        };
+        return verified;
+      })
+      .catch((error: unknown) => {
+        cached = undefined;
+        if (error instanceof FamilyQuestRuntimeConfigurationError) {
+          throw error;
+        }
+        throw new FamilyQuestRuntimeConfigurationError();
+      })
+      .finally(() => {
+        inFlight = undefined;
+      });
+    return inFlight;
+  };
+
+  return {
+    verify,
+    async verifyAfterWrite() {
+      invalidate();
+      return verify();
+    },
+    invalidate,
+  };
+}
