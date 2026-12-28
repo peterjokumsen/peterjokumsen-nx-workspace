@@ -5,6 +5,7 @@ import type {
   MemberId,
   ProgressEventId,
   QuestId,
+  RequestId,
   RevisionId,
 } from './ids';
 
@@ -20,10 +21,7 @@ export type IsoDate = string & {
   readonly [isoDateBrand]: 'IsoDate';
 };
 
-export const FAMILY_QUEST_SCHEMA_VERSION = 2 as const;
-export const FAMILY_QUEST_SCHEMA_VERSIONS = [1, 2] as const;
-export type FamilyQuestSchemaVersion =
-  (typeof FAMILY_QUEST_SCHEMA_VERSIONS)[number];
+export const FAMILY_QUEST_SCHEMA_VERSION = 3 as const;
 
 export const QUEST_STATUSES = [
   'open',
@@ -45,9 +43,6 @@ export type IdentityProvider = (typeof IDENTITY_PROVIDERS)[number];
 export const INVITATION_STATUSES = ['pending', 'accepted', 'revoked'] as const;
 export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
 
-export const ASSET_STORAGE_PROVIDERS = ['google-drive', 'synthetic'] as const;
-export type AssetStorageProvider = (typeof ASSET_STORAGE_PROVIDERS)[number];
-
 export const PROGRESS_EVENT_TYPES = [
   'started',
   'completed',
@@ -64,13 +59,55 @@ export const DISPUTE_RESOLUTION_OUTCOMES = [
 export type DisputeResolutionOutcome =
   (typeof DISPUTE_RESOLUTION_OUTCOMES)[number];
 
+export const REQUEST_STATUSES = [
+  'pending',
+  'processing',
+  'completed',
+  'failed',
+  'cancelled',
+] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+export const REQUEST_TYPES = [
+  'quest.create',
+  'content.edit',
+  'content.revert',
+  'quest.start',
+  'quest.complete',
+  'quest.dispute',
+  'quest.resolve-dispute',
+  'profile.edit',
+] as const;
+export type RequestType = (typeof REQUEST_TYPES)[number];
+
+export const REQUEST_ENTITY_TYPES = ['quest', 'character'] as const;
+export type RequestEntityType = (typeof REQUEST_ENTITY_TYPES)[number];
+
+export const ASSET_PURPOSES = [
+  'avatar',
+  'cover',
+  'comic',
+  'background',
+] as const;
+export type AssetPurpose = (typeof ASSET_PURPOSES)[number];
+
+export const ASSET_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
+export type AssetStyle = (typeof ASSET_STYLES)[number];
+
+export const ASSET_THEMES = ['light', 'dark', 'any'] as const;
+export type AssetTheme = (typeof ASSET_THEMES)[number];
+
+export const PROMPT_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
+export type PromptStyle = (typeof PROMPT_STYLES)[number];
+
 export interface Member {
   readonly id: MemberId;
   readonly displayName: string;
   readonly role: MemberRole;
   readonly status: MemberStatus;
-  readonly createdAt: IsoDateTime;
+  readonly createdAt?: IsoDateTime;
   readonly updatedAt?: IsoDateTime;
+  readonly identityProviderSubject?: string;
   readonly identityProvider?: IdentityProvider;
   readonly identitySubject?: string;
 }
@@ -79,7 +116,7 @@ export interface Character {
   readonly id: CharacterId;
   readonly memberId: MemberId | null;
   readonly name: string;
-  readonly title: string;
+  readonly title?: string;
   readonly characterClass?: string;
   readonly summary?: string;
   readonly signatureAbility?: string;
@@ -93,72 +130,46 @@ export interface Character {
   readonly sourceBlockId?: string;
 }
 
-export interface QuestCompletion {
-  readonly completedByMemberId: MemberId;
-  readonly completedAt: IsoDateTime;
-  readonly note?: string;
-}
-
-export interface QuestDispute {
-  readonly disputedByMemberId: MemberId;
-  readonly disputedAt: IsoDateTime;
-  readonly reason: string;
-  readonly originalCompletion: QuestCompletion;
-}
-
-export interface QuestDisputeResolution {
-  readonly resolvedByMemberId: MemberId;
-  readonly resolvedAt: IsoDateTime;
-  readonly reason: string;
-  readonly outcome: DisputeResolutionOutcome;
-}
-
 export interface Quest {
   readonly id: QuestId;
   readonly title: string;
   readonly objective?: string;
   readonly description: string;
+  readonly dueDate?: IsoDate;
   readonly status: QuestStatus;
   readonly reward?: string;
-  readonly dueDate?: IsoDate;
   readonly completedDate?: IsoDate;
   readonly completedByMemberId?: MemberId;
   readonly revision: number;
-  readonly createdAt: IsoDateTime;
   readonly updatedAt: IsoDateTime;
-  readonly createdByMemberId: MemberId;
   readonly sourceBlockId?: string;
   readonly sourceNote?: string;
-  readonly completion: QuestCompletion | null;
-  readonly completionHistory: readonly QuestCompletion[];
-  readonly dispute: QuestDispute | null;
-  readonly disputeResolution: QuestDisputeResolution | null;
 }
 
 export interface ProgressEvent {
   readonly id: ProgressEventId;
   readonly questId: QuestId;
-  readonly revision: number;
+  readonly revision?: number;
   readonly type: ProgressEventType;
-  readonly actorMemberId: MemberId;
-  readonly occurredAt: IsoDateTime;
-  readonly note?: string;
+  readonly actorMemberId?: MemberId;
+  readonly occurredAt?: IsoDateTime;
   readonly previousStatus?: QuestStatus;
   readonly newStatus?: QuestStatus;
   readonly reason?: string;
   readonly relatedEventId?: ProgressEventId;
   readonly sourceBlockId?: string;
+  readonly note?: string;
 }
 
 export interface Invitation {
   readonly id: InvitationId;
   readonly recipientLabel?: string;
-  readonly recipientIdentityProvider: IdentityProvider;
-  readonly recipientIdentitySubject: string;
+  readonly recipientIdentityProvider?: IdentityProvider;
+  readonly recipientIdentitySubject?: string;
   readonly role: MemberRole;
   readonly tokenHash: string;
-  readonly issuedByMemberId: MemberId;
-  readonly issuedAt: IsoDateTime;
+  readonly issuedByMemberId?: MemberId;
+  readonly issuedAt?: IsoDateTime;
   readonly expiresAt: IsoDateTime;
   readonly status: InvitationStatus;
   readonly acceptedByMemberId?: MemberId;
@@ -166,216 +177,61 @@ export interface Invitation {
   readonly revokedAt?: IsoDateTime;
 }
 
-export const EDITORIAL_REQUEST_STATUSES = [
-  'pending',
-  'processing',
-  'completed',
-  'failed',
-  'cancelled',
-] as const;
-export type EditorialRequestStatus =
-  (typeof EDITORIAL_REQUEST_STATUSES)[number];
+export interface RevisionRecord {
+  readonly id: RevisionId;
+  readonly entityType: string;
+  readonly entityId: string;
+  readonly actorId?: MemberId;
+  readonly occurredAt?: IsoDateTime;
+  readonly operation: string;
+  readonly previousVersion?: number;
+  readonly newVersion: number;
+  readonly reason?: string;
+  readonly idempotencyKey?: string;
+  readonly schemaVersion?: number;
+  readonly snapshot: Record<string, unknown> | null;
+}
 
-export interface EditorialRequest {
-  readonly id: string;
+export type QuestRevision = RevisionRecord;
+
+export interface AssetMetadata {
+  readonly id: AssetId;
+  readonly entityType?: string;
+  readonly entityId?: string;
+  readonly screen?: string;
+  readonly purpose: AssetPurpose;
+  readonly style: AssetStyle;
+  readonly theme: AssetTheme;
+  readonly driveFileId?: string;
+  readonly version: number;
+  readonly altText?: string;
+  readonly sortOrder: number;
+  readonly enabled: boolean;
+  readonly fileName?: string;
+  readonly folder?: string;
+  readonly sourceBlockId?: string;
+  readonly sourceReference?: string;
+  readonly checksumSha256?: string;
+}
+
+export interface FamilyQuestRequest {
+  readonly id: RequestId;
   readonly type: string;
   readonly payload: Record<string, unknown>;
   readonly requesterId: MemberId;
   readonly requestedAt: IsoDateTime;
   readonly targetEntityId?: string;
   readonly targetVersion?: number;
-  readonly status: EditorialRequestStatus;
+  readonly status: RequestStatus;
   readonly attemptId?: string;
-  readonly attemptCount: number;
+  readonly attemptCount?: number;
   readonly claimedAt?: IsoDateTime;
   readonly leaseUntil?: IsoDateTime;
   readonly resultReferences: readonly Record<string, unknown>[] | null;
   readonly errorSummary?: string;
-  readonly updatedAt: IsoDateTime;
-  readonly revision: number;
+  readonly updatedAt?: IsoDateTime;
+  readonly revision?: number;
   readonly idempotencyKey: string;
   readonly processorId?: string;
-}
-
-export interface AssetMetadata {
-  readonly id: AssetId;
-  readonly questId: QuestId | null;
-  readonly ownerMemberId: MemberId;
-  readonly kind: 'image';
-  readonly mediaType: string;
-  readonly byteSize: number;
-  readonly checksumSha256: string;
-  readonly storageProvider: AssetStorageProvider;
-  readonly storageKey: string;
-  readonly visibility: 'private';
-  readonly createdAt: IsoDateTime;
-}
-
-export const QUEST_REVISION_ACTIONS = [
-  'initial',
-  ...PROGRESS_EVENT_TYPES,
-] as const;
-export type QuestRevisionAction = (typeof QUEST_REVISION_ACTIONS)[number];
-
-export interface QuestRevision {
-  readonly id: RevisionId;
-  readonly schemaVersion: FamilyQuestSchemaVersion;
-  readonly questId: QuestId;
-  readonly revision: number;
-  readonly action: QuestRevisionAction;
-  readonly actorMemberId: MemberId;
-  readonly recordedAt: IsoDateTime;
-  readonly snapshot: Quest;
-  readonly reason?: string;
-  readonly previousSnapshot?: Quest | null;
-  readonly idempotencyKey?: string;
-}
-
-export const QUEST_ACTION_TYPES = [
-  'start',
-  'complete',
-  'dispute',
-  'resolve-dispute',
-] as const;
-export type QuestActionType = (typeof QUEST_ACTION_TYPES)[number];
-
-export type QuestTransitionRequest =
-  | { readonly type: 'start' }
-  | { readonly type: 'complete'; readonly note?: string }
-  | {
-      readonly type: 'dispute';
-      readonly reason: string;
-    }
-  | {
-      readonly type: 'resolve-dispute';
-      readonly reason: string;
-      readonly outcome: DisputeResolutionOutcome;
-    };
-
-export type QuestAction =
-  | {
-      readonly type: 'start';
-      readonly actorMemberId: MemberId;
-      readonly occurredAt: IsoDateTime;
-    }
-  | {
-      readonly type: 'complete';
-      readonly actorMemberId: MemberId;
-      readonly occurredAt: IsoDateTime;
-      readonly note?: string;
-    }
-  | {
-      readonly type: 'dispute';
-      readonly actorMemberId: MemberId;
-      readonly occurredAt: IsoDateTime;
-      readonly reason: string;
-    }
-  | {
-      readonly type: 'resolve-dispute';
-      readonly actorMemberId: MemberId;
-      readonly occurredAt: IsoDateTime;
-      readonly reason: string;
-      readonly outcome: DisputeResolutionOutcome;
-    };
-
-export interface Ability {
-  readonly id: string;
-  readonly characterId: CharacterId;
-  readonly name: string;
-  readonly description: string;
-  readonly isUltimate: boolean;
-  readonly isSignature: boolean;
-  readonly sortOrder: number;
-  readonly revision: number;
-}
-
-export interface QuestMilestone {
-  readonly id: string;
-  readonly questId: QuestId;
-  readonly title: string;
-  readonly description?: string;
-  readonly dueDate?: IsoDate;
-  readonly isCompleted: boolean;
-  readonly sortOrder: number;
-  readonly sourceBlockId?: string;
-}
-
-export interface Adventure {
-  readonly id: string;
-  readonly episode?: number;
-  readonly title: string;
-  readonly questId?: QuestId;
-  readonly locationId?: string;
-  readonly occurredDate?: IsoDate;
-  readonly description?: string;
-  readonly newCanon?: string;
-  readonly xp?: number;
-  readonly status: string;
-  readonly revision: number;
-  readonly updatedAt?: IsoDateTime;
-  readonly sourceBlockId?: string;
-}
-
-export interface InventoryItem {
-  readonly id: string;
-  readonly name: string;
-  readonly rarity?: string;
-  readonly effect?: string;
-  readonly characterId?: CharacterId;
-  readonly revision: number;
-  readonly sourceBlockId?: string;
-}
-
-export interface Location {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly status?: string;
-  readonly questId?: QuestId;
-  readonly revision: number;
-  readonly sourceBlockId?: string;
-}
-
-export interface Villain {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly revision: number;
-  readonly sourceBlockId?: string;
-}
-
-export const PROMPT_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
-export type PromptStyle = (typeof PROMPT_STYLES)[number];
-
-export interface Prompt {
-  readonly id: string;
-  readonly name: string;
-  readonly style: PromptStyle;
-  readonly prompt: string;
-  readonly sourceBlockId?: string;
-}
-
-export interface Campaign {
-  readonly id: string;
-  readonly title: string;
-  readonly content: string;
-  readonly revision: number;
-  readonly sourceBlockId?: string;
-}
-
-export interface GuideBlock {
-  readonly blockId: string;
-  readonly sortOrder: number;
-  readonly markdown: string;
-  readonly sourcePage: string;
-  readonly sourceSequence: number;
-}
-
-export interface MutationJournalEntry {
-  readonly id: string;
-  readonly operation: string;
-  readonly actorId?: string;
-  readonly occurredAt: IsoDateTime;
-  readonly idempotencyKey?: string;
-  readonly status?: string;
+  readonly processedAt?: IsoDateTime;
 }

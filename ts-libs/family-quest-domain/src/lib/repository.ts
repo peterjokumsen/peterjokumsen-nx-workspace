@@ -1,51 +1,37 @@
 import type { AuthenticatedActor } from './authorization';
 import type { VerifiedIdentity } from './identity';
-import type { IdempotencyKey, InvitationId, MemberId, QuestId } from './ids';
+import type { InvitationId, MemberId, QuestId } from './ids';
 import type {
   AssetMetadata,
   Character,
+  FamilyQuestRequest,
   IdentityProvider,
   Invitation,
-  IsoDateTime,
   Member,
   MemberRole,
   ProgressEvent,
   Quest,
   QuestRevision,
-  QuestTransitionRequest,
 } from './models';
 
-export interface TransitionQuestInput {
-  readonly questId: QuestId;
-  readonly expectedRevision: number;
-  readonly idempotencyKey: IdempotencyKey;
-  readonly transition: QuestTransitionRequest;
-}
-
-export interface QuestMutationResult {
-  readonly quest: Quest;
-  readonly revision: QuestRevision;
-  readonly progressEvent: ProgressEvent;
-}
-
 export interface CreateInvitationInput {
-  readonly idempotencyKey: IdempotencyKey;
+  readonly idempotencyKey: string;
   readonly recipientLabel: string;
   readonly recipientIdentityProvider: IdentityProvider;
   readonly recipientIdentitySubject: string;
   readonly role: MemberRole;
   readonly tokenHash: string;
-  readonly expiresAt: IsoDateTime;
+  readonly expiresAt: string;
 }
 
 export interface RevokeInvitationInput {
   readonly invitationId: InvitationId;
-  readonly idempotencyKey: IdempotencyKey;
+  readonly idempotencyKey: string;
 }
 
 export interface ClaimInvitationInput {
   readonly invitationId: InvitationId;
-  readonly idempotencyKey: IdempotencyKey;
+  readonly idempotencyKey: string;
   readonly tokenHash: string;
   readonly memberId: MemberId;
   readonly displayName: string;
@@ -56,7 +42,7 @@ export interface ClaimInvitationResult {
   readonly member: Member;
 }
 
-export interface FamilyQuestRepository {
+export interface FamilyQuestContentRepository {
   listQuests(actor: AuthenticatedActor): Promise<readonly Quest[]>;
   getQuest(actor: AuthenticatedActor, questId: QuestId): Promise<Quest>;
   listQuestRevisions(
@@ -69,6 +55,21 @@ export interface FamilyQuestRepository {
   ): Promise<readonly ProgressEvent[]>;
   listMembers(actor: AuthenticatedActor): Promise<readonly Member[]>;
   listCharacters(actor: AuthenticatedActor): Promise<readonly Character[]>;
+  listAssets(actor: AuthenticatedActor): Promise<readonly AssetMetadata[]>;
+  resolveMemberByIdentity(identity: VerifiedIdentity): Promise<Member | null>;
+}
+
+export interface FamilyQuestRequestRepository {
+  submitRequest(
+    actor: AuthenticatedActor,
+    input: unknown,
+  ): Promise<FamilyQuestRequest>;
+  listRequests(
+    actor: AuthenticatedActor,
+  ): Promise<readonly FamilyQuestRequest[]>;
+}
+
+export interface FamilyQuestIdentityRepository {
   listInvitations(actor: AuthenticatedActor): Promise<readonly Invitation[]>;
   createInvitation(
     actor: AuthenticatedActor,
@@ -82,10 +83,9 @@ export interface FamilyQuestRepository {
     identity: VerifiedIdentity,
     input: ClaimInvitationInput,
   ): Promise<ClaimInvitationResult>;
-  resolveMemberByIdentity(identity: VerifiedIdentity): Promise<Member | null>;
-  listAssets(actor: AuthenticatedActor): Promise<readonly AssetMetadata[]>;
-  transitionQuest(
-    actor: AuthenticatedActor,
-    input: TransitionQuestInput,
-  ): Promise<QuestMutationResult>;
 }
+
+export interface FamilyQuestRepository
+  extends FamilyQuestContentRepository,
+    FamilyQuestRequestRepository,
+    FamilyQuestIdentityRepository {}

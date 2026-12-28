@@ -10,12 +10,13 @@ import type {
 } from '@peterjokumsen/family-quest/domain';
 import {
   createFamilyQuestRuntimeVerifier,
-  createVerifiedFamilyQuestRepositoryV2,
+  createVerifiedFamilyQuestRepository,
   detectFamilyQuestSchemaLayout,
   exchangeServiceAccountToken,
   FamilyQuestRuntimeConfigurationError,
   GoogleDriveHttpTransport,
   GoogleSheetsHttpTransport,
+  SheetsFamilyQuestRepository,
   signServiceAccountJwt,
   type FamilyQuestRuntimeVerifier,
   type FamilyQuestSchemaDetectionReport,
@@ -139,15 +140,15 @@ export function createLocalStagingRuntime(
     driveTransport,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
-  const repository = createVerifiedFamilyQuestRepositoryV2(
-    {
+  const repository = createVerifiedFamilyQuestRepository(
+    new SheetsFamilyQuestRepository({
       transport: sheetsTransport,
       spreadsheetId: loadedConfig.config.spreadsheetId,
       environment: 'staging',
-      activation: 'enabled',
       ...(options.clock === undefined ? {} : { clock: options.clock }),
-      // Deliberately no serializer: reads work, all mutation paths fail closed.
-    },
+      // Deliberately write-disabled: reads work, request/invitation writes fail closed.
+      writeEnabled: false,
+    }),
     verifier,
   );
   const api = createFamilyQuestApi({
@@ -602,7 +603,7 @@ export function formatVerificationStartupFailure(error: unknown): string {
     case 'spreadsheet-metadata':
       return 'Family Quest staging resources failed startup verification at spreadsheet metadata. Check the configured staging spreadsheet ID and Sheets read permission/API enablement.';
     case 'spreadsheet-schema':
-      return 'Family Quest staging resources failed startup verification: the staging spreadsheet is incompatible with the target v2 schema contract (for example legacy 17-tab layout, missing/extra tabs, headers, Meta values, row validation or relationships). No migration or data changes were attempted; staging reconciliation requires separate owner authorization.';
+      return 'Family Quest staging resources failed startup verification: the staging spreadsheet is incompatible with the canonical schema version 3 contract (for example legacy 17-tab layout, missing/extra tabs, headers, Meta values or row validation). No migration or data changes were attempted; staging reconciliation requires separate owner authorization.';
     case 'enabled-assets':
       return 'Family Quest staging resources failed startup verification for enabled Drive assets. Check enabled asset metadata, folder membership, file size and SHA-256 digest.';
     case 'provider':
@@ -616,9 +617,11 @@ function describeSchemaLayout(
   report: FamilyQuestSchemaDetectionReport,
 ): readonly string[] {
   const details: string[] = [];
-  if (report.layout !== 'target-v2') {
+  if (report.layout !== 'canonical-v3') {
     if (report.tabs.missing.length > 0) {
-      details.push(`Missing target tabs: ${report.tabs.missing.join(', ')}.`);
+      details.push(
+        `Missing canonical tabs: ${report.tabs.missing.join(', ')}.`,
+      );
     }
     if (report.tabs.unexpected.length > 0) {
       details.push(`Unexpected tabs: ${report.tabs.unexpected.join(', ')}.`);
@@ -633,9 +636,9 @@ function describeSchemaLayout(
     ].sort((left, right) => left.localeCompare(right));
     details.push(`Header issues on: ${sheets.join(', ')}.`);
   }
-  if (details.length === 0 && report.layout === 'target-v2') {
+  if (details.length === 0 && report.layout === 'canonical-v3') {
     details.push(
-      'Target v2 tabs and headers matched; failure is in Meta, row or relationship validation (values redacted).',
+      'Canonical v3 tabs and headers matched; failure is in Meta, row or relationship validation (values redacted).',
     );
   }
   return details;

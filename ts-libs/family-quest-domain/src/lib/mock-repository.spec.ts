@@ -5,824 +5,859 @@ import {
   AuthorizationError,
   DomainValidationError,
   IdempotencyConflictError,
-  InvalidTransitionError,
   NotFoundError,
-  RevisionConflictError,
 } from './errors';
 import {
-  SYNTHETIC_ASSETS,
-  SYNTHETIC_CHARACTERS,
   SYNTHETIC_FAMILY_QUESTS,
-  SYNTHETIC_INVITATIONS,
+  SYNTHETIC_IDENTITIES_BY_MEMBER,
   SYNTHETIC_MEMBERS,
-  SYNTHETIC_PROGRESS_EVENTS,
-  SYNTHETIC_QUEST_REVISIONS,
 } from './fixtures';
 import {
-  parseIdempotencyKey,
   parseInvitationId,
   parseMemberId,
   parseQuestId,
+  parseRequestId,
 } from './ids';
-import { SyntheticFamilyQuestRepository } from './mock-repository';
-import { parseIsoDateTime } from './validation';
+import {
+  createSyntheticFamilyQuestEnvironment,
+  SyntheticFamilyQuestRepository,
+  SyntheticFamilyQuestState,
+} from './mock-repository';
+import type { FamilyQuestRequest, Invitation } from './models';
 
-const adminRobin: AuthenticatedActor = {
+const robinActor: AuthenticatedActor = {
   memberId: parseMemberId('member-robin'),
 };
-const adminSage: AuthenticatedActor = {
+const sageActor: AuthenticatedActor = {
   memberId: parseMemberId('member-sage'),
 };
-const memberRowan: AuthenticatedActor = {
+const rowanActor: AuthenticatedActor = {
   memberId: parseMemberId('member-rowan'),
 };
-const revokedCasey: AuthenticatedActor = {
+const caseyActor: AuthenticatedActor = {
   memberId: parseMemberId('member-casey'),
 };
 const unknownActor: AuthenticatedActor = {
   memberId: parseMemberId('member-unknown'),
 };
-const malformedActor = {
-  memberId: 'Bad Actor' as AuthenticatedActor['memberId'],
-};
-
-const lanternId = parseQuestId('quest-lantern-hollow');
-const picnicId = parseQuestId('quest-picnic-meadow');
-const libraryId = parseQuestId('quest-library-map');
-const missingQuestId = parseQuestId('quest-missing');
 
 describe('FamilyQuestRepository contract (deterministic synthetic mock)', () => {
-  it('returns deterministic synthetic reads without Sheets transaction assumptions', async () => {
-    const first = new SyntheticFamilyQuestRepository();
-    const second = new SyntheticFamilyQuestRepository();
-
-    const quests = await first.listQuests(adminRobin);
-    expect(quests).toEqual(SYNTHETIC_FAMILY_QUESTS);
-    expect(await first.listQuests(memberRowan)).toBe(quests);
-    expect(await second.listQuests(adminSage)).toEqual(quests);
-    expect(await first.getQuest(adminRobin, lanternId)).toBe(
-      SYNTHETIC_FAMILY_QUESTS[0],
-    );
-    expect(await first.listMembers(adminRobin)).toEqual(SYNTHETIC_MEMBERS);
-    expect(await first.listCharacters(adminRobin)).toEqual(
-      SYNTHETIC_CHARACTERS,
-    );
-    expect(await first.listAssets(adminRobin)).toEqual(SYNTHETIC_ASSETS);
-    expect(await first.listInvitations(adminRobin)).toEqual(
-      SYNTHETIC_INVITATIONS,
-    );
-    await expect(first.listInvitations(memberRowan)).rejects.toThrow(
-      AuthorizationError,
-    );
-
-    await expect(
-      first.listQuestRevisions(adminRobin, lanternId),
-    ).resolves.toEqual(
-      SYNTHETIC_QUEST_REVISIONS.filter(
-        (revision) => revision.questId === lanternId,
-      ),
-    );
-    await expect(
-      first.listQuestRevisions(adminRobin, picnicId),
-    ).resolves.toEqual(
-      SYNTHETIC_QUEST_REVISIONS.filter(
-        (revision) => revision.questId === picnicId,
-      ),
-    );
-    await expect(
-      first.listProgressEvents(adminRobin, lanternId),
-    ).resolves.toEqual([]);
-    await expect(
-      first.listProgressEvents(adminRobin, libraryId),
-    ).resolves.toEqual(
-      SYNTHETIC_PROGRESS_EVENTS.filter((event) => event.questId === libraryId),
-    );
-  });
-
-  it('denies unknown, revoked and malformed actors and missing quests', async () => {
+  it('returns deterministic reads and enforces active-member authorization', async () => {
     const repository = new SyntheticFamilyQuestRepository();
+    await expect(repository.listQuests(robinActor)).resolves.toEqual(
+      SYNTHETIC_FAMILY_QUESTS,
+    );
+    await expect(
+      repository.getQuest(robinActor, parseQuestId('quest-lantern-hollow')),
+    ).resolves.toMatchObject({
+      id: 'quest-lantern-hollow',
+      status: 'open',
+    });
+    await expect(
+      repository.listQuestRevisions(
+        robinActor,
+        parseQuestId('quest-library-map'),
+      ),
+    ).resolves.toHaveLength(2);
+    await expect(
+      repository.listProgressEvents(
+        rowanActor,
+        parseQuestId('quest-picnic-meadow'),
+      ),
+    ).resolves.toHaveLength(1);
+    await expect(repository.listMembers(rowanActor)).resolves.toHaveLength(4);
+    await expect(repository.listCharacters(rowanActor)).resolves.toHaveLength(
+      3,
+    );
+    await expect(repository.listAssets(rowanActor)).resolves.toHaveLength(1);
+    await expect(repository.listRequests(rowanActor)).resolves.toEqual([]);
 
     await expect(repository.listQuests(unknownActor)).rejects.toThrow(
       AuthenticationError,
     );
-    await expect(repository.listQuests(revokedCasey)).rejects.toThrow(
+    await expect(repository.listQuests(caseyActor)).rejects.toThrow(
       AuthorizationError,
     );
-    await expect(repository.listQuests(malformedActor)).rejects.toThrow(
-      DomainValidationError,
-    );
     await expect(
-      repository.getQuest(adminRobin, 'Bad' as typeof lanternId),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.getQuest(adminRobin, missingQuestId),
+      repository.getQuest(robinActor, parseQuestId('quest-missing')),
     ).rejects.toThrow(NotFoundError);
-    await expect(
-      repository.listQuestRevisions(adminRobin, missingQuestId),
-    ).rejects.toThrow(NotFoundError);
-    await expect(
-      repository.listProgressEvents(adminRobin, missingQuestId),
-    ).rejects.toThrow(NotFoundError);
-    await expect(repository.listMembers(revokedCasey)).rejects.toThrow(
-      AuthorizationError,
-    );
-    await expect(repository.listCharacters(revokedCasey)).rejects.toThrow(
-      AuthorizationError,
-    );
-    await expect(repository.listAssets(revokedCasey)).rejects.toThrow(
-      AuthorizationError,
-    );
-    await expect(repository.listInvitations(unknownActor)).rejects.toThrow(
-      AuthenticationError,
-    );
   });
 
-  it('applies transitions with revision history, idempotent retries and conflict detection', async () => {
+  it('resolves only explicit verified identity bindings', async () => {
     const repository = new SyntheticFamilyQuestRepository();
-    const input = {
-      questId: lanternId,
-      expectedRevision: 1,
-      idempotencyKey: parseIdempotencyKey('retry-start-1'),
-      transition: { type: 'start' as const },
-    };
-
-    const first = await repository.transitionQuest(memberRowan, input);
-    expect(first.quest).toMatchObject({
-      id: lanternId,
-      status: 'in-progress',
-      revision: 2,
-      updatedAt: '2026-01-10T00:00:00.000Z',
-    });
-    expect(first.progressEvent).toEqual({
-      id: 'progress-quest-lantern-hollow-2',
-      questId: lanternId,
-      revision: 2,
-      type: 'started',
-      actorMemberId: 'member-rowan',
-      occurredAt: '2026-01-10T00:00:00.000Z',
-      previousStatus: 'open',
-      newStatus: 'in-progress',
-    });
-    expect(first.revision).toMatchObject({
-      id: 'revision-quest-lantern-hollow-2',
-      schemaVersion: 2,
-      questId: lanternId,
-      revision: 2,
-      action: 'started',
-      actorMemberId: 'member-rowan',
-      recordedAt: '2026-01-10T00:00:00.000Z',
-      snapshot: first.quest,
-    });
-
-    const retry = await repository.transitionQuest(memberRowan, input);
-    expect(retry).toBe(first);
-    expect(
-      await repository.listQuestRevisions(adminRobin, lanternId),
-    ).toHaveLength(2);
-    expect(
-      await repository.listProgressEvents(adminRobin, lanternId),
-    ).toHaveLength(1);
-
     await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        expectedRevision: 2,
-      }),
-    ).rejects.toThrow(IdempotencyConflictError);
-    await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('retry-start-2'),
-      }),
-    ).rejects.toThrow(RevisionConflictError);
-    await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        questId: missingQuestId,
-        idempotencyKey: parseIdempotencyKey('retry-start-3'),
-      }),
-    ).rejects.toThrow(NotFoundError);
-    await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        expectedRevision: 0,
-        idempotencyKey: parseIdempotencyKey('retry-start-4'),
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        idempotencyKey: 'x' as unknown as typeof input.idempotencyKey,
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('retry-start-5'),
-        transition: { type: 'dispute', reason: '' },
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.transitionQuest(memberRowan, {
-        ...input,
-        questId: picnicId,
-        idempotencyKey: parseIdempotencyKey('retry-start-6'),
-        transition: { type: 'start' },
-      }),
-    ).rejects.toThrow(InvalidTransitionError);
-  });
-
-  it('supports completion, dispute, resolution and reopen history through the contract', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
-
-    const completed = await repository.transitionQuest(memberRowan, {
-      questId: picnicId,
-      expectedRevision: 1,
-      idempotencyKey: parseIdempotencyKey('complete-picnic'),
-      transition: { type: 'complete', note: '  Finished picnic  ' },
-    });
-    expect(completed.quest.status).toBe('completed');
-    expect(completed.quest.completion).toEqual({
-      completedByMemberId: 'member-rowan',
-      completedAt: '2026-01-10T00:00:00.000Z',
-      note: 'Finished picnic',
-    });
-    expect(completed.quest.completionHistory).toHaveLength(1);
-    expect(completed.progressEvent).toMatchObject({
-      type: 'completed',
-      note: 'Finished picnic',
-    });
-    expect(completed.revision.action).toBe('completed');
-
-    const disputed = await repository.transitionQuest(adminSage, {
-      questId: picnicId,
-      expectedRevision: 2,
-      idempotencyKey: parseIdempotencyKey('dispute-picnic'),
-      transition: { type: 'dispute', reason: '  Check details  ' },
-    });
-    expect(disputed.quest.status).toBe('disputed');
-    expect(disputed.quest.completion).toEqual(completed.quest.completion);
-    expect(disputed.quest.dispute).toEqual({
-      disputedByMemberId: 'member-sage',
-      disputedAt: '2026-01-10T00:01:00.000Z',
-      reason: 'Check details',
-      originalCompletion: completed.quest.completion,
-    });
-    expect(disputed.progressEvent).toMatchObject({
-      type: 'disputed',
-      reason: 'Check details',
-      previousStatus: 'completed',
-      newStatus: 'disputed',
-    });
-    expect(disputed.progressEvent).not.toHaveProperty('note');
-    expect(disputed.revision.action).toBe('disputed');
-
-    const reopened = await repository.transitionQuest(adminRobin, {
-      questId: picnicId,
-      expectedRevision: 3,
-      idempotencyKey: parseIdempotencyKey('reopen-picnic'),
-      transition: {
-        type: 'resolve-dispute',
-        reason: 'Reopen for context',
-        outcome: 'reopened',
-      },
-    });
-    expect(reopened.quest.status).toBe('open');
-    expect(reopened.quest.completion).toBeNull();
-    expect(reopened.quest.completionHistory).toEqual(
-      completed.quest.completionHistory,
-    );
-    expect(reopened.quest.dispute).toEqual(disputed.quest.dispute);
-    expect(reopened.quest.disputeResolution).toMatchObject({
-      resolvedByMemberId: 'member-robin',
-      reason: 'Reopen for context',
-      outcome: 'reopened',
-    });
-    expect(reopened.progressEvent).toMatchObject({
-      type: 'reopened',
-      reason: 'Reopen for context',
-      previousStatus: 'disputed',
-      newStatus: 'open',
-    });
-    expect(reopened.progressEvent).not.toHaveProperty('note');
-    expect(reopened.revision.action).toBe('reopened');
-
-    const revisions = await repository.listQuestRevisions(adminRobin, picnicId);
-    expect(revisions.map((revision) => revision.action)).toEqual([
-      'initial',
-      'completed',
-      'disputed',
-      'reopened',
-    ]);
-    expect(revisions.map((revision) => revision.revision)).toEqual([
-      1, 2, 3, 4,
-    ]);
-    expect(revisions[0].snapshot.status).toBe('in-progress');
-    expect(revisions[3].snapshot).toEqual(reopened.quest);
-
-    const events = await repository.listProgressEvents(adminRobin, picnicId);
-    expect(events.map((event) => event.type)).toEqual([
-      'started',
-      'completed',
-      'disputed',
-      'reopened',
-    ]);
-
-    const upheldRepository = new SyntheticFamilyQuestRepository();
-    const libraryDispute = await upheldRepository.transitionQuest(memberRowan, {
-      questId: libraryId,
-      expectedRevision: 1,
-      idempotencyKey: parseIdempotencyKey('dispute-library'),
-      transition: { type: 'dispute', reason: 'Review synthetic completion' },
-    });
-    expect(libraryDispute.quest.dispute?.originalCompletion).toEqual(
-      SYNTHETIC_FAMILY_QUESTS[2].completion,
-    );
-    const upheld = await upheldRepository.transitionQuest(adminRobin, {
-      questId: libraryId,
-      expectedRevision: 2,
-      idempotencyKey: parseIdempotencyKey('uphold-library'),
-      transition: {
-        type: 'resolve-dispute',
-        reason: 'Upheld',
-        outcome: 'upheld-completion',
-      },
-    });
-    expect(upheld.quest.status).toBe('completed');
-    expect(upheld.quest.completion).toEqual(
-      SYNTHETIC_FAMILY_QUESTS[2].completion,
-    );
-    expect(upheld.quest.dispute).toEqual(libraryDispute.quest.dispute);
-    expect(upheld.quest.disputeResolution).toMatchObject({
-      outcome: 'upheld-completion',
-      reason: 'Upheld',
-    });
-    expect(upheld.progressEvent.type).toBe('dispute-resolved');
-    expect(upheld.revision.action).toBe('dispute-resolved');
-
-    const noNoteRepository = new SyntheticFamilyQuestRepository();
-    const withoutNote = await noNoteRepository.transitionQuest(memberRowan, {
-      questId: picnicId,
-      expectedRevision: 1,
-      idempotencyKey: parseIdempotencyKey('complete-picnic-no-note'),
-      transition: { type: 'complete' },
-    });
-    expect(withoutNote.quest.completion).toEqual({
-      completedByMemberId: 'member-rowan',
-      completedAt: '2026-01-10T00:00:00.000Z',
-    });
-    expect(withoutNote.progressEvent).not.toHaveProperty('note');
-  });
-
-  it('creates invitations with admin authorization, deterministic IDs and idempotency', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
-    const input = {
-      idempotencyKey: parseIdempotencyKey('invite-1'),
-      recipientLabel: 'new-synthetic-member',
-      recipientIdentityProvider: 'github' as const,
-      recipientIdentitySubject: 'new-synthetic-member',
-      role: 'member' as const,
-      tokenHash: 'c'.repeat(64),
-      expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
-    };
-
-    const created = await repository.createInvitation(adminSage, input);
-    expect(created).toEqual({
-      id: 'invitation-synthetic-2',
-      recipientLabel: 'new-synthetic-member',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'new-synthetic-member',
-      role: 'member',
-      tokenHash: 'c'.repeat(64),
-      issuedByMemberId: 'member-sage',
-      issuedAt: '2026-01-10T00:00:00.000Z',
-      expiresAt: '2026-01-20T00:00:00.000Z',
-      status: 'pending',
-    });
-    expect(await repository.createInvitation(adminSage, input)).toBe(created);
-    expect(await repository.listInvitations(adminRobin)).toEqual([
-      ...SYNTHETIC_INVITATIONS,
-      created,
-    ]);
-    await expect(
-      repository.createInvitation(adminSage, { ...input, role: 'admin' }),
-    ).rejects.toThrow(IdempotencyConflictError);
-
-    const second = await repository.createInvitation(adminSage, {
-      ...input,
-      idempotencyKey: parseIdempotencyKey('invite-2'),
-    });
-    expect(second.id).toBe('invitation-synthetic-3');
-    await expect(
-      repository.createInvitation(memberRowan, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-3'),
-      }),
-    ).rejects.toThrow(AuthorizationError);
-    await expect(
-      repository.createInvitation(revokedCasey, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-4'),
-      }),
-    ).rejects.toThrow(AuthorizationError);
-    await expect(
-      repository.createInvitation(unknownActor, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-5'),
-      }),
-    ).rejects.toThrow(AuthenticationError);
-    await expect(
-      repository.createInvitation(adminRobin, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-6'),
-        recipientLabel: ' ',
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.createInvitation(adminRobin, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-6a'),
-        recipientIdentityProvider: 'other' as 'github',
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.createInvitation(adminRobin, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-6b'),
-        recipientIdentitySubject: ' ',
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.createInvitation(adminRobin, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-7'),
-        role: 'owner' as 'member',
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.createInvitation(adminRobin, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-8'),
-        tokenHash: 'short',
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.createInvitation(adminRobin, {
-        ...input,
-        idempotencyKey: parseIdempotencyKey('invite-9'),
-        expiresAt: parseIsoDateTime('2026-01-05T00:00:00.000Z', 'test'),
-      }),
-    ).rejects.toThrow(DomainValidationError);
-
-    const afterFailures = await repository.createInvitation(adminRobin, {
-      ...input,
-      idempotencyKey: parseIdempotencyKey('invite-10'),
-      expiresAt: parseIsoDateTime('2026-01-21T00:00:00.000Z', 'test'),
-    });
-    expect(afterFailures.id).toBe('invitation-synthetic-4');
-  });
-
-  it('shares idempotency keys across operations and supports an injected deterministic clock', async () => {
-    const sharedKey = parseIdempotencyKey('shared-operation-key');
-    const repository = new SyntheticFamilyQuestRepository();
-    await repository.transitionQuest(adminRobin, {
-      questId: lanternId,
-      expectedRevision: 1,
-      idempotencyKey: sharedKey,
-      transition: { type: 'start' },
-    });
-    await expect(
-      repository.createInvitation(adminRobin, {
-        idempotencyKey: sharedKey,
-        recipientLabel: 'new-synthetic-member',
-        recipientIdentityProvider: 'github',
-        recipientIdentitySubject: 'new-synthetic-member',
-        role: 'member',
-        tokenHash: 'd'.repeat(64),
-        expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
-      }),
-    ).rejects.toThrow(IdempotencyConflictError);
-
-    const clockRepository = new SyntheticFamilyQuestRepository({
-      clock: createDeterministicClock('2026-05-01T00:00:00.000Z', 1000),
-    });
-    const result = await clockRepository.transitionQuest(memberRowan, {
-      questId: lanternId,
-      expectedRevision: 1,
-      idempotencyKey: parseIdempotencyKey('custom-clock-start'),
-      transition: { type: 'start' },
-    });
-    expect(result.quest.updatedAt).toBe('2026-05-01T00:00:00.000Z');
-    expect(result.progressEvent.occurredAt).toBe('2026-05-01T00:00:00.000Z');
-  });
-
-  it('resolves bound synthetic identities and rejects revoked or unknown bindings', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
-
-    await expect(
-      repository.resolveMemberByIdentity({
-        provider: 'github',
-        subject: 'synthetic-robin',
-      }),
+      repository.resolveMemberByIdentity(
+        SYNTHETIC_IDENTITIES_BY_MEMBER[parseMemberId('member-robin')],
+      ),
     ).resolves.toMatchObject({ id: 'member-robin', role: 'admin' });
     await expect(
       repository.resolveMemberByIdentity({
-        provider: 'microsoft-entra',
-        subject: 'synthetic-sage',
-      }),
-    ).resolves.toMatchObject({ id: 'member-sage', role: 'admin' });
-    await expect(
-      repository.resolveMemberByIdentity({
         provider: 'github',
-        subject: 'unbound-synthetic',
+        subject: 'synthetic-unknown',
       }),
     ).resolves.toBeNull();
+
+    const legacyRepository = new SyntheticFamilyQuestRepository({
+      members: [
+        {
+          id: parseMemberId('member-legacy'),
+          displayName: 'Legacy',
+          role: 'admin',
+          status: 'active',
+          identityProviderSubject: 'github:synthetic-legacy',
+        },
+      ],
+      characters: [],
+      quests: [],
+      revisions: [],
+      progressEvents: [],
+      invitations: [],
+      assets: [],
+    });
     await expect(
-      repository.resolveMemberByIdentity({
+      legacyRepository.resolveMemberByIdentity({
         provider: 'github',
-        subject: 'synthetic-casey',
+        subject: 'synthetic-legacy',
       }),
-    ).resolves.toMatchObject({ id: 'member-casey', status: 'revoked' });
-    await expect(
-      repository.resolveMemberByIdentity({
-        provider: 'other' as 'github',
-        subject: 'x',
-      }),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.resolveMemberByIdentity({
-        provider: 'github',
-        subject: '',
-      }),
-    ).rejects.toThrow(DomainValidationError);
+    ).resolves.toBeNull();
   });
 
-  it('claims recipient-bound invitations once and binds the verified identity', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
-    const identity = {
-      provider: 'github' as const,
-      subject: 'synthetic-new-member',
-    };
-    const tokenHash = 'e'.repeat(64);
-    const invitation = await repository.createInvitation(adminSage, {
-      idempotencyKey: parseIdempotencyKey('invite-claim-1'),
-      recipientLabel: 'New Member',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-new-member',
-      role: 'member',
-      tokenHash,
-      expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
-    });
-    const claimInput = {
-      invitationId: parseInvitationId(invitation.id),
-      idempotencyKey: parseIdempotencyKey('claim-1'),
-      tokenHash,
-      memberId: parseMemberId('member-new-synthetic'),
-      displayName: 'New Member',
+  it('submits all supported request types idempotently without changing canonical content', async () => {
+    const { repository, processor } = createSyntheticFamilyQuestEnvironment();
+    const before = {
+      quests: await repository.listQuests(robinActor),
+      characters: await repository.listCharacters(robinActor),
+      members: await repository.listMembers(robinActor),
+      revisions: await repository.listQuestRevisions(
+        robinActor,
+        parseQuestId('quest-library-map'),
+      ),
     };
 
-    const first = await repository.claimInvitation(identity, claimInput);
-    expect(first.member).toEqual({
-      id: 'member-new-synthetic',
-      displayName: 'New Member',
-      role: 'member',
-      status: 'active',
-      createdAt: '2026-01-10T00:01:00.000Z',
-    });
-    expect(first.invitation).toMatchObject({
-      id: invitation.id,
-      status: 'accepted',
-      acceptedByMemberId: 'member-new-synthetic',
-    });
-    expect(await repository.claimInvitation(identity, claimInput)).toBe(first);
-    await expect(
-      repository.claimInvitation(identity, {
-        ...claimInput,
-        invitationId: parseInvitationId('invitation-missing'),
-        idempotencyKey: parseIdempotencyKey('claim-missing'),
-      }),
-    ).rejects.toThrow(NotFoundError);
-    await expect(repository.resolveMemberByIdentity(identity)).resolves.toEqual(
-      first.member,
-    );
-    expect(await repository.listMembers(adminRobin)).toContainEqual(
-      first.member,
-    );
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-new-member' },
-        {
-          ...claimInput,
-          idempotencyKey: parseIdempotencyKey('claim-replay-new-key'),
-        },
-      ),
-    ).rejects.toThrow(AuthorizationError);
-  });
-
-  it('rejects invalid, expired, wrong-recipient, revoked and duplicate invitation claims', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
-    const baseInvitation = await repository.createInvitation(adminRobin, {
-      idempotencyKey: parseIdempotencyKey('invite-invalid-1'),
-      recipientLabel: 'Recipient',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-recipient',
-      role: 'member',
-      tokenHash: 'f'.repeat(64),
-      expiresAt: parseIsoDateTime('2026-01-20T00:00:00.000Z', 'test'),
-    });
-    const baseClaim = {
-      invitationId: parseInvitationId(baseInvitation.id),
-      idempotencyKey: parseIdempotencyKey('claim-invalid-1'),
-      tokenHash: 'f'.repeat(64),
-      memberId: parseMemberId('member-recipient'),
-      displayName: 'Recipient',
-    };
-
-    await expect(
-      repository.claimInvitation(
-        { provider: 'other' as 'github', subject: 'synthetic-recipient' },
-        baseClaim,
-      ),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-recipient' },
-        { ...baseClaim, tokenHash: 'short' },
-      ),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-recipient' },
-        { ...baseClaim, memberId: 'Bad' as typeof baseClaim.memberId },
-      ),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-recipient' },
-        { ...baseClaim, displayName: ' ' },
-      ),
-    ).rejects.toThrow(DomainValidationError);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'different-recipient' },
-        baseClaim,
-      ),
-    ).rejects.toThrow(AuthorizationError);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-recipient' },
-        { ...baseClaim, tokenHash: 'a'.repeat(64) },
-      ),
-    ).rejects.toThrow(AuthenticationError);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-recipient' },
-        { ...baseClaim, memberId: parseMemberId('member-robin') },
-      ),
-    ).rejects.toThrow(DomainValidationError);
-
-    const expiredRepository = new SyntheticFamilyQuestRepository({
-      clock: createDeterministicClock('2026-01-10T23:58:00.000Z', 120000),
-    });
-    const expired = await expiredRepository.createInvitation(adminRobin, {
-      idempotencyKey: parseIdempotencyKey('invite-expired'),
-      recipientLabel: 'Expired',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-expired',
-      role: 'member',
-      tokenHash: '1'.repeat(64),
-      expiresAt: parseIsoDateTime('2026-01-11T00:00:00.000Z', 'test'),
-    });
-    await expect(
-      expiredRepository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-expired' },
-        {
-          invitationId: parseInvitationId(expired.id),
-          idempotencyKey: parseIdempotencyKey('claim-expired'),
-          tokenHash: '1'.repeat(64),
-          memberId: parseMemberId('member-expired'),
-          displayName: 'Expired',
-        },
-      ),
-    ).rejects.toThrow(AuthenticationError);
-
-    const revoked = await repository.createInvitation(adminRobin, {
-      idempotencyKey: parseIdempotencyKey('invite-revoked'),
-      recipientLabel: 'Revoked',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-revoked',
-      role: 'member',
-      tokenHash: '2'.repeat(64),
-      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z', 'test'),
-    });
-    const revokedResult = await repository.revokeInvitation(adminRobin, {
-      invitationId: parseInvitationId(revoked.id),
-      idempotencyKey: parseIdempotencyKey('revoke-1'),
-    });
-    expect(revokedResult).toMatchObject({
-      status: 'revoked',
-      revokedAt: '2026-01-10T00:03:00.000Z',
-    });
-    await expect(
-      repository.revokeInvitation(adminRobin, {
-        invitationId: parseInvitationId(revoked.id),
-        idempotencyKey: parseIdempotencyKey('revoke-1'),
-      }),
-    ).resolves.toBe(revokedResult);
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-revoked' },
-        {
-          invitationId: parseInvitationId(revoked.id),
-          idempotencyKey: parseIdempotencyKey('claim-revoked'),
-          tokenHash: '2'.repeat(64),
-          memberId: parseMemberId('member-revoked-new'),
-          displayName: 'Revoked',
-        },
-      ),
-    ).rejects.toThrow(AuthorizationError);
-  });
-
-  it('authorizes invitation revocation and claim-bind conflicts', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
-    await expect(
-      repository.revokeInvitation(memberRowan, {
-        invitationId: parseInvitationId('invitation-synthetic-1'),
-        idempotencyKey: parseIdempotencyKey('revoke-denied'),
-      }),
-    ).rejects.toThrow(AuthorizationError);
-    await expect(
-      repository.revokeInvitation(adminRobin, {
-        invitationId: parseInvitationId('invitation-missing'),
-        idempotencyKey: parseIdempotencyKey('revoke-missing'),
-      }),
-    ).rejects.toThrow(NotFoundError);
-    await expect(
-      repository.revokeInvitation(adminRobin, {
-        invitationId: 'Bad' as ReturnType<typeof parseInvitationId>,
-        idempotencyKey: parseIdempotencyKey('revoke-bad-id'),
-      }),
-    ).rejects.toThrow(DomainValidationError);
-
-    // A pending invitation bound to an already-bound identity cannot be claimed.
-    const boundInvitation = await repository.createInvitation(adminRobin, {
-      idempotencyKey: parseIdempotencyKey('invite-bound'),
-      recipientLabel: 'Bound identity',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-rowan',
-      role: 'member',
-      tokenHash: '3'.repeat(64),
-      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z', 'test'),
-    });
-    await expect(
-      repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-rowan' },
-        {
-          invitationId: parseInvitationId(boundInvitation.id),
-          idempotencyKey: parseIdempotencyKey('claim-bound'),
-          tokenHash: '3'.repeat(64),
-          memberId: parseMemberId('member-rowan-new'),
-          displayName: 'Rowan New',
-        },
-      ),
-    ).rejects.toThrow(AuthorizationError);
-
-    const acceptedInvitation = await repository.createInvitation(adminRobin, {
-      idempotencyKey: parseIdempotencyKey('invite-accepted'),
-      recipientLabel: 'Accepted',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-accepted',
-      role: 'member',
-      tokenHash: '4'.repeat(64),
-      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z', 'test'),
-    });
-    await repository.claimInvitation(
-      { provider: 'github', subject: 'synthetic-accepted' },
+    const inputs = [
       {
-        invitationId: parseInvitationId(acceptedInvitation.id),
-        idempotencyKey: parseIdempotencyKey('claim-accepted'),
-        tokenHash: '4'.repeat(64),
-        memberId: parseMemberId('member-accepted'),
-        displayName: 'Accepted',
+        idempotencyKey: 'create-1',
+        type: 'quest.create',
+        payload: {
+          title: 'Bake bread',
+          description: 'Bake a loaf together.',
+          objective: 'Warm kitchen',
+          dueDate: '2026-02-01',
+          reward: 'Butter',
+        },
+      },
+      {
+        idempotencyKey: 'edit-1',
+        type: 'content.edit',
+        targetEntityId: 'quest-lantern-hollow',
+        targetVersion: 1,
+        payload: {
+          entityType: 'quest',
+          changes: { title: 'Lantern Updated', objective: null },
+        },
+      },
+      {
+        idempotencyKey: 'edit-char-1',
+        type: 'content.edit',
+        targetEntityId: 'character-luna',
+        payload: {
+          entityType: 'character',
+          changes: { title: 'Story Keeper', memberId: null },
+        },
+      },
+      {
+        idempotencyKey: 'start-1',
+        type: 'quest.start',
+        targetEntityId: 'quest-lantern-hollow',
+        targetVersion: 1,
+        payload: {},
+      },
+      {
+        idempotencyKey: 'complete-1',
+        type: 'quest.complete',
+        targetEntityId: 'quest-picnic-meadow',
+        targetVersion: 1,
+        payload: { note: 'Packed the basket' },
+      },
+      {
+        idempotencyKey: 'dispute-1',
+        type: 'quest.dispute',
+        targetEntityId: 'quest-library-map',
+        targetVersion: 1,
+        payload: { reason: 'Needs another look' },
+      },
+      {
+        idempotencyKey: 'resolve-1',
+        type: 'quest.resolve-dispute',
+        targetEntityId: 'quest-library-map',
+        targetVersion: 1,
+        payload: { reason: 'Checked', outcome: 'upheld-completion' },
+      },
+      {
+        idempotencyKey: 'revert-1',
+        type: 'content.revert',
+        targetEntityId: 'quest-library-map',
+        targetVersion: 1,
+        payload: {
+          entityType: 'quest',
+          revisionId: 'revision-quest-library-map-1',
+        },
+      },
+      {
+        idempotencyKey: 'profile-1',
+        type: 'profile.edit',
+        targetEntityId: 'member-robin',
+        payload: { displayName: 'Robin Updated', title: 'Story Guide' },
+      },
+    ] as const;
+
+    const submitted = [];
+    for (const input of inputs) {
+      const request = await repository.submitRequest(robinActor, input);
+      expect(request.status).toBe('pending');
+      submitted.push(request);
+      await expect(
+        repository.submitRequest(robinActor, input),
+      ).resolves.toEqual(request);
+    }
+    await expect(
+      repository.submitRequest(robinActor, {
+        ...inputs[0],
+        payload: { ...inputs[0].payload, title: 'Different title' },
+      }),
+    ).rejects.toThrow(IdempotencyConflictError);
+    await expect(repository.listRequests(rowanActor)).resolves.toHaveLength(
+      inputs.length,
+    );
+
+    expect(await repository.listQuests(robinActor)).toEqual(before.quests);
+    expect(await repository.listCharacters(robinActor)).toEqual(
+      before.characters,
+    );
+    expect(await repository.listMembers(robinActor)).toEqual(before.members);
+    expect(
+      await repository.listQuestRevisions(
+        robinActor,
+        parseQuestId('quest-library-map'),
+      ),
+    ).toEqual(before.revisions);
+
+    expect(processor).toBeDefined();
+  });
+
+  it('processes each request exactly once with verified actor attribution and history', async () => {
+    const clock = createDeterministicClock('2026-02-01T00:00:00.000Z', 60_000);
+    const { repository, processor } = createSyntheticFamilyQuestEnvironment({
+      clock,
+    });
+    const process = async (actor: AuthenticatedActor, input: unknown) => {
+      const submitted = await repository.submitRequest(actor, input);
+      return processor.processRequest(submitted.id, 'chatgpt-manual');
+    };
+
+    const created = await process(robinActor, {
+      idempotencyKey: 'create-2',
+      type: 'quest.create',
+      payload: { title: 'New Quest', description: 'Created via queue.' },
+    });
+    expect(created.status).toBe('completed');
+    const newQuestId = String(
+      (created.resultReferences?.[0] as { entityId?: string }).entityId,
+    );
+    await expect(repository.listQuests(robinActor)).resolves.toContainEqual(
+      expect.objectContaining({
+        id: newQuestId,
+        title: 'New Quest',
+        status: 'open',
+        revision: 1,
+      }),
+    );
+
+    const started = await process(robinActor, {
+      idempotencyKey: 'start-2',
+      type: 'quest.start',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 1,
+      payload: {},
+    });
+    expect(started.status).toBe('completed');
+    expect(
+      await repository.getQuest(
+        robinActor,
+        parseQuestId('quest-lantern-hollow'),
+      ),
+    ).toMatchObject({ status: 'in-progress', revision: 2 });
+
+    const completed = await process(robinActor, {
+      idempotencyKey: 'complete-2',
+      type: 'quest.complete',
+      targetEntityId: 'quest-picnic-meadow',
+      targetVersion: 1,
+      payload: { note: '  Finished  ' },
+    });
+    expect(completed.status).toBe('completed');
+    const completedQuest = await repository.getQuest(
+      robinActor,
+      parseQuestId('quest-picnic-meadow'),
+    );
+    expect(completedQuest).toMatchObject({
+      status: 'completed',
+      revision: 2,
+      completedByMemberId: 'member-robin',
+      completedDate: '2026-02-01',
+    });
+    const progress = await repository.listProgressEvents(
+      robinActor,
+      parseQuestId('quest-picnic-meadow'),
+    );
+    expect(progress).toContainEqual(
+      expect.objectContaining({
+        type: 'completed',
+        note: 'Finished',
+        actorMemberId: 'member-robin',
+        previousStatus: 'in-progress',
+        newStatus: 'completed',
+      }),
+    );
+
+    const disputed = await process(sageActor, {
+      idempotencyKey: 'dispute-2',
+      type: 'quest.dispute',
+      targetEntityId: 'quest-library-map',
+      targetVersion: 1,
+      payload: { reason: 'Check the map' },
+    });
+    expect(disputed.status).toBe('completed');
+    expect(
+      await repository.getQuest(robinActor, parseQuestId('quest-library-map')),
+    ).toMatchObject({
+      status: 'disputed',
+      revision: 2,
+      completedByMemberId: 'member-sage',
+    });
+
+    const upheld = await process(sageActor, {
+      idempotencyKey: 'resolve-upheld-2',
+      type: 'quest.resolve-dispute',
+      targetEntityId: 'quest-library-map',
+      targetVersion: 2,
+      payload: { reason: 'Valid', outcome: 'upheld-completion' },
+    });
+    expect(upheld.status).toBe('completed');
+    expect(
+      await repository.getQuest(robinActor, parseQuestId('quest-library-map')),
+    ).toMatchObject({ status: 'completed', revision: 3 });
+
+    const disputedAgain = await process(sageActor, {
+      idempotencyKey: 'dispute-3',
+      type: 'quest.dispute',
+      targetEntityId: 'quest-library-map',
+      targetVersion: 3,
+      payload: { reason: 'Again' },
+    });
+    expect(disputedAgain.status).toBe('completed');
+    const reopened = await process(sageActor, {
+      idempotencyKey: 'resolve-reopened-2',
+      type: 'quest.resolve-dispute',
+      targetEntityId: 'quest-library-map',
+      targetVersion: 4,
+      payload: { reason: 'Reopen', outcome: 'reopened' },
+    });
+    expect(reopened.status).toBe('completed');
+    const reopenedQuest = await repository.getQuest(
+      robinActor,
+      parseQuestId('quest-library-map'),
+    );
+    expect(reopenedQuest).toMatchObject({ status: 'open', revision: 5 });
+    expect(reopenedQuest.completedByMemberId).toBeUndefined();
+    expect(reopenedQuest.completedDate).toBeUndefined();
+
+    const beforeRevisionCount = (
+      await repository.listQuestRevisions(
+        robinActor,
+        parseQuestId('quest-lantern-hollow'),
+      )
+    ).length;
+    const again = processor.processRequest(started.id, 'chatgpt-manual');
+    expect(again).toEqual(started);
+    expect(
+      await repository.listQuestRevisions(
+        robinActor,
+        parseQuestId('quest-lantern-hollow'),
+      ),
+    ).toHaveLength(beforeRevisionCount);
+  });
+
+  it('edits and reverts quest and character content through the queue', async () => {
+    const { repository, processor } = createSyntheticFamilyQuestEnvironment();
+    const process = async (actor: AuthenticatedActor, input: unknown) => {
+      const submitted = await repository.submitRequest(actor, input);
+      return processor.processRequest(submitted.id, 'chatgpt-manual');
+    };
+
+    const editRequest = await process(robinActor, {
+      idempotencyKey: 'edit-3',
+      type: 'content.edit',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 1,
+      payload: {
+        entityType: 'quest',
+        changes: {
+          title: 'Renamed Lantern',
+          description: 'New description',
+          objective: 'Find the orchard',
+          dueDate: '2026-03-01',
+        },
+      },
+    });
+    expect(editRequest.status).toBe('completed');
+    const edited = await repository.getQuest(
+      robinActor,
+      parseQuestId('quest-lantern-hollow'),
+    );
+    expect(edited).toMatchObject({
+      title: 'Renamed Lantern',
+      description: 'New description',
+      objective: 'Find the orchard',
+      dueDate: '2026-03-01',
+      revision: 2,
+    });
+    const revertRequest = await process(sageActor, {
+      idempotencyKey: 'revert-3',
+      type: 'content.revert',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 2,
+      payload: {
+        entityType: 'quest',
+        revisionId: 'revision-quest-lantern-hollow-1',
+      },
+    });
+    expect(revertRequest.status).toBe('completed');
+    expect(
+      await repository.getQuest(
+        robinActor,
+        parseQuestId('quest-lantern-hollow'),
+      ),
+    ).toMatchObject({
+      title: 'The Lantern of Ember Hollow',
+      revision: 3,
+    });
+
+    const profileEdit = await process(robinActor, {
+      idempotencyKey: 'profile-2',
+      type: 'profile.edit',
+      targetEntityId: 'member-robin',
+      payload: { displayName: 'Robin New', title: 'Story Guide' },
+    });
+    expect(profileEdit.status).toBe('completed');
+    expect(await repository.listMembers(robinActor)).toContainEqual(
+      expect.objectContaining({
+        id: 'member-robin',
+        displayName: 'Robin New',
+      }),
+    );
+    expect(await repository.listCharacters(robinActor)).toContainEqual(
+      expect.objectContaining({
+        id: 'character-luna',
+        title: 'Story Guide',
+      }),
+    );
+
+    const characterEdit = await process(rowanActor, {
+      idempotencyKey: 'edit-4',
+      type: 'content.edit',
+      targetEntityId: 'character-luna',
+      targetVersion: 2,
+      payload: {
+        entityType: 'character',
+        changes: {
+          title: 'Story Keeper',
+          class: 'Bard',
+          memberId: null,
+        },
+      },
+    });
+    expect(characterEdit.status).toBe('completed');
+    const characters = await repository.listCharacters(robinActor);
+    expect(
+      characters.find((character) => character.id === 'character-luna'),
+    ).toMatchObject({
+      title: 'Story Keeper',
+      characterClass: 'Bard',
+      memberId: null,
+      revision: 3,
+    });
+  });
+
+  it('records failures for stale targets, invalid transitions, legacy reverts and unsupported requests', async () => {
+    const { repository, processor, state } =
+      createSyntheticFamilyQuestEnvironment();
+    const submitAndProcess = async (
+      actor: AuthenticatedActor,
+      input: unknown,
+    ) => {
+      const submitted = await repository.submitRequest(actor, input);
+      return processor.processRequest(submitted.id, 'chatgpt-manual');
+    };
+
+    await expect(
+      repository.submitRequest(robinActor, {
+        idempotencyKey: 'legacy-revert',
+        type: 'content.revert',
+        targetEntityId: 'quest-library-map',
+        payload: {
+          entityType: 'quest',
+          revisionId: 'revision-quest-library-map-legacy',
+        },
+      }),
+    ).rejects.toThrow(DomainValidationError);
+
+    const staleSeed = await submitAndProcess(robinActor, {
+      idempotencyKey: 'edit-stale-1',
+      type: 'content.edit',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 1,
+      payload: { entityType: 'quest', changes: { title: 'First' } },
+    });
+    expect(staleSeed.status).toBe('completed');
+    const stale = await submitAndProcess(robinActor, {
+      idempotencyKey: 'edit-stale-2',
+      type: 'content.edit',
+      targetEntityId: 'quest-lantern-hollow',
+      targetVersion: 1,
+      payload: { entityType: 'quest', changes: { title: 'Second' } },
+    });
+    expect(stale.status).toBe('failed');
+    expect(stale.errorSummary).toContain('Stale target revision');
+
+    const invalid = await submitAndProcess(robinActor, {
+      idempotencyKey: 'start-completed',
+      type: 'quest.start',
+      targetEntityId: 'quest-library-map',
+      payload: {},
+    });
+    expect(invalid.status).toBe('failed');
+    expect(invalid.errorSummary).toContain("Cannot apply 'start'");
+
+    await expect(
+      repository.submitRequest(robinActor, {
+        idempotencyKey: 'profile-wrong-target',
+        type: 'profile.edit',
+        targetEntityId: 'member-sage',
+        payload: { displayName: 'Nope' },
+      }),
+    ).rejects.toThrow(DomainValidationError);
+
+    const profileEnvironment = createSyntheticFamilyQuestEnvironment({
+      members: [
+        ...SYNTHETIC_MEMBERS,
+        {
+          id: parseMemberId('member-no-character'),
+          displayName: 'No Character',
+          role: 'member',
+          status: 'active',
+          createdAt: '2026-01-01T00:00:00.000Z' as never,
+        },
+      ],
+      characters: [],
+    });
+    const noCharRequest = await profileEnvironment.repository.submitRequest(
+      {
+        memberId: parseMemberId('member-no-character'),
+      },
+      {
+        idempotencyKey: 'profile-missing-char',
+        type: 'profile.edit',
+        targetEntityId: 'member-no-character',
+        payload: { displayName: 'New Name', title: 'Title' },
       },
     );
+    const profileWithoutCharacter = profileEnvironment.processor.processRequest(
+      noCharRequest.id,
+      'chatgpt-manual',
+    );
+    expect(profileWithoutCharacter.status).toBe('failed');
+
+    const unsupported: FamilyQuestRequest = {
+      ...(state.requests[0] as FamilyQuestRequest),
+      id: parseRequestId('request-1234567890abcdef'),
+      type: 'unsupported.action',
+      status: 'pending',
+      payload: {},
+    };
+    state.requests = [...state.requests, unsupported];
+    const failedUnsupported = processor.processRequest(
+      unsupported.id,
+      'chatgpt-manual',
+    );
+    expect(failedUnsupported.status).toBe('failed');
+    expect(failedUnsupported.errorSummary).toContain(
+      'Unsupported request type',
+    );
+    expect(() =>
+      processor.processRequest('request-missing-00000000', 'chatgpt-manual'),
+    ).toThrow(NotFoundError);
+    await expect(
+      repository.submitRequest(robinActor, {
+        idempotencyKey: 'edit-missing-quest',
+        type: 'content.edit',
+        targetEntityId: 'quest-missing',
+        payload: { entityType: 'quest', changes: { title: 'Nope' } },
+      }),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.submitRequest(robinActor, {
+        idempotencyKey: 'edit-missing-char',
+        type: 'content.edit',
+        targetEntityId: 'character-missing',
+        payload: {
+          entityType: 'character',
+          changes: { title: 'Nope' },
+        },
+      }),
+    ).rejects.toThrow(DomainValidationError);
+  });
+
+  it('manages invitations with admin authorization, deterministic IDs and safe retries', async () => {
+    const { repository } = createSyntheticFamilyQuestEnvironment();
+    const createInput = {
+      idempotencyKey: 'invite-key-1',
+      recipientLabel: 'New Member',
+      recipientIdentityProvider: 'github' as const,
+      recipientIdentitySubject: 'synthetic-new-member',
+      role: 'member' as const,
+      tokenHash: 'b'.repeat(64),
+      expiresAt: '2030-01-01T00:00:00.000Z' as const,
+    };
+    await expect(
+      repository.createInvitation(rowanActor, createInput),
+    ).rejects.toThrow(AuthorizationError);
+    const created = await repository.createInvitation(robinActor, createInput);
+    expect(created.id).toMatch(/^invitation-[a-f0-9]{16}$/);
+    await expect(
+      repository.createInvitation(robinActor, createInput),
+    ).resolves.toEqual(created);
+    await expect(
+      repository.createInvitation(robinActor, {
+        ...createInput,
+        recipientLabel: 'Different',
+      }),
+    ).rejects.toThrow(IdempotencyConflictError);
+
+    await expect(repository.listInvitations(robinActor)).resolves.toHaveLength(
+      2,
+    );
+    await expect(repository.listInvitations(sageActor)).resolves.toHaveLength(
+      2,
+    );
+    await expect(repository.listInvitations(rowanActor)).rejects.toThrow(
+      AuthorizationError,
+    );
+
+    const revoked = await repository.revokeInvitation(robinActor, {
+      invitationId: created.id,
+      idempotencyKey: 'revoke-1',
+    });
+    expect(revoked.status).toBe('revoked');
+    await expect(
+      repository.revokeInvitation(robinActor, {
+        invitationId: created.id,
+        idempotencyKey: 'revoke-2',
+      }),
+    ).resolves.toEqual(revoked);
+    await expect(
+      repository.revokeInvitation(robinActor, {
+        invitationId: parseInvitationId('invitation-missing'),
+        idempotencyKey: 'revoke-missing',
+      }),
+    ).rejects.toThrow(NotFoundError);
+  });
+
+  it('claims recipient-bound invitations once and prevents duplicate bindings', async () => {
+    const clock = createDeterministicClock('2026-01-10T00:00:00.000Z', 60_000);
+    const { repository } = createSyntheticFamilyQuestEnvironment({ clock });
+    const created = await repository.createInvitation(robinActor, {
+      idempotencyKey: 'invite-claim-1',
+      recipientLabel: 'New Member',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-claim',
+      role: 'member',
+      tokenHash: 'c'.repeat(64),
+      expiresAt: '2030-01-01T00:00:00.000Z',
+    });
+    const claimInput = {
+      invitationId: created.id,
+      idempotencyKey: 'claim-key-1',
+      tokenHash: 'c'.repeat(64),
+      memberId: parseMemberId('member-new-claim'),
+      displayName: 'New Claim',
+    };
     await expect(
       repository.claimInvitation(
-        { provider: 'github', subject: 'synthetic-accepted' },
-        {
-          invitationId: parseInvitationId(acceptedInvitation.id),
-          idempotencyKey: parseIdempotencyKey('claim-accepted-2'),
-          tokenHash: '4'.repeat(64),
-          memberId: parseMemberId('member-accepted-2'),
-          displayName: 'Accepted 2',
-        },
+        { provider: 'github', subject: 'synthetic-other' },
+        claimInput,
       ),
     ).rejects.toThrow(AuthorizationError);
     await expect(
-      repository.revokeInvitation(adminRobin, {
-        invitationId: parseInvitationId(acceptedInvitation.id),
-        idempotencyKey: parseIdempotencyKey('revoke-accepted'),
-      }),
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-claim' },
+        { ...claimInput, tokenHash: 'd'.repeat(64) },
+      ),
+    ).rejects.toThrow(AuthenticationError);
+    const claimed = await repository.claimInvitation(
+      { provider: 'github', subject: 'synthetic-claim' },
+      claimInput,
+    );
+    expect(claimed.member).toMatchObject({
+      id: 'member-new-claim',
+      role: 'member',
+      status: 'active',
+      identityProvider: 'github',
+      identitySubject: 'synthetic-claim',
+    });
+    expect(claimed.invitation.status).toBe('accepted');
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-claim' },
+        claimInput,
+      ),
+    ).resolves.toEqual(claimed);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-claim' },
+        {
+          ...claimInput,
+          idempotencyKey: 'claim-key-2',
+          memberId: parseMemberId('member-other'),
+        },
+      ),
     ).rejects.toThrow(AuthorizationError);
+
+    const revokedInvitation = await repository.createInvitation(robinActor, {
+      idempotencyKey: 'invite-revoked',
+      recipientLabel: 'Revoked',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-revoked-new',
+      role: 'member',
+      tokenHash: 'e'.repeat(64),
+      expiresAt: '2030-01-01T00:00:00.000Z',
+    });
+    await repository.revokeInvitation(robinActor, {
+      invitationId: revokedInvitation.id,
+      idempotencyKey: 'revoke-revoked',
+    });
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-revoked-new' },
+        {
+          invitationId: revokedInvitation.id,
+          idempotencyKey: 'claim-revoked',
+          tokenHash: 'e'.repeat(64),
+          memberId: parseMemberId('member-revoked-new'),
+          displayName: 'Revoked New',
+        },
+      ),
+    ).rejects.toThrow(AuthorizationError);
+
+    const expiredInvitation = await repository.createInvitation(robinActor, {
+      idempotencyKey: 'invite-expired',
+      recipientLabel: 'Expired',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-expired-new',
+      role: 'member',
+      tokenHash: 'f'.repeat(64),
+      expiresAt: '2026-01-10T00:10:00.000Z',
+    });
+    for (let index = 0; index < 3; index += 1) {
+      await repository.createInvitation(robinActor, {
+        idempotencyKey: `invite-advance-${index}`,
+        recipientLabel: 'Advance',
+        recipientIdentityProvider: 'github',
+        recipientIdentitySubject: `synthetic-advance-${index}`,
+        role: 'member',
+        tokenHash: `${index}`.repeat(64),
+        expiresAt: '2030-01-01T00:00:00.000Z',
+      });
+    }
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-expired-new' },
+        {
+          invitationId: expiredInvitation.id,
+          idempotencyKey: 'claim-expired',
+          tokenHash: 'f'.repeat(64),
+          memberId: parseMemberId('member-expired-new'),
+          displayName: 'Expired New',
+        },
+      ),
+    ).rejects.toThrow(AuthenticationError);
+
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-claim' },
+        {
+          invitationId: parseInvitationId('invitation-missing'),
+          idempotencyKey: 'claim-missing',
+          tokenHash: 'c'.repeat(64),
+          memberId: parseMemberId('member-missing'),
+          displayName: 'Missing',
+        },
+      ),
+    ).rejects.toThrow(NotFoundError);
+
+    const duplicateInvitation = await repository.createInvitation(robinActor, {
+      idempotencyKey: 'invite-dup-identity',
+      recipientLabel: 'Duplicate',
+      recipientIdentityProvider: 'github',
+      recipientIdentitySubject: 'synthetic-claim',
+      role: 'member',
+      tokenHash: '1'.repeat(64),
+      expiresAt: '2030-01-01T00:00:00.000Z',
+    });
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-claim' },
+        {
+          invitationId: duplicateInvitation.id,
+          idempotencyKey: 'claim-dup-identity',
+          tokenHash: '1'.repeat(64),
+          memberId: parseMemberId('member-dup-identity'),
+          displayName: 'Duplicate Identity',
+        },
+      ),
+    ).rejects.toThrow(AuthorizationError);
+  });
+
+  it('rejects duplicate member IDs and expired invitations through deterministic state', async () => {
+    const state = new SyntheticFamilyQuestState({
+      members: SYNTHETIC_MEMBERS,
+      invitations: [
+        {
+          id: parseInvitationId('invitation-expired'),
+          recipientLabel: 'Expired',
+          recipientIdentityProvider: 'github',
+          recipientIdentitySubject: 'synthetic-expired',
+          role: 'member',
+          tokenHash: '2'.repeat(64),
+          issuedByMemberId: parseMemberId('member-robin'),
+          issuedAt: '2026-01-01T00:00:00.000Z',
+          expiresAt: '2026-01-02T00:00:00.000Z',
+          status: 'pending',
+        } as Invitation,
+      ],
+    });
+    const repository = new SyntheticFamilyQuestRepository(state);
+    await expect(
+      repository.claimInvitation(
+        { provider: 'github', subject: 'synthetic-expired' },
+        {
+          invitationId: parseInvitationId('invitation-expired'),
+          idempotencyKey: 'claim-expired-state',
+          tokenHash: '2'.repeat(64),
+          memberId: parseMemberId('member-expired-state'),
+          displayName: 'Expired State',
+        },
+      ),
+    ).rejects.toThrow(AuthenticationError);
   });
 });

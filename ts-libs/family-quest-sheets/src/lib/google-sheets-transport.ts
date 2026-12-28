@@ -1,6 +1,5 @@
 import { readGoogleServiceAccountFromEnv } from './google-auth';
 import type {
-  BatchUpdateSpreadsheetRequest,
   GoogleSheetsTransport,
   SheetsTransportDataUpdate,
   SheetsTransportValueRange,
@@ -110,18 +109,6 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ valueInputOption, data }),
-    });
-  }
-
-  async batchUpdateSpreadsheet(
-    spreadsheetId: string,
-    requests: readonly BatchUpdateSpreadsheetRequest[],
-  ): Promise<void> {
-    this.assertBoundSpreadsheet(spreadsheetId);
-    await this.request(`/${spreadsheetId}:batchUpdate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requests }),
     });
   }
 }

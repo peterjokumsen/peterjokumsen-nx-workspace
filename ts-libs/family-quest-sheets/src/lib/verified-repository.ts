@@ -6,15 +6,14 @@ import type {
   ClaimInvitationResult,
   CreateInvitationInput,
   FamilyQuestRepository,
+  FamilyQuestRequest,
   Invitation,
   Member,
   ProgressEvent,
   Quest,
   QuestId,
-  QuestMutationResult,
   QuestRevision,
   RevokeInvitationInput,
-  TransitionQuestInput,
   VerifiedIdentity,
 } from '@peterjokumsen/family-quest/domain';
 import {
@@ -25,7 +24,7 @@ import {
 
 export interface RuntimeBoundFamilyQuestRepository
   extends FamilyQuestRepository {
-  readonly runtimeIdentity: FamilyQuestRuntimeIdentity;
+  readonly runtimeIdentity?: FamilyQuestRuntimeIdentity;
 }
 
 function repositoryIdentity(
@@ -33,23 +32,8 @@ function repositoryIdentity(
 ): FamilyQuestRuntimeIdentity | undefined {
   const candidate = repository as FamilyQuestRepository & {
     readonly runtimeIdentity?: FamilyQuestRuntimeIdentity;
-    readonly environment?: unknown;
-    readonly spreadsheetId?: unknown;
   };
-  if (candidate.runtimeIdentity !== undefined) {
-    return candidate.runtimeIdentity;
-  }
-  if (
-    (candidate.environment === 'staging' ||
-      candidate.environment === 'production') &&
-    typeof candidate.spreadsheetId === 'string'
-  ) {
-    return {
-      environment: candidate.environment,
-      spreadsheetId: candidate.spreadsheetId,
-    };
-  }
-  return undefined;
+  return candidate.runtimeIdentity;
 }
 
 function assertRuntimeBinding(
@@ -134,6 +118,14 @@ export class VerifiedFamilyQuestRepository implements FamilyQuestRepository {
     return this.read(() => this.repository.listCharacters(actor));
   }
 
+  listAssets(actor: AuthenticatedActor): Promise<readonly AssetMetadata[]> {
+    return this.read(() => this.repository.listAssets(actor));
+  }
+
+  resolveMemberByIdentity(identity: VerifiedIdentity): Promise<Member | null> {
+    return this.read(() => this.repository.resolveMemberByIdentity(identity));
+  }
+
   listInvitations(actor: AuthenticatedActor): Promise<readonly Invitation[]> {
     return this.read(() => this.repository.listInvitations(actor));
   }
@@ -159,19 +151,17 @@ export class VerifiedFamilyQuestRepository implements FamilyQuestRepository {
     return this.write(() => this.repository.claimInvitation(identity, input));
   }
 
-  resolveMemberByIdentity(identity: VerifiedIdentity): Promise<Member | null> {
-    return this.read(() => this.repository.resolveMemberByIdentity(identity));
-  }
-
-  listAssets(actor: AuthenticatedActor): Promise<readonly AssetMetadata[]> {
-    return this.read(() => this.repository.listAssets(actor));
-  }
-
-  transitionQuest(
+  listRequests(
     actor: AuthenticatedActor,
-    input: TransitionQuestInput,
-  ): Promise<QuestMutationResult> {
-    return this.write(() => this.repository.transitionQuest(actor, input));
+  ): Promise<readonly FamilyQuestRequest[]> {
+    return this.read(() => this.repository.listRequests(actor));
+  }
+
+  submitRequest(
+    actor: AuthenticatedActor,
+    input: unknown,
+  ): Promise<FamilyQuestRequest> {
+    return this.write(() => this.repository.submitRequest(actor, input));
   }
 }
 

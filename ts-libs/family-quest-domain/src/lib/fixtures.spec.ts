@@ -18,11 +18,11 @@ import {
   assertValidMember,
   assertValidProgressEvent,
   assertValidQuest,
-  assertValidQuestRevision,
+  assertValidRevisionRecord,
 } from './validation';
 
 describe('synthetic domain fixtures', () => {
-  it('are valid, deterministic synthetic contracts with distinct member/character IDs', () => {
+  it('are valid, deterministic synthetic contracts with explicit identity bindings', () => {
     expect(SYNTHETIC_MEMBERS.map(assertValidMember)).toEqual(SYNTHETIC_MEMBERS);
     expect(SYNTHETIC_CHARACTERS.map(assertValidCharacter)).toEqual(
       SYNTHETIC_CHARACTERS,
@@ -30,7 +30,7 @@ describe('synthetic domain fixtures', () => {
     expect(SYNTHETIC_FAMILY_QUESTS.map(assertValidQuest)).toEqual(
       SYNTHETIC_FAMILY_QUESTS,
     );
-    expect(SYNTHETIC_QUEST_REVISIONS.map(assertValidQuestRevision)).toEqual(
+    expect(SYNTHETIC_QUEST_REVISIONS.map(assertValidRevisionRecord)).toEqual(
       SYNTHETIC_QUEST_REVISIONS,
     );
     expect(SYNTHETIC_PROGRESS_EVENTS.map(assertValidProgressEvent)).toEqual(
@@ -42,7 +42,6 @@ describe('synthetic domain fixtures', () => {
     expect(SYNTHETIC_ASSETS.map(assertValidAssetMetadata)).toEqual(
       SYNTHETIC_ASSETS,
     );
-
     expect(
       SYNTHETIC_MEMBERS.filter((member) => member.role === 'admin'),
     ).toHaveLength(2);

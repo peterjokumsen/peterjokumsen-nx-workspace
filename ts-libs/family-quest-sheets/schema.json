@@ -1,1827 +1,1349 @@
 {
   "contractFormatVersion": 1,
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "contractName": "family-quest",
-  "status": "proposed-target-not-applied",
-  "auditedOn": "2026-12-27",
-  "description": "Private spreadsheet storage contract; no data, identifiers or credentials. Identical staging/production contract. Version 2 is the proposed convergence of the unversioned live layout and repository version 1. Installation of this file alone does not authorize or perform migration.",
+  "layoutName": "family-quest",
+  "status": "current",
+  "description": "Single current canonical Family Quest spreadsheet contract. ChatGPT is the sole maintainer of canonical Sheets/Drive content; the application reads canonical tabs and writes only approved request rows to Requests. No baseline or legacy runtime layouts are part of this contract.",
   "authority": {
     "canonicalRepositoryPath": "ts-libs/family-quest-sheets/schema.json",
     "driveCopies": "assets/schema.json in each environment, read-only for backend",
-    "currentState": "Observed headers in both existing workbooks match exactly; Meta absent. Repository main schema v1 expects 9 tabs with different headers.",
-    "trust": "Only bundled, reviewed canonical bytes define validation. Drive version/digest must match bundled contract and Meta; never trust Drive data as code or automatically switch schemas."
+    "trust": "Only bundled, reviewed canonical bytes define validation. Drive mirror bytes must equal this file; spreadsheet Meta schemaVersion, layoutName and schemaDigest must match. Never trust Drive or spreadsheet data as code."
   },
-  "baseline": {
-    "schemaVersion": null,
-    "layoutName": "legacy-live-17-tab",
-    "headerRow": 1,
-    "verifiedEnvironments": [
-      "staging",
-      "production"
+  "headerRow": 1,
+  "columnOrder": "strict listed order; require exact named headers and reject duplicate, unknown or extra populated columns",
+  "blankRows": "ignore wholly blank rows; pad omitted trailing blank cells; reject extra populated cells",
+  "cellEncoding": "RAW Sheets writes; native boolean/integer or canonical textual equivalent normalized strictly; dates/timestamps validated without locale guessing; JSON parsed, validated and bounded; text never evaluated as formula",
+  "runtimeValidation": "Historical rows may omit optional provenance fields and requiredOnNewRow fields when that information is genuinely unknown; never fabricate values. Missing identity bindings deny authentication; unresolved historical references are preserved. Primary keys, headers, Meta version/digest and present values must validate. New app submissions must satisfy request validation and requiredOnNewRow guidance.",
+  "sheets": {
+    "Characters": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^character-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 500
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 5000
+        },
+        {
+          "name": "signatureAbility",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "equipment",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "comicWeakness",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "visualContinuity",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "personalQuest",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "canonStatus",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "updatedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId",
+          "referenceMode": "external-or-local; preserve unresolved provenance"
+        },
+        {
+          "name": "memberId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Members.id",
+          "addedInVersion": 3
+        }
+      ],
+      "invariants": [
+        "memberId is optional and may be unknown for historical rows; never infer account membership from names."
+      ]
+    },
+    "Abilities": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^ability-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "characterId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80,
+          "references": "Characters.id"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 5000
+        },
+        {
+          "name": "isUltimate",
+          "type": "boolean",
+          "requiredOnNewRow": true
+        },
+        {
+          "name": "isSignature",
+          "type": "boolean",
+          "requiredOnNewRow": true
+        },
+        {
+          "name": "sortOrder",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 0
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        }
+      ]
+    },
+    "Quests": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^quest-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 120
+        },
+        {
+          "name": "objective",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 2000
+        },
+        {
+          "name": "dueDate",
+          "type": "date",
+          "requiredOnNewRow": false,
+          "format": "YYYY-MM-DD"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "open",
+            "in-progress",
+            "completed",
+            "disputed"
+          ]
+        },
+        {
+          "name": "reward",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "completedDate",
+          "type": "date",
+          "requiredOnNewRow": false,
+          "format": "YYYY-MM-DD"
+        },
+        {
+          "name": "completedByMemberId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Members.id"
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "updatedAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId",
+          "referenceMode": "external-or-local; preserve unresolved provenance"
+        },
+        {
+          "name": "sourceNote",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        }
+      ],
+      "invariants": [
+        "Only content columns from the observed workbook are used. Historical missing provenance is preserved as blank, never fabricated."
+      ]
+    },
+    "QuestProgress": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^progress-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "questId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80,
+          "references": "Quests.id"
+        },
+        {
+          "name": "eventType",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "started",
+            "completed",
+            "disputed",
+            "dispute-resolved",
+            "reopened"
+          ]
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80,
+          "references": "Members.id"
+        },
+        {
+          "name": "occurredAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "previousStatus",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "open",
+            "in-progress",
+            "completed",
+            "disputed"
+          ]
+        },
+        {
+          "name": "newStatus",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "open",
+            "in-progress",
+            "completed",
+            "disputed"
+          ]
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 1000
+        },
+        {
+          "name": "relatedEventId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "QuestProgress.id"
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId",
+          "referenceMode": "external-or-local; preserve unresolved provenance"
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000,
+          "addedInVersion": 3
+        }
+      ],
+      "invariants": [
+        "Append-only history. Historical rows without complete provenance remain readable as historical."
+      ]
+    },
+    "QuestMilestones": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^milestone-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "questId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80,
+          "references": "Quests.id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "dueDate",
+          "type": "date",
+          "requiredOnNewRow": false,
+          "format": "YYYY-MM-DD"
+        },
+        {
+          "name": "isCompleted",
+          "type": "boolean",
+          "requiredOnNewRow": true
+        },
+        {
+          "name": "sortOrder",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 0
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Adventures": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^adventure-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "episode",
+          "type": "integer",
+          "requiredOnNewRow": false,
+          "minimum": 0
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "questId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Quests.id"
+        },
+        {
+          "name": "locationId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Locations.id"
+        },
+        {
+          "name": "occurredDate",
+          "type": "date",
+          "requiredOnNewRow": false,
+          "format": "YYYY-MM-DD"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 5000
+        },
+        {
+          "name": "newCanon",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 5000
+        },
+        {
+          "name": "xp",
+          "type": "integer",
+          "requiredOnNewRow": false,
+          "minimum": 0
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 100
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "updatedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Inventory": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^item-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "rarity",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "effect",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "characterId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Characters.id"
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Locations": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^location-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 5000
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 100
+        },
+        {
+          "name": "questId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Quests.id"
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Villains": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^villain-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 5000
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Prompts": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^prompt-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "style",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "rpg",
+            "cartoon",
+            "pixel"
+          ]
+        },
+        {
+          "name": "prompt",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 50000
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Campaign": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^campaign-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 50000
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        }
+      ]
+    },
+    "Members": {
+      "primaryKey": "id",
+      "ownership": "security-identity",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^member-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "identityProviderSubject",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 400,
+          "legacy": true
+        },
+        {
+          "name": "displayName",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "active",
+            "revoked"
+          ]
+        },
+        {
+          "name": "createdAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "updatedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "identityProvider",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "enum": [
+            "github",
+            "microsoft-entra"
+          ],
+          "addedInVersion": 3
+        },
+        {
+          "name": "identitySubject",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 160,
+          "addedInVersion": 3
+        }
+      ],
+      "invariants": [
+        "Active authentication requires unique explicit identityProvider plus identitySubject. identityProviderSubject is preserved legacy provenance and is not trusted for authentication. Missing historical identity bindings remain denied."
+      ]
+    },
+    "Invitations": {
+      "primaryKey": "id",
+      "ownership": "security-identity",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^invitation-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "recipientReference",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "legacy": true
+        },
+        {
+          "name": "tokenHash",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "name": "intendedRole",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "admin",
+            "member"
+          ]
+        },
+        {
+          "name": "expiresAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "pending",
+            "accepted",
+            "revoked"
+          ]
+        },
+        {
+          "name": "issuerId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80,
+          "references": "Members.id"
+        },
+        {
+          "name": "claimedBy",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Members.id"
+        },
+        {
+          "name": "createdAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "claimedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "recipientIdentityProvider",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "enum": [
+            "github",
+            "microsoft-entra"
+          ],
+          "addedInVersion": 3
+        },
+        {
+          "name": "recipientIdentitySubject",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 160,
+          "addedInVersion": 3
+        },
+        {
+          "name": "revokedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds",
+          "addedInVersion": 3
+        }
+      ],
+      "invariants": [
+        "New claimable invitations require explicit recipient identity provider and subject, hashed token, issuer, created time and expiry. Historical rows without explicit recipient binding are preserved but cannot be claimed."
+      ]
+    },
+    "Revisions": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^revision-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "entityType",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "entityId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 80,
+          "references": "Members.id"
+        },
+        {
+          "name": "occurredAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "operation",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "previousVersion",
+          "type": "integer",
+          "requiredOnNewRow": false,
+          "minimum": 0
+        },
+        {
+          "name": "newVersion",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 1000
+        },
+        {
+          "name": "idempotencyKey",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
+        },
+        {
+          "name": "schemaVersion",
+          "type": "integer",
+          "requiredOnNewRow": false,
+          "minimum": 1,
+          "addedInVersion": 3
+        },
+        {
+          "name": "snapshot",
+          "type": "json",
+          "requiredOnNewRow": false,
+          "jsonType": "object-or-null",
+          "blankMeansNull": true,
+          "addedInVersion": 3
+        }
+      ],
+      "invariants": [
+        "Historical revisions may lack actor, timestamp or snapshot. Only revisions with a validated snapshot are revertible; never reconstruct or fabricate absent historical snapshots."
+      ]
+    },
+    "Requests": {
+      "primaryKey": "id",
+      "ownership": "authenticated-request-queue",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^request-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 120
+        },
+        {
+          "name": "payload",
+          "type": "json",
+          "requiredOnNewRow": true,
+          "jsonType": "object"
+        },
+        {
+          "name": "requesterId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 80,
+          "references": "Members.id"
+        },
+        {
+          "name": "requestedAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "targetEntityId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "targetVersion",
+          "type": "integer",
+          "requiredOnNewRow": false,
+          "minimum": 0
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "pending",
+            "processing",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "name": "attemptId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "attemptCount",
+          "type": "integer",
+          "requiredOnNewRow": false,
+          "minimum": 0
+        },
+        {
+          "name": "claimedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "leaseUntil",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "resultReferences",
+          "type": "json",
+          "requiredOnNewRow": false,
+          "jsonType": "array-or-null",
+          "blankMeansNull": true
+        },
+        {
+          "name": "errorSummary",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 2000
+        },
+        {
+          "name": "updatedAt",
+          "type": "datetime",
+          "requiredOnNewRow": true,
+          "format": "RFC3339 UTC with milliseconds"
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "idempotencyKey",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
+        },
+        {
+          "name": "processorId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "addedInVersion": 3
+        },
+        {
+          "name": "processedAt",
+          "type": "datetime",
+          "requiredOnNewRow": false,
+          "format": "RFC3339 UTC with milliseconds",
+          "addedInVersion": 3
+        }
+      ],
+      "invariants": [
+        "The application may only append new pending rows to this sheet. It never edits canonical content tabs. Manual processing validates the request against current canonical state, verifies readback, then updates status/processorId/processedAt/errorSummary/resultReferences. Unsupported or stale requests fail with a safe errorSummary. Duplicate submissions reuse the same request id/idempotency key."
+      ]
+    },
+    "Assets": {
+      "primaryKey": "id",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "id",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "pattern": "^asset-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "maxLength": 80
+        },
+        {
+          "name": "entityType",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "entityId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "screen",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "avatar",
+            "cover",
+            "comic",
+            "background"
+          ]
+        },
+        {
+          "name": "style",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "rpg",
+            "cartoon",
+            "pixel"
+          ]
+        },
+        {
+          "name": "theme",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "enum": [
+            "light",
+            "dark",
+            "any"
+          ]
+        },
+        {
+          "name": "driveFileId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 400
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 1
+        },
+        {
+          "name": "altText",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 400
+        },
+        {
+          "name": "sortOrder",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 0
+        },
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "requiredOnNewRow": true
+        },
+        {
+          "name": "fileName",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 400
+        },
+        {
+          "name": "folder",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 400
+        },
+        {
+          "name": "sourceBlockId",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 200,
+          "references": "GuideBlocks.blockId"
+        },
+        {
+          "name": "sourceReference",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "maxLength": 400
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "requiredOnNewRow": false,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      ],
+      "invariants": [
+        "Private only. Enabled assets require a private environment-local Drive file verified against configured assets folder, supported image type, matching fileName and verified SHA-256 when present. Historical rows without new metadata remain readable. App never writes this sheet."
+      ]
+    },
+    "GuideBlocks": {
+      "primaryKey": "blockId",
+      "ownership": "canonical-content-read-only",
+      "columns": [
+        {
+          "name": "blockId",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "sortOrder",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 0
+        },
+        {
+          "name": "markdown",
+          "type": "string",
+          "requiredOnNewRow": true
+        },
+        {
+          "name": "sourcePage",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 400
+        },
+        {
+          "name": "sourceSequence",
+          "type": "integer",
+          "requiredOnNewRow": true,
+          "minimum": 0
+        }
+      ]
+    },
+    "Meta": {
+      "primaryKey": "key",
+      "ownership": "backend-controlled-schema",
+      "columns": [
+        {
+          "name": "key",
+          "type": "string",
+          "requiredOnNewRow": true,
+          "maxLength": 200
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "requiredOnNewRow": true
+        }
+      ],
+      "invariants": [
+        "Required exact keys: schemaVersion=3, layoutName=family-quest, schemaDigest=<sha256 of exact canonical schema.json bytes>, initializedAt=<RFC3339 UTC timestamp>. Updated only by reviewed owner-authorized reconciliation after all tabs/headers/rows validate."
+      ]
+    }
+  },
+  "requestContract": {
+    "sheet": "Requests",
+    "supportedTypes": [
+      "quest.create",
+      "content.edit",
+      "content.revert",
+      "quest.start",
+      "quest.complete",
+      "quest.dispute",
+      "quest.resolve-dispute",
+      "profile.edit"
     ],
-    "sheets": {
-      "Characters": [
-        "id",
-        "name",
-        "title",
-        "class",
-        "summary",
-        "signatureAbility",
-        "equipment",
-        "comicWeakness",
-        "visualContinuity",
-        "personalQuest",
-        "canonStatus",
-        "revision",
-        "updatedAt",
-        "sourceBlockId"
-      ],
-      "Abilities": [
-        "id",
-        "characterId",
-        "name",
-        "description",
-        "isUltimate",
-        "isSignature",
-        "sortOrder",
-        "revision"
-      ],
-      "Quests": [
-        "id",
-        "title",
-        "objective",
-        "description",
-        "dueDate",
-        "status",
-        "reward",
-        "completedDate",
-        "completedByMemberId",
-        "revision",
-        "updatedAt",
-        "sourceBlockId",
-        "sourceNote"
-      ],
-      "QuestProgress": [
-        "id",
-        "questId",
-        "eventType",
-        "actorId",
-        "occurredAt",
-        "previousStatus",
-        "newStatus",
-        "reason",
-        "relatedEventId",
-        "revision",
-        "sourceBlockId"
-      ],
-      "QuestMilestones": [
-        "id",
-        "questId",
-        "title",
-        "description",
-        "dueDate",
-        "isCompleted",
-        "sortOrder",
-        "sourceBlockId"
-      ],
-      "Adventures": [
-        "id",
-        "episode",
-        "title",
-        "questId",
-        "locationId",
-        "occurredDate",
-        "description",
-        "newCanon",
-        "xp",
-        "status",
-        "revision",
-        "updatedAt",
-        "sourceBlockId"
-      ],
-      "Inventory": [
-        "id",
-        "name",
-        "rarity",
-        "effect",
-        "characterId",
-        "revision",
-        "sourceBlockId"
-      ],
-      "Locations": [
-        "id",
-        "name",
-        "description",
-        "status",
-        "questId",
-        "revision",
-        "sourceBlockId"
-      ],
-      "Villains": [
-        "id",
-        "name",
-        "description",
-        "revision",
-        "sourceBlockId"
-      ],
-      "Prompts": [
-        "id",
-        "name",
-        "style",
-        "prompt",
-        "sourceBlockId"
-      ],
-      "Campaign": [
-        "id",
-        "title",
-        "content",
-        "revision",
-        "sourceBlockId"
-      ],
-      "Members": [
-        "id",
-        "identityProviderSubject",
-        "displayName",
-        "role",
-        "status",
-        "createdAt",
-        "updatedAt"
-      ],
-      "Invitations": [
-        "id",
-        "recipientReference",
-        "tokenHash",
-        "intendedRole",
-        "expiresAt",
-        "status",
-        "issuerId",
-        "claimedBy",
-        "createdAt",
-        "claimedAt"
-      ],
-      "Revisions": [
-        "id",
-        "entityType",
-        "entityId",
-        "actorId",
-        "occurredAt",
-        "operation",
-        "previousVersion",
-        "newVersion",
-        "reason",
-        "idempotencyKey"
-      ],
-      "Requests": [
-        "id",
-        "type",
-        "payload",
-        "requesterId",
-        "requestedAt",
-        "targetEntityId",
-        "targetVersion",
-        "status",
-        "attemptId",
-        "attemptCount",
-        "claimedAt",
-        "leaseUntil",
-        "resultReferences",
-        "errorSummary",
-        "updatedAt",
-        "revision",
-        "idempotencyKey"
-      ],
-      "Assets": [
-        "id",
-        "entityType",
-        "entityId",
-        "screen",
-        "purpose",
-        "style",
-        "theme",
-        "driveFileId",
-        "version",
-        "altText",
-        "sortOrder",
-        "enabled",
-        "fileName",
-        "folder",
-        "sourceBlockId",
-        "sourceReference",
-        "sha256"
-      ],
-      "GuideBlocks": [
-        "blockId",
-        "sortOrder",
-        "markdown",
-        "sourcePage",
-        "sourceSequence"
-      ]
-    }
-  },
-  "repositoryV1": {
-    "schemaVersion": 1,
-    "layoutName": "repository-v1",
-    "sheets": {
-      "Meta": [
-        "key",
-        "value"
-      ],
-      "Members": [
-        "id",
-        "displayName",
-        "role",
-        "status",
-        "createdAt",
-        "identityProvider",
-        "identitySubject"
-      ],
-      "Characters": [
-        "id",
-        "memberId",
-        "name",
-        "title"
-      ],
-      "Quests": [
-        "id",
-        "title",
-        "description",
-        "status",
-        "revision",
-        "createdAt",
-        "updatedAt",
-        "createdByMemberId",
-        "completion",
-        "completionHistory",
-        "dispute",
-        "disputeResolution"
-      ],
-      "QuestProgress": [
-        "id",
-        "questId",
-        "revision",
-        "type",
-        "actorMemberId",
-        "occurredAt",
-        "note"
-      ],
-      "Revisions": [
-        "id",
-        "schemaVersion",
-        "questId",
-        "revision",
-        "action",
-        "actorMemberId",
-        "recordedAt",
-        "snapshot"
-      ],
-      "Invitations": [
-        "id",
-        "recipientLabel",
-        "recipientIdentityProvider",
-        "recipientIdentitySubject",
-        "role",
-        "tokenHash",
-        "issuedByMemberId",
-        "issuedAt",
-        "expiresAt",
-        "status",
-        "acceptedByMemberId",
-        "revokedAt"
-      ],
-      "Assets": [
-        "id",
-        "questId",
-        "ownerMemberId",
-        "kind",
-        "mediaType",
-        "byteSize",
-        "checksumSha256",
-        "storageProvider",
-        "storageKey",
-        "visibility",
-        "createdAt"
-      ],
-      "Requests": [
-        "requestKey",
-        "actorKey",
-        "idempotencyKey",
-        "operation",
-        "fingerprint",
-        "status",
-        "createdAt",
-        "updatedAt",
-        "result"
-      ]
-    }
-  },
-  "target": {
-    "schemaVersion": 2,
-    "headerRow": 1,
-    "columnOrder": "strict listed order; require exact named header and reject duplicate/unknown/extra populated columns; do not silently truncate",
-    "blankRows": "ignore wholly blank rows; pad omitted trailing blank cells; reject extra populated cells",
-    "cellEncoding": "RAW Sheets writes; native boolean/integer or canonical textual equivalent normalized strictly; dates/timestamps validated without locale guessing; JSON parsed, validated and bounded; text not evaluated as formula",
-    "sheets": {
-      "Characters": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 14,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^character-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "name",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "title",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "class",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "summary",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "signatureAbility",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "equipment",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "comicWeakness",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "visualContinuity",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "personalQuest",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "canonStatus",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "updatedAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          },
-          {
-            "name": "memberId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Members.id",
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "memberId nullable: a character or pet need not be an authenticated member; never infer account membership from names."
-        ]
-      },
-      "Abilities": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 8,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^ability-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "characterId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Characters.id"
-          },
-          {
-            "name": "name",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "description",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "isUltimate",
-            "type": "boolean",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "isSignature",
-            "type": "boolean",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "sortOrder",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 0
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          }
-        ]
-      },
-      "Quests": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 13,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^quest-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "title",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "objective",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "description",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "dueDate",
-            "type": "date",
-            "requiredOnNewRow": false,
-            "format": "YYYY-MM-DD"
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "open",
-              "in-progress",
-              "completed",
-              "disputed"
-            ]
-          },
-          {
-            "name": "reward",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "completedDate",
-            "type": "date",
-            "requiredOnNewRow": false,
-            "format": "YYYY-MM-DD"
-          },
-          {
-            "name": "completedByMemberId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Members.id"
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "updatedAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          },
-          {
-            "name": "sourceNote",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "createdAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds",
-            "addedInVersion": 2
-          },
-          {
-            "name": "createdByMemberId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Members.id",
-            "addedInVersion": 2
-          },
-          {
-            "name": "completion",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "object",
-            "blankMeansNull": true,
-            "addedInVersion": 2
-          },
-          {
-            "name": "completionHistory",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "array",
-            "blankMeansNull": true,
-            "addedInVersion": 2
-          },
-          {
-            "name": "dispute",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "object",
-            "blankMeansNull": true,
-            "addedInVersion": 2
-          },
-          {
-            "name": "disputeResolution",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "object",
-            "blankMeansNull": true,
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "Preserve objective, dueDate, reward, source fields and completionDate; new domain fields are additive. For runtime-ready records require verified createdAt, createdByMemberId, completionHistory (array), and status-appropriate completion/dispute/resolution. Do not fabricate missing author/timestamp/history; distinguish legacy date-only from actual UTC completion instant. Block mutations until reconciliation."
-        ]
-      },
-      "QuestProgress": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 11,
-        "ownership": "append-only audit",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^progress-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "questId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Quests.id"
-          },
-          {
-            "name": "eventType",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "started",
-              "completed",
-              "disputed",
-              "dispute-resolved",
-              "reopened"
-            ]
-          },
-          {
-            "name": "actorId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Members.id"
-          },
-          {
-            "name": "occurredAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "previousStatus",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "open",
-              "in-progress",
-              "completed",
-              "disputed"
-            ]
-          },
-          {
-            "name": "newStatus",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "open",
-              "in-progress",
-              "completed",
-              "disputed"
-            ]
-          },
-          {
-            "name": "reason",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "relatedEventId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "QuestProgress.id"
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          },
-          {
-            "name": "note",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "Append-only; eventType maps to domain type, actorId to actorMemberId. Preserve previous/new states and relatedEventId. Require prior and next states consistent with transition; never backfill invented history."
-        ]
-      },
-      "QuestMilestones": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 8,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^milestone-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "questId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Quests.id"
-          },
-          {
-            "name": "title",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "description",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "dueDate",
-            "type": "date",
-            "requiredOnNewRow": false,
-            "format": "YYYY-MM-DD"
-          },
-          {
-            "name": "isCompleted",
-            "type": "boolean",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "sortOrder",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 0
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Adventures": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 13,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^adventure-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "episode",
-            "type": "integer",
-            "requiredOnNewRow": false,
-            "minimum": 0
-          },
-          {
-            "name": "title",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "questId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Quests.id"
-          },
-          {
-            "name": "locationId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Locations.id"
-          },
-          {
-            "name": "occurredDate",
-            "type": "date",
-            "requiredOnNewRow": false,
-            "format": "YYYY-MM-DD"
-          },
-          {
-            "name": "description",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "newCanon",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "xp",
-            "type": "integer",
-            "requiredOnNewRow": false,
-            "minimum": 0
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "updatedAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Inventory": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 7,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^item-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "name",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "rarity",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "effect",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "characterId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Characters.id"
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Locations": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 7,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^location-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "name",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "description",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "questId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Quests.id"
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Villains": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 5,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^villain-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "name",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "description",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Prompts": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 5,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^prompt-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "name",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "style",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "rpg",
-              "cartoon",
-              "pixel"
-            ]
-          },
-          {
-            "name": "prompt",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Campaign": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 5,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^campaign-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "title",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "content",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          }
-        ]
-      },
-      "Members": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 7,
-        "ownership": "backend-controlled",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^member-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "identityProviderSubject",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "legacy": true
-          },
-          {
-            "name": "displayName",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "role",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "admin",
-              "member"
-            ]
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "active",
-              "revoked"
-            ]
-          },
-          {
-            "name": "createdAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "updatedAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "identityProvider",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "enum": [
-              "github",
-              "microsoft-entra"
-            ],
-            "addedInVersion": 2
-          },
-          {
-            "name": "identitySubject",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "Active authentication requires unique verified (identityProvider, identitySubject); legacy serialized reference kept for migration; no fallback to display name. Require exact reversible parse verified by authorized identity; quarantine ambiguous bindings and deny authentication."
-        ]
-      },
-      "Invitations": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 10,
-        "ownership": "backend-controlled",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^invitation-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "recipientReference",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "legacy": true
-          },
-          {
-            "name": "tokenHash",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^[a-fA-F0-9]{64}$"
-          },
-          {
-            "name": "intendedRole",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "admin",
-              "member"
-            ]
-          },
-          {
-            "name": "expiresAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "pending",
-              "accepted",
-              "revoked"
-            ]
-          },
-          {
-            "name": "issuerId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Members.id"
-          },
-          {
-            "name": "claimedBy",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Members.id"
-          },
-          {
-            "name": "createdAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "claimedAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "recipientIdentityProvider",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "enum": [
-              "github",
-              "microsoft-entra"
-            ],
-            "addedInVersion": 2
-          },
-          {
-            "name": "recipientIdentitySubject",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "addedInVersion": 2
-          },
-          {
-            "name": "revokedAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds",
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "recipientIdentityProvider/Subject required for claimable invitations, uniquely verified; intendedRole maps to role; issuerId to issuer, claimedBy to acceptor; createdAt maps to issuedAt. Require valid token SHA-256 and actual revocation/claim timestamps for applicable runtime operations; do not reactivate existing invitations; raw tokens prohibited."
-        ]
-      },
-      "Revisions": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 10,
-        "ownership": "append-only audit",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^revision-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "entityType",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "entityId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "referenceMode": "polymorphic; resolve kind from entityType or validated request payload"
-          },
-          {
-            "name": "actorId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Members.id"
-          },
-          {
-            "name": "occurredAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "operation",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "previousVersion",
-            "type": "integer",
-            "requiredOnNewRow": false,
-            "minimum": 0
-          },
-          {
-            "name": "newVersion",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "reason",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "idempotencyKey",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
-          },
-          {
-            "name": "schemaVersion",
-            "type": "integer",
-            "requiredOnNewRow": false,
-            "minimum": 1,
-            "addedInVersion": 2
-          },
-          {
-            "name": "snapshot",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "object",
-            "blankMeansNull": true,
-            "addedInVersion": 2
-          },
-          {
-            "name": "previousSnapshot",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "object",
-            "blankMeansNull": true,
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "Generic append-only history; new quest revisions require schemaVersion and immutable full snapshot; previousSnapshot when available. Historical version numbers are not full snapshots; do not invent absent history or promise unsupported revert."
-        ]
-      },
-      "Requests": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 17,
-        "ownership": "authenticated queue / worker",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^request-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "type",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "payload",
-            "type": "json",
-            "requiredOnNewRow": true,
-            "jsonType": "object",
-            "blankMeansNull": false
-          },
-          {
-            "name": "requesterId",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "references": "Members.id"
-          },
-          {
-            "name": "requestedAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "targetEntityId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "referenceMode": "polymorphic; resolve kind from entityType or validated request payload"
-          },
-          {
-            "name": "targetVersion",
-            "type": "integer",
-            "requiredOnNewRow": false,
-            "minimum": 0
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "pending",
-              "processing",
-              "completed",
-              "failed",
-              "cancelled"
-            ]
-          },
-          {
-            "name": "attemptId",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "attemptCount",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 0
-          },
-          {
-            "name": "claimedAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "leaseUntil",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "resultReferences",
-            "type": "json",
-            "requiredOnNewRow": false,
-            "jsonType": "array",
-            "blankMeansNull": true
-          },
-          {
-            "name": "errorSummary",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "updatedAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "revision",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "idempotencyKey",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
-          },
-          {
-            "name": "processorId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "referenceMode": "verified processing identity, not requester",
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "Editorial request queue is distinct from MutationJournal; preserve request leases/status/references. Validate request type and payload, bounded size, target revision, verified requester and distinct processor. Future types must be versioned and allowlisted; unsupported requests are preserved, not executed."
-        ]
-      },
-      "Assets": {
-        "primaryKey": "id",
-        "requiredTab": true,
-        "existingHeaderCount": 17,
-        "ownership": "validated domain / authorized editorial",
-        "columns": [
-          {
-            "name": "id",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^asset-[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "maxLength": 80
-          },
-          {
-            "name": "entityType",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "entityId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "referenceMode": "polymorphic; resolve kind from entityType or validated request payload"
-          },
-          {
-            "name": "screen",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "purpose",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "avatar",
-              "cover",
-              "comic",
-              "background"
-            ]
-          },
-          {
-            "name": "style",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "rpg",
-              "cartoon",
-              "pixel"
-            ]
-          },
-          {
-            "name": "theme",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "light",
-              "dark",
-              "any"
-            ]
-          },
-          {
-            "name": "driveFileId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "referenceMode": "opaque file ID; verify environment folder ancestry before serving"
-          },
-          {
-            "name": "version",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 1
-          },
-          {
-            "name": "altText",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "sortOrder",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 0
-          },
-          {
-            "name": "enabled",
-            "type": "boolean",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "fileName",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "folder",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "sourceBlockId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "GuideBlocks.blockId",
-            "referenceMode": "external-or-local; preserve unresolved provenance"
-          },
-          {
-            "name": "sourceReference",
-            "type": "string",
-            "requiredOnNewRow": false
-          },
-          {
-            "name": "sha256",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "pattern": "^[a-fA-F0-9]{64}$"
-          },
-          {
-            "name": "ownerMemberId",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "references": "Members.id",
-            "addedInVersion": 2
-          },
-          {
-            "name": "kind",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "enum": [
-              "image"
-            ],
-            "addedInVersion": 2
-          },
-          {
-            "name": "mediaType",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "addedInVersion": 2
-          },
-          {
-            "name": "byteSize",
-            "type": "integer",
-            "requiredOnNewRow": false,
-            "minimum": 1,
-            "addedInVersion": 2
-          },
-          {
-            "name": "storageProvider",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "enum": [
-              "google-drive",
-              "synthetic"
-            ],
-            "addedInVersion": 2
-          },
-          {
-            "name": "visibility",
-            "type": "string",
-            "requiredOnNewRow": false,
-            "enum": [
-              "private"
-            ],
-            "addedInVersion": 2
-          },
-          {
-            "name": "createdAt",
-            "type": "datetime",
-            "requiredOnNewRow": false,
-            "format": "RFC3339 UTC with milliseconds",
-            "addedInVersion": 2
-          }
-        ],
-        "invariants": [
-          "Existing Drive ID is the storage key; sha256 maps to checksum; entity/screen purpose resolution stays authoritative. Enabled assets require a private environment-local Drive ID, supported MIME, verified bytes/hash, safe alt text, file type, and validated reference or screen; disabled placeholders may omit metadata. No public URL, arbitrary file read or schema file in image registry."
-        ]
-      },
-      "GuideBlocks": {
-        "primaryKey": "blockId",
-        "requiredTab": true,
-        "existingHeaderCount": 5,
-        "ownership": "editorial-sync-controlled",
-        "columns": [
-          {
-            "name": "blockId",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "sortOrder",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 0
-          },
-          {
-            "name": "markdown",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "sourcePage",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "sourceSequence",
-            "type": "integer",
-            "requiredOnNewRow": true,
-            "minimum": 0
-          }
-        ],
-        "invariants": [
-          "Read-only projection for ordinary application; preserve source references, order and markdown. No cross-environment IDs in public artifacts."
-        ]
-      },
-      "Meta": {
-        "primaryKey": "key",
-        "requiredTab": true,
-        "existingHeaderCount": 0,
-        "ownership": "backend-controlled",
-        "columns": [
-          {
-            "name": "key",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "value",
-            "type": "string",
-            "requiredOnNewRow": true
-          }
-        ],
-        "invariants": [
-          "Required keys schemaVersion=2, initializedAt, schemaDigest (sha256 of exact canonical schema.json bytes), layoutName=family-quest; Meta is written last by approved migration after readback; no duplicate keys."
-        ]
-      },
-      "MutationJournal": {
-        "primaryKey": "requestKey",
-        "requiredTab": true,
-        "existingHeaderCount": 0,
-        "ownership": "backend-controlled",
-        "columns": [
-          {
-            "name": "requestKey",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "actorKey",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "idempotencyKey",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$"
-          },
-          {
-            "name": "operation",
-            "type": "string",
-            "requiredOnNewRow": true
-          },
-          {
-            "name": "fingerprint",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "pattern": "^[a-fA-F0-9]{64}$"
-          },
-          {
-            "name": "status",
-            "type": "string",
-            "requiredOnNewRow": true,
-            "enum": [
-              "pending",
-              "completed"
-            ]
-          },
-          {
-            "name": "createdAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "updatedAt",
-            "type": "datetime",
-            "requiredOnNewRow": true,
-            "format": "RFC3339 UTC with milliseconds"
-          },
-          {
-            "name": "result",
-            "type": "json",
-            "requiredOnNewRow": true,
-            "jsonType": "object-or-null",
-            "blankMeansNull": false
-          }
-        ],
-        "invariants": [
-          "Internal durable idempotency records, unique (actorKey,idempotencyKey), immutable fingerprint, pending/completed recovery. Preserve repository write serializer and fail closed if absent; never use creative Requests for this protocol."
-        ]
-      }
-    }
-  },
-  "structures": {
-    "completion": {
-      "required": [
-        "completedByMemberId",
-        "completedAt"
-      ],
-      "optional": [
-        "note"
-      ]
-    },
-    "completionHistory": {
-      "type": "array",
-      "items": "completion"
-    },
-    "dispute": {
-      "required": [
-        "disputedByMemberId",
-        "disputedAt",
-        "reason",
-        "originalCompletion"
-      ]
-    },
-    "disputeResolution": {
-      "required": [
-        "resolvedByMemberId",
-        "resolvedAt",
-        "reason",
-        "outcome"
-      ],
-      "outcomes": [
-        "upheld-completion",
-        "reopened"
-      ]
-    },
-    "snapshot": {
-      "type": "object",
-      "validation": "version-specific complete entity snapshot; enforce entity ID/revision agreement"
-    },
-    "previousSnapshot": {
-      "type": "object",
-      "validation": "version-specific complete entity snapshot when actually known"
-    },
-    "payload": {
-      "type": "object",
-      "validation": "request-type-specific bounded allowlisted schema; unsupported types never execute"
-    },
-    "resultReferences": {
-      "type": "array",
-      "validation": "bounded validated private reference objects; legacy textual refs require explicit normalization"
-    },
-    "result": {
-      "type": "object-or-null",
-      "validation": "operation-specific existing repository mutation result schema; require planned or completed result where applicable"
-    }
-  },
-  "validation": {
-    "modes": [
-      "report-only-legacy",
-      "strict-runtime-v2"
+    "statuses": [
+      "pending",
+      "processing",
+      "completed",
+      "failed",
+      "cancelled"
     ],
-    "runtime": "Verify environment-bound configured IDs, Drive file bytes, Meta version/digest, tab names, ordered headers and row/relationship/domain/security invariants before provider serving or writes; fail closed generic 500 on incompatible configuration, no mock fallback. Do not expose private values in diagnostics. Revalidate after writes and bounded TTL; fail closed if validation unavailable; auth reads must not use stale grants.",
-    "migration": "No automatic startup migration. Read-only drift report first; separate explicit authorization and serializer, private backup, idempotent dry run, preserve all fields/rows/order/IDs, report unresolved legacy values, test on disposable staging only, verify readback/checksum and update Meta last, rollback/recovery. Never fabricate historical authors/timestamps or delete unknown columns. Production owner approval and existing #258 gates required.",
-    "limits": "Batch validate metadata and header ranges; cache bounded schema digest by environment, invalidate on deployment or write; respect existing R0 architecture and shared quotas; no new paid resources.",
-    "unknownVocabulary": "Lore/creative fields without explicit enums remain opaque text pending owner vocabulary decisions; preserve legacy values and do not interpret unapproved values as operational privileges.",
-    "deferred": "Runtime domain coverage for lore and sync is incremental; all target headers must be validated/preserved even when their features are deferred."
+    "ownership": "ChatGPT manually processes pending requests against current canonical state, verifies readback, records processorId/processedAt/resultReferences/errorSummary and never applies a request twice."
+  },
+  "reconciliation": {
+    "canonicalChangePolicy": "Preserve all existing rows, tabs, stable IDs, creative values and actual provenance. Append only the columns and Meta tab listed here; normalize unambiguous enum casing only after private backup and validation. Leave genuinely unknown historical values blank.",
+    "stagingFirst": true,
+    "backupRequired": true,
+    "activateVia": "Update both environment-local Drive schema.json mirrors, then Meta last after readback validation."
   }
 }

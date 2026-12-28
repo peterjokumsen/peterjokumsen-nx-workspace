@@ -2,6 +2,7 @@ import {
   DomainValidationError,
   FamilyQuestError,
   createSystemClock,
+  type AssetMetadata,
   type Clock,
   type IsoDateTime,
 } from '@peterjokumsen/family-quest/domain';
@@ -9,22 +10,29 @@ import type {
   FamilyQuestRuntimeEnvironment,
   GoogleDriveTransport,
 } from './google-drive-transport';
-import type { AssetRecordV2 } from './rows';
+import { decodeAssetRow, decodeTableRows } from './rows';
 import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
+  FAMILY_QUEST_LAYOUT_NAME,
+  FAMILY_QUEST_SCHEMA_VERSION,
   loadCanonicalFamilyQuestSchemaContract,
   sha256Hex,
-} from './schema-contract';
-import {
-  validateFamilyQuestV2Schema,
-  type ValidatedFamilyQuestV2Schema,
-} from './schema-v2-validation';
+  validateFamilyQuestSchema,
+  type ValidatedFamilyQuestSchema,
+} from './schema';
 import type { GoogleSheetsTransport } from './transport';
 
 const RUNTIME_CONFIGURATION_MESSAGE =
   'Family Quest runtime configuration is unavailable.';
 const DEFAULT_CACHE_TTL_MS = 300_000;
 export const MAX_SCHEMA_CACHE_TTL_MS = 300_000;
+
+const SUPPORTED_IMAGE_TYPES: Readonly<Record<string, readonly string[]>> = {
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/webp': ['.webp'],
+  'image/gif': ['.gif'],
+};
 
 export type FamilyQuestRuntimeFailureStage =
   | 'configuration'
@@ -69,7 +77,7 @@ export interface FamilyQuestRuntimeVerificationOptions {
 export interface VerifiedFamilyQuestRuntime {
   readonly environment: FamilyQuestRuntimeEnvironment;
   readonly spreadsheetId: string;
-  readonly schemaVersion: 2;
+  readonly schemaVersion: 3;
   readonly layoutName: string;
   readonly schemaDigest: string;
   readonly verifiedAt: IsoDateTime;
@@ -150,16 +158,9 @@ async function readProviderResource<T>(
 
 async function verifyEnabledAssets(
   options: FamilyQuestRuntimeVerificationOptions,
-  assets: readonly AssetRecordV2[],
+  assets: readonly AssetMetadata[],
 ): Promise<void> {
-  const enabledAssets = assets.filter(
-    (asset) =>
-      asset.enabled ||
-      asset.driveFileId !== undefined ||
-      asset.sha256 !== undefined ||
-      asset.storageProvider !== undefined ||
-      asset.fileName !== undefined,
-  );
+  const enabledAssets = assets.filter((asset) => asset.enabled);
   if (enabledAssets.length === 0) {
     return;
   }
@@ -169,42 +170,37 @@ async function verifyEnabledAssets(
   }
   for (const asset of enabledAssets) {
     if (
-      asset.storageProvider !== 'google-drive' ||
       asset.driveFileId === undefined ||
       asset.driveFileId === options.config.schemaAssetFileId ||
       asset.fileName === undefined ||
-      asset.mediaType === undefined ||
-      asset.byteSize === undefined ||
-      asset.sha256 === undefined ||
       asset.altText === undefined ||
-      asset.altText.trim() === '' ||
-      asset.ownerMemberId === undefined ||
-      asset.kind !== 'image' ||
-      asset.visibility !== 'private'
+      asset.altText.trim() === ''
     ) {
       throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
     }
-    const driveFileId = asset.driveFileId;
     const metadata = await readProviderResource(() =>
-      options.driveTransport.getFileMetadata(driveFileId),
+      options.driveTransport.getFileMetadata(asset.driveFileId as string),
     );
+    const supportedExtensions = SUPPORTED_IMAGE_TYPES[metadata.mimeType];
     if (
       metadata.id !== asset.driveFileId ||
       metadata.trashed === true ||
       metadata.name !== asset.fileName ||
-      metadata.mimeType !== asset.mediaType ||
-      !(metadata.parents ?? []).includes(assetsFolderId)
+      !(metadata.parents ?? []).includes(assetsFolderId) ||
+      supportedExtensions === undefined ||
+      !supportedExtensions.some((extension) =>
+        asset.fileName?.toLowerCase().endsWith(extension),
+      )
     ) {
       throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
     }
-    const bytes = await readProviderResource(() =>
-      options.driveTransport.getFileBytes(driveFileId),
-    );
-    if (
-      bytes.byteLength !== asset.byteSize ||
-      sha256Hex(bytes) !== asset.sha256.toLowerCase()
-    ) {
-      throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
+    if (asset.checksumSha256 !== undefined) {
+      const bytes = await readProviderResource(() =>
+        options.driveTransport.getFileBytes(asset.driveFileId as string),
+      );
+      if (sha256Hex(bytes) !== asset.checksumSha256.toLowerCase()) {
+        throw new FamilyQuestRuntimeConfigurationError('enabled-assets');
+      }
     }
   }
 }
@@ -249,11 +245,12 @@ async function performVerification(
     if (spreadsheetMetadata.spreadsheetId !== options.config.spreadsheetId) {
       throw new FamilyQuestRuntimeConfigurationError('spreadsheet-metadata');
     }
-    let validated: ValidatedFamilyQuestV2Schema;
+    let validated: ValidatedFamilyQuestSchema;
     try {
-      validated = await validateFamilyQuestV2Schema(
+      validated = await validateFamilyQuestSchema(
         options.sheetsTransport,
         options.config.spreadsheetId,
+        spreadsheetMetadata,
       );
     } catch (error) {
       if (error instanceof DomainValidationError) {
@@ -262,20 +259,22 @@ async function performVerification(
       throw new FamilyQuestRuntimeConfigurationError('provider');
     }
     if (
-      validated.schemaVersion !== 2 ||
-      validated.layoutName !== 'family-quest' ||
+      validated.schemaVersion !== FAMILY_QUEST_SCHEMA_VERSION ||
+      validated.layoutName !== FAMILY_QUEST_LAYOUT_NAME ||
       validated.schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST
     ) {
       throw new FamilyQuestRuntimeConfigurationError('spreadsheet-schema');
     }
-    await verifyEnabledAssets(
-      options,
-      validated.tables.Assets as readonly AssetRecordV2[],
+    const assets = decodeTableRows(
+      'Assets',
+      validated.tables['Assets'] ?? [],
+      decodeAssetRow,
     );
+    await verifyEnabledAssets(options, assets);
     return {
       environment: options.config.environment,
       spreadsheetId: options.config.spreadsheetId,
-      schemaVersion: 2,
+      schemaVersion: 3,
       layoutName: validated.layoutName,
       schemaDigest: validated.schemaDigest,
       verifiedAt: clock.now(),

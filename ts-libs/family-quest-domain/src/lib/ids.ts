@@ -13,6 +13,7 @@ export type ProgressEventId = BrandedId<'ProgressEventId'>;
 export type InvitationId = BrandedId<'InvitationId'>;
 export type RevisionId = BrandedId<'RevisionId'>;
 export type AssetId = BrandedId<'AssetId'>;
+export type RequestId = BrandedId<'RequestId'>;
 export type IdempotencyKey = BrandedId<'IdempotencyKey'>;
 
 const STABLE_ID_MAX_LENGTH = 80;
@@ -54,6 +55,8 @@ export const parseRevisionId = (value: unknown): RevisionId =>
   parseStableId('revisionId', value);
 export const parseAssetId = (value: unknown): AssetId =>
   parseStableId('assetId', value);
+export const parseRequestId = (value: unknown): RequestId =>
+  parseStableId('requestId', value);
 
 function stableIdSuffix(seed: string): string {
   let first = 0xdeadbeef ^ seed.length;
@@ -104,6 +107,24 @@ export const buildRevisionId = (
   parseRevisionId(
     buildBoundedStableId('revision', parseQuestId(questId), revision),
   );
+
+export function buildRequestId(
+  requesterId: MemberId,
+  idempotencyKey: string,
+): RequestId {
+  const key = parseIdempotencyKey(idempotencyKey);
+  const suffix = stableIdSuffix(`${requesterId}:${String(key)}`).slice(0, 16);
+  return parseRequestId(`request-${suffix}`);
+}
+
+export function buildInvitationId(
+  actorMemberId: MemberId,
+  idempotencyKey: string,
+): InvitationId {
+  const key = parseIdempotencyKey(idempotencyKey);
+  const suffix = stableIdSuffix(`${actorMemberId}:${String(key)}`).slice(0, 16);
+  return parseInvitationId(`invitation-${suffix}`);
+}
 
 export function parseIdempotencyKey(value: unknown): IdempotencyKey {
   if (typeof value !== 'string') {

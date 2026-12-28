@@ -18,9 +18,6 @@ describe('GoogleSheetsHttpTransport binding', () => {
     await expect(transport.getSpreadsheet('other-sheet')).rejects.toThrow(
       /Spreadsheet binding mismatch/,
     );
-    await expect(
-      transport.batchUpdateSpreadsheet('other-sheet', []),
-    ).rejects.toThrow(/Spreadsheet binding mismatch/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
