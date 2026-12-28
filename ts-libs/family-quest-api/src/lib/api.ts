@@ -80,7 +80,7 @@ function requireBody(value: unknown): Record<string, unknown> {
 function toInvitationView(invitation: Invitation): InvitationView {
   const base = {
     id: invitation.id,
-    recipientLabel: invitation.recipientLabel,
+    recipientLabel: invitation.recipientLabel ?? '',
     recipientIdentityProvider: invitation.recipientIdentityProvider,
     recipientIdentitySubject: invitation.recipientIdentitySubject,
     role: invitation.role,

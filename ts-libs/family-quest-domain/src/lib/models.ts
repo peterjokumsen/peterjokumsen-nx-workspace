@@ -152,7 +152,7 @@ export interface ProgressEvent {
 
 export interface Invitation {
   readonly id: InvitationId;
-  readonly recipientLabel: string;
+  readonly recipientLabel?: string;
   readonly recipientIdentityProvider: IdentityProvider;
   readonly recipientIdentitySubject: string;
   readonly role: MemberRole;
@@ -162,7 +162,39 @@ export interface Invitation {
   readonly expiresAt: IsoDateTime;
   readonly status: InvitationStatus;
   readonly acceptedByMemberId?: MemberId;
+  readonly claimedAt?: IsoDateTime;
   readonly revokedAt?: IsoDateTime;
+}
+
+export const EDITORIAL_REQUEST_STATUSES = [
+  'pending',
+  'processing',
+  'completed',
+  'failed',
+  'cancelled',
+] as const;
+export type EditorialRequestStatus =
+  (typeof EDITORIAL_REQUEST_STATUSES)[number];
+
+export interface EditorialRequest {
+  readonly id: string;
+  readonly type: string;
+  readonly payload: Record<string, unknown>;
+  readonly requesterId: MemberId;
+  readonly requestedAt: IsoDateTime;
+  readonly targetEntityId?: string;
+  readonly targetVersion?: number;
+  readonly status: EditorialRequestStatus;
+  readonly attemptId?: string;
+  readonly attemptCount: number;
+  readonly claimedAt?: IsoDateTime;
+  readonly leaseUntil?: IsoDateTime;
+  readonly resultReferences: readonly Record<string, unknown>[] | null;
+  readonly errorSummary?: string;
+  readonly updatedAt: IsoDateTime;
+  readonly revision: number;
+  readonly idempotencyKey: string;
+  readonly processorId?: string;
 }
 
 export interface AssetMetadata {
