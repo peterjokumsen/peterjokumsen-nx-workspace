@@ -70,6 +70,18 @@ export const FAMILY_QUEST_REPOSITORY = new InjectionToken<QuestRepository>(
 
 export const SYNTHETIC_REQUEST_STORAGE_KEY = 'family-quest.synthetic.requests';
 
+export function resolveQuestDescription(
+  quest: Pick<QuestSummary, 'description' | 'objective'>,
+): string {
+  if (quest.description !== undefined && quest.description.trim() !== '') {
+    return quest.description;
+  }
+  if (quest.objective !== undefined && quest.objective.trim() !== '') {
+    return quest.objective;
+  }
+  return '';
+}
+
 export function toQuestSummary(quest: DomainQuest): QuestSummary {
   return {
     id: quest.id,

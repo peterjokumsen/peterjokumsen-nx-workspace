@@ -11,6 +11,7 @@ import { MatCardModule } from '@angular/material/card';
 import {
   FAMILY_QUEST_REPOSITORY,
   formatRecordedTimestamp,
+  resolveQuestDescription,
   type QuestRepository,
   type QuestStatus,
   type QuestSummary,
@@ -117,7 +118,9 @@ interface ActiveAction {
                       {{ statusLabels[quest.status] }}
                     </span>
                   </div>
-                  <p>{{ quest.description }}</p>
+                  @if (questDescription(quest); as description) {
+                    <p>{{ description }}</p>
+                  }
                   @if (quest.dueDate || quest.reward || quest.updatedAt) {
                     <p class="meta">
                       @if (quest.dueDate) {
@@ -556,6 +559,7 @@ export class FamilyQuestQuestsComponent implements OnInit {
   });
 
   protected readonly formatTimestamp = formatRecordedTimestamp;
+  protected readonly questDescription = resolveQuestDescription;
   protected readonly statusLabels: Record<QuestStatus, string> = {
     open: 'Open',
     'in-progress': 'In progress',
