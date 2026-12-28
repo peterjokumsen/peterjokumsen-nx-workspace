@@ -91,13 +91,16 @@ function toProgressEventType(action: QuestAction): ProgressEventType {
 }
 
 function progressNote(action: QuestAction): string | undefined {
+  return action.type === 'complete' ? action.note?.trim() : undefined;
+}
+
+function progressReason(action: QuestAction): string | undefined {
   switch (action.type) {
-    case 'complete':
-      return action.note?.trim();
     case 'dispute':
     case 'resolve-dispute':
       return action.reason.trim();
     case 'start':
+    case 'complete':
       return undefined;
   }
 }
@@ -124,6 +127,7 @@ export function applyQuestTransitionMutation(
   );
   const eventType = toProgressEventType(action);
   const note = progressNote(action);
+  const reason = progressReason(action);
   const eventBase = {
     id: buildProgressEventId(nextQuest.id, nextQuest.revision),
     questId: nextQuest.id,
@@ -131,10 +135,14 @@ export function applyQuestTransitionMutation(
     type: eventType,
     actorMemberId,
     occurredAt,
+    previousStatus: input.quest.status,
+    newStatus: nextQuest.status,
   };
-  const progressEvent = assertValidProgressEvent(
-    note === undefined ? eventBase : { ...eventBase, note },
-  );
+  const progressEvent = assertValidProgressEvent({
+    ...eventBase,
+    ...(note === undefined ? {} : { note }),
+    ...(reason === undefined ? {} : { reason }),
+  });
   const revision = assertValidQuestRevision({
     id: buildRevisionId(nextQuest.id, nextQuest.revision),
     schemaVersion: FAMILY_QUEST_SCHEMA_VERSION,
