@@ -116,31 +116,53 @@ implementation includes:
 - **Version-aware detection and validation:** `detectFamilyQuestSchemaLayout`
   reports `empty`, `legacy-live-17-tab`, `repository-v1`, `target-v2` or
   `unknown` with tab/header/Meta issues without mutating data.
-  `validateFamilyQuestV2Schema` enforces exact 19-tab/column sets, typed
-  values, unique primary keys, required Meta keys/digest and relationship
-  integrity.
+  `validateFamilyQuestV2Schema` reads the full used range (no A–Z bound),
+  detects unexpected populated columns across the sheet, accepts native
+  Google Sheets booleans/integers alongside canonical strings without unsafe
+  coercion, enforces exact 19-tab/column sets, unique primary keys, required
+  Meta keys/digest and relationship integrity (including same-quest progress
+  links and accepted-invitation recipient identity matching).
 - **Offline migration:** `planFamilyQuestMigration` is a read-only dry run
-  with deterministic mapping from legacy-live or repository-v1, unresolved
-  row reporting (never fabricating historical authors/timestamps) and
-  checksum-protected output. `migrateFamilyQuestToV2` requires a serializer, writes
-  a private backup, updates target tabs, verifies readback, writes Meta last,
-  revalidates the schema and rolls back on failure. `rollbackFamilyQuestMigration`
-  validates the backup checksum before restoring the source layout. No live
-  migration is authorized or executed here.
+  with deterministic mapping from legacy-live or repository-v1, full
+  relationship validation before mutation, unresolved row reporting (never
+  fabricating historical authors/timestamps) and checksum-protected output.
+  `migrateFamilyQuestToV2` requires a serializer, environment binding,
+  durable private `FileFamilyQuestMigrationBackupStore` and
+  `FileFamilyQuestMigrationStateStore`, persists and verifies a
+  checksum-protected backup bound to the environment/spreadsheet before the first
+  mutation, updates target tabs, verifies readback, writes Meta last,
+  revalidates the schema and recovers interrupted or failed migrations.
+  `rollbackFamilyQuestMigration` validates backup identity/checksum, restores
+  the exact original layout, safely removes only migration-created tabs and
+  refuses to overwrite unrelated tabs or subsequent edits. No live migration
+  is authorized or executed here.
 - **Runtime verification:** `verifyFamilyQuestRuntime` and the bounded-TTL
-  `createFamilyQuestRuntimeVerifier` verify environment-bound transport
-  configuration, the environment-local Drive `schema.json` mirror bytes and
-  digest, Meta digest/version/layout and all tab/row/relationship invariants.
-  Failures return a generic internal configuration error without private
-  values, clear the cache and never fall back to mocks.
-- **Verified repository guard:** `VerifiedFamilyQuestRepository` verifies
-  before reads/writes, revalidates after writes and keeps member authorization
-  reads fresh so revoked grants fail closed even while schema metadata is
-  cached.
+  `createFamilyQuestRuntimeVerifier` (maximum 300,000 ms) verify
+  environment-bound transport configuration, the environment-local Drive
+  `schema.json` mirror bytes and digest, Meta digest/version/layout, all
+  tab/row/relationship invariants and every enabled asset against its
+  authorized environment-local Drive metadata, bytes, size and SHA-256.
+  Concurrent verification cannot repopulate stale cache entries after
+  invalidation or reuse a pre-write request after a write. Failures return a
+  generic internal configuration error without private values, clear the
+  cache and never fall back to mocks.
+- **Verified repository guard and v2 adapter:** `VerifiedFamilyQuestRepository`
+  binds repository, verifier, environment and spreadsheet identities, rejects
+  mismatches, invalidates verification after every attempted mutation
+  (including failed/ambiguous writes), revalidates after successful writes and
+  keeps member authorization reads fresh so revoked grants fail closed even
+  while schema metadata is cached. `SheetsFamilyQuestRepositoryV2` implements
+  the canonical 19-tab repository operations with authorization, quest
+  transitions/disputes/revisions, invitations, assets and durable
+  `MutationJournal` idempotency, including safe replay of migrated pending
+  and completed journal records across fresh instances.
+  `createVerifiedFamilyQuestRepositoryV2` wires the actual v2 adapter to the
+  runtime verifier. V2 activation remains explicitly disabled by default
+  (`activation: 'enabled'` is required); repository-v1 remains the default.
 
-Both the v1 repository runtime and all v2 tooling are synthetic/offline only.
-No staging or production spreadsheet migration, v2 activation, real Google
-credentials, or live backup storage is performed; #258 gates remain in force.
+All v1 and v2 tooling is synthetic/offline only. No staging or production
+spreadsheet migration, v2 activation, real Google credentials, or live backup
+storage is performed; #258 gates remain in force.
 
 ## Live Google integration prerequisites (deferred, owner action required)
 
@@ -174,6 +196,10 @@ idempotency, serialized concurrency, partial/ambiguous write recovery across
 fresh instances, recovery conflicts, bounded IDs, backup/checksum/restore and
 direct-edit corruption recovery. Phase 2 regression coverage adds the full
 19-tab v2 contract round-trip and malformed-input matrix, layout detection,
-dry-run/apply/idempotent/rollback migration, environment/digest runtime
-verification with cache invalidation and fail-closed drift, relationship
-integrity, field preservation and fresh authorization checks.
+dry-run/apply/idempotent/rollback migration with durable backup/state stores,
+environment/digest runtime verification with cache invalidation and
+fail-closed drift, enabled-asset verification, relationship integrity,
+field preservation across all 19 tabs, v2 repository reads/writes against
+the same migrated fake spreadsheet, fresh-instance mutation recovery,
+authorization/environment isolation, stale-grant rejection and migrated
+pending/completed mutation-journal replay.
