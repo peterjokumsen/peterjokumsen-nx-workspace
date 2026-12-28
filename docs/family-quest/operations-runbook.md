@@ -114,12 +114,15 @@ Runtime characteristics:
   fabrication is attempted. Reconciliation is performed by ChatGPT using
   [`schema-reconciliation.md`](schema-reconciliation.md).
 
-Staging and production workbooks currently still use the pre-v3 baseline
-layout (17 tabs, no `Meta`). Until ChatGPT performs the owner-authorized
-reconciliation and updates both environment-local Drive `schema.json` mirrors
-to the reviewed digest, staging local development is expected to fail closed
-at startup verification. Offline tests use synthetic credentials/transports
-and are **not** live Google acceptance evidence.
+Both environment workbooks and environment-local Drive `schema.json` mirrors
+must match the reviewed canonical schema v3 bytes and digest. Staging was
+previously reconciled to the initial v3 digest; the production-compatibility
+revision changes the canonical contract bytes/digest and requires coordinated
+mirror/Meta updates for both environments per
+[`schema-reconciliation.md`](schema-reconciliation.md). Until those updates
+are applied, runtime verification fails closed at startup. Offline tests use
+synthetic credentials/transports and are **not** live Google acceptance
+evidence.
 
 After separate owner authorization and a compatible staging workbook, the
 owner can opt into staging-only smoke tests by running

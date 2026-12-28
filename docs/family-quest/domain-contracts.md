@@ -24,9 +24,14 @@ reader and request submission interface. See
 
 ## Canonical models (schema version 3)
 
-IDs are branded stable strings (`member-*`, `character-*`, `quest-*`,
-`progress-*`, `invitation-*`, `revision-*`, `asset-*`, `request-*`) matching
-`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`, max 80 characters.
+IDs are branded stable strings matching
+`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`, max 80 characters. Content IDs
+(`characters`, `abilities`, `quests`, `progress`, `milestones`, `adventures`,
+`inventory`, `locations`, `villains`, `prompts`, `campaign`, `assets`) accept
+existing production slugs without requiring an entity prefix; generated IDs
+keep typed prefixes. Security/identity IDs (`Members`, `Invitations`,
+`Revisions`, `Requests`) retain their required `member-*`, `invitation-*`,
+`revision-*` and `request-*` prefixes.
 
 - **Member:** `id`, `displayName`, `role` (`member|admin`), `status`
   (`active|revoked`), optional `createdAt`, `updatedAt`,
@@ -36,16 +41,24 @@ IDs are branded stable strings (`member-*`, `character-*`, `quest-*`,
   ambiguous historical bindings are denied.
 - **Character:** `id`, nullable `memberId`, `name`, optional `title`, RPG
   profile fields, optional `revision`/`updatedAt`/`sourceBlockId`. A character
-  or pet need not be an authenticated member.
-- **Quest:** `id`, `title`, optional `objective`, `description`, optional
-  `dueDate`, `status` (`open|in-progress|completed|disputed`), optional
-  `reward`/`completedDate`/`completedByMemberId`, `revision`, `updatedAt`,
-  optional source fields. Nested completion/dispute completion objects are no
-  longer stored; provenance/history lives in `QuestProgress` and `Revisions`.
-- **ProgressEvent:** append-only `id`, `questId`, optional `revision`,
-  `type` (`started|completed|disputed|dispute-resolved|reopened`), optional
-  `actorMemberId`, `occurredAt`, previous/new status, reason, related event,
-  source block and note. Historical omissions are preserved.
+  or pet need not be an authenticated member. Historical `updatedAt` may be a
+  date-only `YYYY-MM-DD` value (`RecordedTimestamp`); the UI marks date-only
+  values explicitly instead of inventing time-of-day.
+- **Quest:** `id`, `title`, optional `objective`, optional historical
+  `description` (blank historical descriptions decode as absent and render
+  with the objective as a display fallback), optional `dueDate`, `status`
+  (`open|in-progress|completed|disputed`), optional
+  `reward`/`completedDate`/`completedByMemberId`, `revision`, `updatedAt`
+  (`RecordedTimestamp`, historical date-only preserved), optional source
+  fields. Nested completion/dispute completion objects are no longer stored;
+  provenance/history lives in `QuestProgress` and `Revisions`. New
+  `quest.create` request validation still requires a non-blank description.
+- **ProgressEvent:** append-only `id`, `questId`, optional `revision`, `type`
+  (`started|completed|disputed|dispute-resolved|reopened|imported-completion`),
+  optional `actorMemberId`, `occurredAt` (`RecordedTimestamp`), previous/new
+  status, reason, related event, source block and note. Historical omissions
+  are preserved. `imported-completion` is read-only historical provenance, not
+  an executable request action or invented transition.
 - **Invitation:** `id`, optional `recipientLabel`, explicit optional recipient
   identity binding, `role`, SHA-256 `tokenHash`, optional issuer/issuedAt,
   `expiresAt`, `status` (`pending|accepted|revoked`), optional acceptor,
@@ -57,7 +70,14 @@ IDs are branded stable strings (`member-*`, `character-*`, `quest-*`,
   Historical rows without snapshots are visible but non-revertible.
 - **AssetMetadata:** baseline workbook fields (`id`, optional entity/screen,
   purpose/style/theme, optional Drive id/metadata/hash, version, sortOrder,
-  `enabled`). Assets are private only; no public URLs.
+  `enabled`). Purposes include `crest`, `map` and `card`; styles include
+  `pixel-art` (presentation alias for `pixel`) and `any` (deterministic
+  fallback). Assets are private only; no public URLs. Selection requires an
+  enabled row with a Drive file and never serves arbitrary assets.
+- **Schema-only content:** `Adventures.episode` is a zero-padded numeric label
+  string (for example `007`), preserving leading zeros; existing integer cells
+  are accepted as labels without coercion. Historical date-only values in
+  `Adventures.updatedAt` are preserved.
 - **FamilyQuestRequest:** `id`, `type`, bounded JSON `payload`, requester,
   `requestedAt`, optional target entity/version, `status`
   (`pending|processing|completed|failed|cancelled`), result references, error
