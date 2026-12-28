@@ -300,16 +300,14 @@ export async function runFamilyQuestDev(options = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  runFamilyQuestDev()
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((error) => {
-      console.error(
-        error instanceof Error
-          ? error.message
-          : 'Family Quest staging dev failed.',
-      );
-      process.exitCode = 1;
-    });
+  try {
+    process.exitCode = await runFamilyQuestDev();
+  } catch (error) {
+    console.error(
+      error instanceof Error
+        ? error.message
+        : 'Family Quest staging dev failed.',
+    );
+    process.exitCode = 1;
+  }
 }

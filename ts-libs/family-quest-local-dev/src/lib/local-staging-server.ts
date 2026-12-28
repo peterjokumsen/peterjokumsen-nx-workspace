@@ -72,15 +72,13 @@ function createReadOnlyTokenFactory(
 ): () => Promise<string> {
   let cached: Promise<string> | undefined;
   return () => {
-    if (cached === undefined) {
-      cached = (async () => {
-        const jwt = signServiceAccountJwt(account, scope);
-        return exchangeServiceAccountToken(jwt, fetchImpl);
-      })().catch((error: unknown) => {
-        cached = undefined;
-        throw error;
-      });
-    }
+    cached ??= (async () => {
+      const jwt = signServiceAccountJwt(account, scope);
+      return exchangeServiceAccountToken(jwt, fetchImpl);
+    })().catch((error: unknown) => {
+      cached = undefined;
+      throw error;
+    });
     return cached;
   };
 }
@@ -244,94 +242,79 @@ function requestHeaders(
   return headers;
 }
 
-async function handleRequest(
+interface ErrorBody {
+  readonly status: number;
+  readonly code: string;
+  readonly message: string;
+}
+
+function sendError(response: ServerResponse, error: ErrorBody): void {
+  writeJson(response, error.status, {
+    error: {
+      code: error.code,
+      status: error.status,
+      message: error.message,
+    },
+  });
+}
+
+function parseRequestUrl(rawUrl: string | undefined): URL | undefined {
+  try {
+    return new URL(rawUrl ?? '/', 'http://127.0.0.1');
+  } catch {
+    return undefined;
+  }
+}
+
+interface ParsedBody {
+  readonly body?: unknown;
+  readonly failure?: ErrorBody;
+}
+
+async function readParsedBody(
+  method: string,
+  request: IncomingMessage,
+): Promise<ParsedBody> {
+  if (method === 'GET' || method === 'HEAD') {
+    return {};
+  }
+  let rawBody: Buffer;
+  try {
+    rawBody = await readRequestBody(request);
+  } catch {
+    return {
+      failure: {
+        status: 413,
+        code: 'validation-error',
+        message: 'Request body is too large or unreadable.',
+      },
+    };
+  }
+  if (rawBody.byteLength === 0) {
+    return {};
+  }
+  try {
+    return { body: JSON.parse(rawBody.toString('utf8')) as unknown };
+  } catch {
+    return {
+      failure: {
+        status: 400,
+        code: 'validation-error',
+        message: 'Request body must be valid JSON.',
+      },
+    };
+  }
+}
+
+async function forwardApiRequest(
   request: IncomingMessage,
   response: ServerResponse,
   api: FamilyQuestApi,
   identity: LocalStagingIdentity,
+  method: string,
+  url: URL,
+  body: unknown,
 ): Promise<void> {
-  response.setHeader('Cache-Control', 'no-store');
-  response.setHeader('Pragma', 'no-cache');
-  response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Referrer-Policy', 'no-referrer');
-
-  if (!isLoopbackAddress(request.socket.remoteAddress)) {
-    writeJson(response, 403, {
-      error: {
-        code: 'forbidden',
-        status: 403,
-        message: 'Local staging backend accepts loopback connections only.',
-      },
-    });
-    return;
-  }
-
-  let url: URL;
-  try {
-    url = new URL(request.url ?? '/', 'http://127.0.0.1');
-  } catch {
-    writeJson(response, 400, {
-      error: {
-        code: 'validation-error',
-        status: 400,
-        message: 'Request URL is invalid.',
-      },
-    });
-    return;
-  }
-
-  const method = (request.method ?? 'GET').toUpperCase();
-  if (method === 'GET' && url.pathname === '/healthz') {
-    writeJson(response, 200, {
-      status: 'ok',
-      mode: 'staging',
-      repository: 'google-staging',
-      writeMode: 'read-only',
-    });
-    return;
-  }
-  if (!url.pathname.startsWith('/api/')) {
-    writeJson(response, 404, {
-      error: {
-        code: 'not-found',
-        status: 404,
-        message: 'Route not found.',
-      },
-    });
-    return;
-  }
-
-  let body: unknown;
-  if (method !== 'GET' && method !== 'HEAD') {
-    let rawBody: Buffer;
-    try {
-      rawBody = await readRequestBody(request);
-    } catch {
-      writeJson(response, 413, {
-        error: {
-          code: 'validation-error',
-          status: 413,
-          message: 'Request body is too large or unreadable.',
-        },
-      });
-      return;
-    }
-    if (rawBody.byteLength > 0) {
-      try {
-        body = JSON.parse(rawBody.toString('utf8')) as unknown;
-      } catch {
-        writeJson(response, 400, {
-          error: {
-            code: 'validation-error',
-            status: 400,
-            message: 'Request body must be valid JSON.',
-          },
-        });
-        return;
-      }
-    }
-  }
-
   try {
     const apiResponse = await api.handle({
       method,
@@ -349,14 +332,74 @@ async function handleRequest(
     }
     writeJson(response, apiResponse.status, apiResponse.body);
   } catch {
-    writeJson(response, 500, {
-      error: {
-        code: 'internal-error',
-        status: 500,
-        message: 'An unexpected server error occurred.',
-      },
+    sendError(response, {
+      status: 500,
+      code: 'internal-error',
+      message: 'An unexpected server error occurred.',
     });
   }
+}
+
+async function handleRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  api: FamilyQuestApi,
+  identity: LocalStagingIdentity,
+): Promise<void> {
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('Pragma', 'no-cache');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  response.setHeader('Referrer-Policy', 'no-referrer');
+
+  if (!isLoopbackAddress(request.socket.remoteAddress)) {
+    sendError(response, {
+      status: 403,
+      code: 'forbidden',
+      message: 'Local staging backend accepts loopback connections only.',
+    });
+    return;
+  }
+  const url = parseRequestUrl(request.url);
+  if (url === undefined) {
+    sendError(response, {
+      status: 400,
+      code: 'validation-error',
+      message: 'Request URL is invalid.',
+    });
+    return;
+  }
+  const method = (request.method ?? 'GET').toUpperCase();
+  if (method === 'GET' && url.pathname === '/healthz') {
+    writeJson(response, 200, {
+      status: 'ok',
+      mode: 'staging',
+      repository: 'google-staging',
+      writeMode: 'read-only',
+    });
+    return;
+  }
+  if (!url.pathname.startsWith('/api/')) {
+    sendError(response, {
+      status: 404,
+      code: 'not-found',
+      message: 'Route not found.',
+    });
+    return;
+  }
+  const parsedBody = await readParsedBody(method, request);
+  if (parsedBody.failure !== undefined) {
+    sendError(response, parsedBody.failure);
+    return;
+  }
+  await forwardApiRequest(
+    request,
+    response,
+    api,
+    identity,
+    method,
+    url,
+    parsedBody.body,
+  );
 }
 
 export interface LocalStagingHttpOptions {
@@ -373,36 +416,32 @@ export interface LocalStagingHttpServer {
   close(): Promise<void>;
 }
 
-export function createLocalStagingHttpServer(
-  options: LocalStagingHttpOptions,
-): Promise<LocalStagingHttpServer> {
-  const host = options.host ?? DEFAULT_LOCAL_API_HOST;
-  if (!isLoopbackHost(host)) {
-    return Promise.reject(
-      new LocalStagingConfigurationError(
-        'Local staging backend must bind to a loopback address.',
-      ),
-    );
-  }
-  const requestedPort = options.port ?? DEFAULT_LOCAL_API_PORT;
-  const server = createServer((request, response) => {
-    void handleRequest(
-      request,
-      response,
-      options.runtime.api,
-      options.runtime.localIdentity,
-    ).catch(() => {
-      writeJson(response, 500, {
-        error: {
-          code: 'internal-error',
-          status: 500,
-          message: 'An unexpected server error occurred.',
-        },
-      });
+function closeHttpServer(server: Server): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    server.close((error) => {
+      if (error !== undefined) {
+        reject(error);
+        return;
+      }
+      resolve();
     });
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
   });
+}
+
+function listenForHttpRequests(
+  server: Server,
+  host: string,
+  port: number,
+): Promise<{
+  readonly host: string;
+  readonly port: number;
+  readonly url: string;
+}> {
   return new Promise((resolve, reject) => {
-    const onError = (error: NodeJS.ErrnoException) => {
+    function onError(error: NodeJS.ErrnoException): void {
       server.off('listening', onListening);
       if (error.code === 'EADDRINUSE') {
         reject(
@@ -417,36 +456,55 @@ export function createLocalStagingHttpServer(
           'Staging local backend could not bind to the loopback address.',
         ),
       );
-    };
-    const onListening = () => {
+    }
+    function onListening(): void {
       server.off('error', onError);
       const address = server.address() as AddressInfo;
-      const actualHost = address.address;
-      const actualPort = address.port;
       resolve({
-        server,
-        host: actualHost,
-        port: actualPort,
-        url: `http://${actualHost}:${actualPort}`,
-        close: () =>
-          new Promise<void>((closeResolve, closeReject) => {
-            server.close((error) => {
-              if (error !== undefined) {
-                closeReject(error);
-                return;
-              }
-              closeResolve();
-            });
-            if (typeof server.closeAllConnections === 'function') {
-              server.closeAllConnections();
-            }
-          }),
+        host: address.address,
+        port: address.port,
+        url: `http://${address.address}:${address.port}`,
       });
-    };
+    }
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(requestedPort, host);
+    server.listen(port, host);
   });
+}
+
+export async function createLocalStagingHttpServer(
+  options: LocalStagingHttpOptions,
+): Promise<LocalStagingHttpServer> {
+  const host = options.host ?? DEFAULT_LOCAL_API_HOST;
+  if (!isLoopbackHost(host)) {
+    throw new LocalStagingConfigurationError(
+      'Local staging backend must bind to a loopback address.',
+    );
+  }
+  const server = createServer((request, response) => {
+    void handleRequest(
+      request,
+      response,
+      options.runtime.api,
+      options.runtime.localIdentity,
+    ).catch(() => {
+      sendError(response, {
+        status: 500,
+        code: 'internal-error',
+        message: 'An unexpected server error occurred.',
+      });
+    });
+  });
+  const bound = await listenForHttpRequests(
+    server,
+    host,
+    options.port ?? DEFAULT_LOCAL_API_PORT,
+  );
+  return {
+    server,
+    ...bound,
+    close: () => closeHttpServer(server),
+  };
 }
 
 export interface StartLocalStagingServerOptions {

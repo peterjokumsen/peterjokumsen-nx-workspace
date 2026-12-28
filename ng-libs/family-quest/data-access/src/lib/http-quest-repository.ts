@@ -5,11 +5,7 @@ import {
   type Member,
 } from '@peterjokumsen/family-quest/domain';
 import type { GuildProfile } from './guild-profile-repository';
-import type {
-  QuestRepository,
-  QuestSummary,
-  UpdateProfileRequest,
-} from './quest-repository';
+import type { QuestRepository, QuestSummary } from './quest-repository';
 
 export type FamilyQuestFetch = (
   input: string,
@@ -66,7 +62,7 @@ export class HttpQuestRepository implements QuestRepository {
   async listQuests(): Promise<readonly QuestSummary[]> {
     const body = await this.getJson<QuestsResponse>('/api/quests');
     if (!Array.isArray(body.quests)) {
-      throw new Error('Family Quest API returned an invalid quest list.');
+      throw new TypeError('Family Quest API returned an invalid quest list.');
     }
     return body.quests.map(toQuestSummary);
   }
@@ -74,7 +70,7 @@ export class HttpQuestRepository implements QuestRepository {
   async listGuildProfiles(): Promise<readonly GuildProfile[]> {
     const body = await this.getJson<GuildResponse>('/api/guild');
     if (!Array.isArray(body.members) || !Array.isArray(body.characters)) {
-      throw new Error('Family Quest API returned an invalid guild roster.');
+      throw new TypeError('Family Quest API returned an invalid guild roster.');
     }
     return body.members.map((member) => {
       const character =
@@ -89,8 +85,7 @@ export class HttpQuestRepository implements QuestRepository {
     });
   }
 
-  updateProfile(request: UpdateProfileRequest): Promise<GuildProfile> {
-    void request;
+  updateProfile(): Promise<GuildProfile> {
     return Promise.reject(
       new AuthorizationError(
         'Staging development is read-only; profile updates are disabled.',

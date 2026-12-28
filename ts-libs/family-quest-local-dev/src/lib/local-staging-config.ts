@@ -393,25 +393,7 @@ function validateServiceAccountKey(
   return account;
 }
 
-export function loadLocalStagingConfiguration(
-  options: LoadLocalStagingConfigurationOptions = {},
-): LoadedLocalStagingConfiguration {
-  const workspaceRoot = resolve(options.workspaceRoot ?? process.cwd());
-  const homeDirectory = options.homeDirectory ?? homedir();
-  const configPath = options.configPath
-    ? resolve(workspaceRoot, options.configPath)
-    : resolve(workspaceRoot, STAGING_LOCAL_CONFIG_FILE);
-  const trustedPolicyPath = options.trustedPolicyPath
-    ? resolve(options.trustedPolicyPath)
-    : defaultTrustedStagingPolicyPath(homeDirectory);
-
-  const configRaw = readTextFile(
-    configPath,
-    'Staging local configuration file',
-    MAX_LOCAL_CONFIG_BYTES,
-  );
-  const values = parseEnvFile(configRaw);
-
+function assertStagingMode(values: Readonly<Record<string, string>>): void {
   if (requireSetting(values, 'FAMILY_QUEST_REPOSITORY') !== 'google-staging') {
     fail(
       'Staging local development requires FAMILY_QUEST_REPOSITORY=google-staging.',
@@ -422,14 +404,28 @@ export function loadLocalStagingConfiguration(
       'Staging local development requires GOOGLE_SERVICE_ACCOUNT_ENV=staging.',
     );
   }
+}
 
+function parseServiceAccountKeyPath(
+  values: Readonly<Record<string, string>>,
+  homeDirectory: string,
+): string {
   const rawKeyPath = requireSetting(values, 'GOOGLE_SERVICE_ACCOUNT_JSON_PATH');
-  const serviceAccountKeyPath = expandHomePath(rawKeyPath, homeDirectory);
   if (!isAbsolute(rawKeyPath) && !rawKeyPath.startsWith('~')) {
     fail(
       'Staging service account key path must be an absolute path outside the workspace.',
     );
   }
+  return expandHomePath(rawKeyPath, homeDirectory);
+}
+
+function parseResourceSettings(values: Readonly<Record<string, string>>): {
+  readonly spreadsheetId: string;
+  readonly schemaAssetFileId: string;
+  readonly schemaAssetFolderId: string;
+  readonly assetsFolderId?: string;
+  readonly expectedSchemaDigest?: string;
+} {
   const spreadsheetId = requireSetting(values, 'FAMILY_QUEST_SPREADSHEET_ID');
   const schemaAssetFileId = requireSetting(
     values,
@@ -467,7 +463,18 @@ export function loadLocalStagingConfiguration(
       'Staging expected schema digest does not match the canonical contract.',
     );
   }
+  return {
+    spreadsheetId,
+    schemaAssetFileId,
+    schemaAssetFolderId,
+    ...(assetsFolderId === undefined ? {} : { assetsFolderId }),
+    ...(expectedSchemaDigest === undefined ? {} : { expectedSchemaDigest }),
+  };
+}
 
+function parseLocalIdentity(
+  values: Readonly<Record<string, string>>,
+): LocalStagingIdentity {
   const provider = requireSetting(
     values,
     'FAMILY_QUEST_LOCAL_IDENTITY_PROVIDER',
@@ -482,52 +489,95 @@ export function loadLocalStagingConfiguration(
   );
   assertTextSetting(subject, 'Staging local identity subject', 160);
   assertTextSetting(userDetails, 'Staging local identity details', 200);
+  return {
+    provider: provider as IdentityProvider,
+    subject,
+    userDetails,
+  };
+}
 
-  const serviceAccount = validateServiceAccountKey(
-    serviceAccountKeyPath,
-    workspaceRoot,
+function parseLocalConfig(
+  values: Readonly<Record<string, string>>,
+  homeDirectory: string,
+): LocalStagingConfig {
+  assertStagingMode(values);
+  const serviceAccountKeyPath = parseServiceAccountKeyPath(
+    values,
+    homeDirectory,
   );
+  const resources = parseResourceSettings(values);
+  return {
+    repository: 'google-staging',
+    environment: 'staging',
+    ...resources,
+    serviceAccountKeyPath,
+    localIdentity: parseLocalIdentity(values),
+  };
+}
 
+function loadTrustedPolicy(
+  trustedPolicyPath: string,
+  workspaceRoot: string,
+): TrustedStagingPolicy {
   assertOutsideWorkspace(
     trustedPolicyPath,
     workspaceRoot,
     'Trusted staging policy',
   );
-  const trustedPolicyRaw = readTextFile(
-    trustedPolicyPath,
-    'Trusted staging policy file',
-    MAX_LOCAL_CONFIG_BYTES,
+  return parseTrustedPolicy(
+    readTextFile(
+      trustedPolicyPath,
+      'Trusted staging policy file',
+      MAX_LOCAL_CONFIG_BYTES,
+    ),
   );
-  const trustedPolicy = parseTrustedPolicy(trustedPolicyRaw);
+}
 
-  if (
-    serviceAccount.clientEmail !== trustedPolicy.serviceAccountEmail ||
-    serviceAccount.projectId !== trustedPolicy.projectId ||
-    !trustedPolicy.spreadsheetIds.includes(spreadsheetId) ||
-    !trustedPolicy.schemaAssetFileIds.includes(schemaAssetFileId) ||
-    !trustedPolicy.schemaAssetFolderIds.includes(schemaAssetFolderId) ||
-    (assetsFolderId !== undefined &&
-      !trustedPolicy.assetsFolderIds.includes(assetsFolderId))
-  ) {
+function assertTrustedPolicyMatches(
+  config: LocalStagingConfig,
+  serviceAccount: GoogleServiceAccount,
+  trustedPolicy: TrustedStagingPolicy,
+): void {
+  const matches =
+    serviceAccount.clientEmail === trustedPolicy.serviceAccountEmail &&
+    serviceAccount.projectId === trustedPolicy.projectId &&
+    trustedPolicy.spreadsheetIds.includes(config.spreadsheetId) &&
+    trustedPolicy.schemaAssetFileIds.includes(config.schemaAssetFileId) &&
+    trustedPolicy.schemaAssetFolderIds.includes(config.schemaAssetFolderId) &&
+    (config.assetsFolderId === undefined ||
+      trustedPolicy.assetsFolderIds.includes(config.assetsFolderId));
+  if (!matches) {
     fail('Staging configuration does not match the trusted staging policy.');
   }
+}
 
-  const config: LocalStagingConfig = {
-    repository: 'google-staging',
-    environment: 'staging',
-    spreadsheetId,
-    schemaAssetFileId,
-    schemaAssetFolderId,
-    ...(assetsFolderId === undefined ? {} : { assetsFolderId }),
-    ...(expectedSchemaDigest === undefined ? {} : { expectedSchemaDigest }),
-    serviceAccountKeyPath,
-    localIdentity: {
-      provider: provider as IdentityProvider,
-      subject,
-      userDetails,
-    },
-  };
-
+export function loadLocalStagingConfiguration(
+  options: LoadLocalStagingConfigurationOptions = {},
+): LoadedLocalStagingConfiguration {
+  const workspaceRoot = resolve(options.workspaceRoot ?? process.cwd());
+  const homeDirectory = options.homeDirectory ?? homedir();
+  const configPath = options.configPath
+    ? resolve(workspaceRoot, options.configPath)
+    : resolve(workspaceRoot, STAGING_LOCAL_CONFIG_FILE);
+  const trustedPolicyPath = options.trustedPolicyPath
+    ? resolve(options.trustedPolicyPath)
+    : defaultTrustedStagingPolicyPath(homeDirectory);
+  const config = parseLocalConfig(
+    parseEnvFile(
+      readTextFile(
+        configPath,
+        'Staging local configuration file',
+        MAX_LOCAL_CONFIG_BYTES,
+      ),
+    ),
+    homeDirectory,
+  );
+  const serviceAccount = validateServiceAccountKey(
+    config.serviceAccountKeyPath,
+    workspaceRoot,
+  );
+  const trustedPolicy = loadTrustedPolicy(trustedPolicyPath, workspaceRoot);
+  assertTrustedPolicyMatches(config, serviceAccount, trustedPolicy);
   return {
     config,
     serviceAccount,

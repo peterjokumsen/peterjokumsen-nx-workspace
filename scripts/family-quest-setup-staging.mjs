@@ -47,7 +47,10 @@ function assertIgnoredByGit(filePath, workspaceRoot) {
   const result = spawnSync(
     'git',
     ['check-ignore', '--quiet', '--', relativePath],
-    { cwd: workspaceRoot },
+    {
+      cwd: workspaceRoot,
+      env: { ...process.env, PATH: '/usr/bin:/bin' },
+    },
   );
   if (result.error !== undefined || result.status === 128) {
     return;
@@ -57,6 +60,127 @@ function assertIgnoredByGit(filePath, workspaceRoot) {
       `${relativePath} is not ignored by git. Add it to .gitignore before configuring staging.`,
     );
   }
+}
+
+function assertDestinationsAvailable(configPath, trustedPolicyPath, force) {
+  if (existsSync(configPath) && !force) {
+    throw new Error(
+      `${SETUP_CONFIG_FILE} already exists. Re-run with --force only if you intend to replace it.`,
+    );
+  }
+  if (existsSync(trustedPolicyPath) && !force) {
+    throw new Error(
+      'Trusted staging policy already exists. Re-run with --force only if you intend to replace it.',
+    );
+  }
+}
+
+function resolveValidatedKeyPath(
+  serviceAccountKeyPath,
+  workspaceRoot,
+  homeDirectory,
+) {
+  const keyPath = expandHomePath(serviceAccountKeyPath, homeDirectory);
+  if (!isAbsolute(keyPath)) {
+    throw new Error('Service account key path must be absolute.');
+  }
+  if (!existsSync(keyPath)) {
+    throw new Error('Service account key file does not exist.');
+  }
+  if (isInsideWorkspace(keyPath, workspaceRoot)) {
+    throw new Error(
+      'Service account key file must be stored outside the worktree.',
+    );
+  }
+  if (process.platform !== 'win32' && (statSync(keyPath).mode & 0o077) !== 0) {
+    throw new Error(
+      'Service account key file permissions must be 0600 or stricter (for example: chmod 600 <key-path>).',
+    );
+  }
+  return keyPath;
+}
+
+function readServiceAccountIdentity(keyPath) {
+  let key;
+  try {
+    key = JSON.parse(readFileSync(keyPath, 'utf8'));
+  } catch {
+    throw new Error('Service account key file is not valid JSON.');
+  }
+  const clientEmail = key?.client_email;
+  const projectId = key?.project_id;
+  if (
+    key?.type !== 'service_account' ||
+    typeof clientEmail !== 'string' ||
+    clientEmail.trim() === '' ||
+    typeof projectId !== 'string' ||
+    projectId.trim() === ''
+  ) {
+    throw new Error(
+      'Service account key file is not a valid service-account credential.',
+    );
+  }
+  return { clientEmail, projectId };
+}
+
+function assertRequiredSetupValues(values) {
+  for (const [label, value] of values) {
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error(`${label} is required.`);
+    }
+  }
+}
+
+function buildConfigLines({
+  keyPath,
+  spreadsheetId,
+  schemaAssetFileId,
+  schemaAssetFolderId,
+  assetsFolderId,
+  identityProvider,
+  identitySubject,
+  identityDetails,
+}) {
+  return [
+    '# Family Quest staging local development configuration (gitignored, backend-only).',
+    'FAMILY_QUEST_REPOSITORY=google-staging',
+    'GOOGLE_SERVICE_ACCOUNT_ENV=staging',
+    `GOOGLE_SERVICE_ACCOUNT_JSON_PATH=${keyPath}`,
+    `FAMILY_QUEST_SPREADSHEET_ID=${spreadsheetId.trim()}`,
+    `FAMILY_QUEST_SCHEMA_ASSET_FILE_ID=${schemaAssetFileId.trim()}`,
+    `FAMILY_QUEST_SCHEMA_ASSET_FOLDER_ID=${schemaAssetFolderId.trim()}`,
+    ...(assetsFolderId?.trim()
+      ? [`FAMILY_QUEST_ASSETS_FOLDER_ID=${assetsFolderId.trim()}`]
+      : []),
+    `FAMILY_QUEST_LOCAL_IDENTITY_PROVIDER=${identityProvider}`,
+    `FAMILY_QUEST_LOCAL_IDENTITY_SUBJECT=${identitySubject.trim()}`,
+    `FAMILY_QUEST_LOCAL_IDENTITY_DETAILS=${identityDetails.trim()}`,
+    '',
+  ].join('\n');
+}
+
+function buildTrustPolicy({
+  clientEmail,
+  projectId,
+  spreadsheetId,
+  schemaAssetFileId,
+  schemaAssetFolderId,
+  assetsFolderId,
+}) {
+  return {
+    environment: 'staging',
+    serviceAccountEmail: clientEmail,
+    projectId,
+    spreadsheetIds: [spreadsheetId.trim()],
+    schemaAssetFileIds: [schemaAssetFileId.trim()],
+    schemaAssetFolderIds: [schemaAssetFolderId.trim()],
+    assetsFolderIds: assetsFolderId?.trim() ? [assetsFolderId.trim()] : [],
+  };
+}
+
+function writePrivateFile(filePath, content) {
+  writeFileSync(filePath, content, { mode: 0o600 });
+  chmodSync(filePath, 0o600);
 }
 
 export function writeStagingSetupFiles({
@@ -78,100 +202,44 @@ export function writeStagingSetupFiles({
   configPath = resolve(workspaceRoot, SETUP_CONFIG_FILE),
   force = false,
 }) {
-  if (existsSync(configPath) && !force) {
-    throw new Error(
-      `${SETUP_CONFIG_FILE} already exists. Re-run with --force only if you intend to replace it.`,
-    );
-  }
-  if (existsSync(trustedPolicyPath) && !force) {
-    throw new Error(
-      'Trusted staging policy already exists. Re-run with --force only if you intend to replace it.',
-    );
-  }
-  const keyPath = expandHomePath(serviceAccountKeyPath, homeDirectory);
-  if (!isAbsolute(keyPath)) {
-    throw new Error('Service account key path must be absolute.');
-  }
-  if (!existsSync(keyPath)) {
-    throw new Error('Service account key file does not exist.');
-  }
-  if (isInsideWorkspace(keyPath, workspaceRoot)) {
-    throw new Error(
-      'Service account key file must be stored outside the worktree.',
-    );
-  }
-  if (process.platform !== 'win32' && (statSync(keyPath).mode & 0o077) !== 0) {
-    throw new Error(
-      'Service account key file permissions must be 0600 or stricter (for example: chmod 600 <key-path>).',
-    );
-  }
-  let key;
-  try {
-    key = JSON.parse(readFileSync(keyPath, 'utf8'));
-  } catch {
-    throw new Error('Service account key file is not valid JSON.');
-  }
-  const clientEmail = key?.client_email;
-  const projectId = key?.project_id;
-  if (
-    key?.type !== 'service_account' ||
-    typeof clientEmail !== 'string' ||
-    clientEmail.trim() === '' ||
-    typeof projectId !== 'string' ||
-    projectId.trim() === ''
-  ) {
-    throw new Error(
-      'Service account key file is not a valid service-account credential.',
-    );
-  }
-  for (const [label, value] of [
+  assertDestinationsAvailable(configPath, trustedPolicyPath, force);
+  const keyPath = resolveValidatedKeyPath(
+    serviceAccountKeyPath,
+    workspaceRoot,
+    homeDirectory,
+  );
+  const identity = readServiceAccountIdentity(keyPath);
+  assertRequiredSetupValues([
     ['Spreadsheet ID', spreadsheetId],
     ['Schema asset file ID', schemaAssetFileId],
     ['Schema asset folder ID', schemaAssetFolderId],
     ['Identity subject', identitySubject],
-  ]) {
-    if (typeof value !== 'string' || value.trim() === '') {
-      throw new Error(`${label} is required.`);
-    }
-  }
+  ]);
   if (!['github', 'microsoft-entra'].includes(identityProvider)) {
     throw new Error('Identity provider must be github or microsoft-entra.');
   }
   assertIgnoredByGit(configPath, workspaceRoot);
 
-  const configLines = [
-    '# Family Quest staging local development configuration (gitignored, backend-only).',
-    'FAMILY_QUEST_REPOSITORY=google-staging',
-    'GOOGLE_SERVICE_ACCOUNT_ENV=staging',
-    `GOOGLE_SERVICE_ACCOUNT_JSON_PATH=${keyPath}`,
-    `FAMILY_QUEST_SPREADSHEET_ID=${spreadsheetId.trim()}`,
-    `FAMILY_QUEST_SCHEMA_ASSET_FILE_ID=${schemaAssetFileId.trim()}`,
-    `FAMILY_QUEST_SCHEMA_ASSET_FOLDER_ID=${schemaAssetFolderId.trim()}`,
-    ...(assetsFolderId?.trim()
-      ? [`FAMILY_QUEST_ASSETS_FOLDER_ID=${assetsFolderId.trim()}`]
-      : []),
-    `FAMILY_QUEST_LOCAL_IDENTITY_PROVIDER=${identityProvider}`,
-    `FAMILY_QUEST_LOCAL_IDENTITY_SUBJECT=${identitySubject.trim()}`,
-    `FAMILY_QUEST_LOCAL_IDENTITY_DETAILS=${identityDetails.trim()}`,
-    '',
-  ];
-  const policy = {
-    environment: 'staging',
-    serviceAccountEmail: clientEmail,
-    projectId,
-    spreadsheetIds: [spreadsheetId.trim()],
-    schemaAssetFileIds: [schemaAssetFileId.trim()],
-    schemaAssetFolderIds: [schemaAssetFolderId.trim()],
-    assetsFolderIds: assetsFolderId?.trim() ? [assetsFolderId.trim()] : [],
+  const setup = {
+    keyPath,
+    spreadsheetId,
+    schemaAssetFileId,
+    schemaAssetFolderId,
+    assetsFolderId,
+    identityProvider,
+    identitySubject,
+    identityDetails,
   };
-
-  mkdirSync(dirname(trustedPolicyPath), { recursive: true, mode: 0o700 });
-  writeFileSync(configPath, configLines.join('\n'), { mode: 0o600 });
-  chmodSync(configPath, 0o600);
-  writeFileSync(trustedPolicyPath, `${JSON.stringify(policy, null, 2)}\n`, {
-    mode: 0o600,
+  const policy = buildTrustPolicy({
+    ...identity,
+    spreadsheetId,
+    schemaAssetFileId,
+    schemaAssetFolderId,
+    assetsFolderId,
   });
-  chmodSync(trustedPolicyPath, 0o600);
+  mkdirSync(dirname(trustedPolicyPath), { recursive: true, mode: 0o700 });
+  writePrivateFile(configPath, buildConfigLines(setup));
+  writePrivateFile(trustedPolicyPath, `${JSON.stringify(policy, null, 2)}\n`);
   return { configPath, trustedPolicyPath };
 }
 
@@ -237,20 +305,19 @@ async function promptInteractive(workspaceRoot, homeDirectory) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const workspaceRoot = process.cwd();
   const homeDirectory = homedir();
-  promptInteractive(workspaceRoot, homeDirectory)
-    .then((options) => {
-      const written = writeStagingSetupFiles(options);
-      process.stdout.write(
-        `Wrote gitignored staging config at ${relative(workspaceRoot, written.configPath) || written.configPath} and trusted policy at ${written.trustedPolicyPath}.\n`,
-      );
-      process.stdout.write(
-        'Validate offline with `pnpm family-quest:check:staging`, then start with `pnpm family-quest:dev:staging`.\n',
-      );
-    })
-    .catch((error) => {
-      process.stderr.write(
-        `${error instanceof Error ? error.message : 'Family Quest staging setup failed.'}\n`,
-      );
-      process.exitCode = 1;
-    });
+  try {
+    const options = await promptInteractive(workspaceRoot, homeDirectory);
+    const written = writeStagingSetupFiles(options);
+    process.stdout.write(
+      `Wrote gitignored staging config at ${relative(workspaceRoot, written.configPath) || written.configPath} and trusted policy at ${written.trustedPolicyPath}.\n`,
+    );
+    process.stdout.write(
+      'Validate offline with `pnpm family-quest:check:staging`, then start with `pnpm family-quest:dev:staging`.\n',
+    );
+  } catch (error) {
+    process.stderr.write(
+      `${error instanceof Error ? error.message : 'Family Quest staging setup failed.'}\n`,
+    );
+    process.exitCode = 1;
+  }
 }

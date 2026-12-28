@@ -88,7 +88,11 @@ export function findStagedSecretIssues(entries) {
 }
 
 function git(args, cwd, encoding = 'utf8') {
-  return spawnSync('git', args, { cwd, encoding });
+  return spawnSync('git', args, {
+    cwd,
+    encoding,
+    env: { ...process.env, PATH: '/usr/bin:/bin' },
+  });
 }
 
 export function collectStagedEntries(cwd = process.cwd()) {
