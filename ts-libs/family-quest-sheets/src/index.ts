@@ -13,5 +13,6 @@ export * from './lib/schema-v2-validation';
 export * from './lib/seed';
 export * from './lib/serializer';
 export * from './lib/sheets-repository';
+export * from './lib/sheets-repository-v2';
 export * from './lib/transport';
 export * from './lib/verified-repository';
