@@ -81,11 +81,11 @@ function toInvitationView(invitation: Invitation): InvitationView {
   const base = {
     id: invitation.id,
     recipientLabel: invitation.recipientLabel ?? '',
-    recipientIdentityProvider: invitation.recipientIdentityProvider,
-    recipientIdentitySubject: invitation.recipientIdentitySubject,
+    recipientIdentityProvider: invitation.recipientIdentityProvider ?? '',
+    recipientIdentitySubject: invitation.recipientIdentitySubject ?? '',
     role: invitation.role,
-    issuedByMemberId: invitation.issuedByMemberId,
-    issuedAt: invitation.issuedAt,
+    issuedByMemberId: invitation.issuedByMemberId ?? '',
+    issuedAt: invitation.issuedAt ?? '',
     expiresAt: invitation.expiresAt,
     status: invitation.status,
   };

@@ -14,12 +14,13 @@ import {
   FAMILY_QUEST_SCHEMA_VERSION,
   type AssetMetadata,
   type Character,
+  type FamilyQuestRequest,
   type IdentityProvider,
   type Invitation,
   type Member,
   type ProgressEvent,
   type Quest,
-  type QuestRevision,
+  type RevisionRecord,
 } from './models';
 import { parseIsoDateTime } from './validation';
 
@@ -40,6 +41,8 @@ export const SYNTHETIC_MEMBERS: readonly Member[] = [
     role: 'admin',
     status: 'active',
     createdAt: T0,
+    identityProvider: 'github',
+    identitySubject: 'synthetic-robin',
   },
   {
     id: memberSageId,
@@ -47,6 +50,8 @@ export const SYNTHETIC_MEMBERS: readonly Member[] = [
     role: 'admin',
     status: 'active',
     createdAt: T0,
+    identityProvider: 'microsoft-entra',
+    identitySubject: 'synthetic-sage',
   },
   {
     id: memberRowanId,
@@ -54,6 +59,8 @@ export const SYNTHETIC_MEMBERS: readonly Member[] = [
     role: 'member',
     status: 'active',
     createdAt: T0,
+    identityProvider: 'github',
+    identitySubject: 'synthetic-rowan',
   },
   {
     id: memberCaseyId,
@@ -61,6 +68,8 @@ export const SYNTHETIC_MEMBERS: readonly Member[] = [
     role: 'member',
     status: 'revoked',
     createdAt: T0,
+    identityProvider: 'github',
+    identitySubject: 'synthetic-casey',
   },
 ];
 
@@ -70,26 +79,26 @@ export const SYNTHETIC_CHARACTERS: readonly Character[] = [
     memberId: memberRobinId,
     name: 'Luna',
     title: 'Lantern Keeper',
+    revision: 1,
+    updatedAt: T0,
   },
   {
     id: parseCharacterId('character-bramble'),
     memberId: memberSageId,
     name: 'Bramble',
     title: 'Pathfinder',
+    revision: 1,
+    updatedAt: T0,
   },
   {
     id: parseCharacterId('character-clover'),
     memberId: memberRowanId,
     name: 'Clover',
     title: 'Storyteller',
+    revision: 1,
+    updatedAt: T0,
   },
 ];
-
-const syntheticCompletion = {
-  completedByMemberId: memberSageId,
-  completedAt: T2,
-  note: 'Completed with synthetic evidence.',
-} as const;
 
 export const SYNTHETIC_FAMILY_QUESTS: readonly Quest[] = [
   {
@@ -98,13 +107,7 @@ export const SYNTHETIC_FAMILY_QUESTS: readonly Quest[] = [
     description: 'Gather stories and light the path to the old orchard.',
     status: 'open',
     revision: 1,
-    createdAt: T0,
     updatedAt: T0,
-    createdByMemberId: memberRobinId,
-    completion: null,
-    completionHistory: [],
-    dispute: null,
-    disputeResolution: null,
   },
   {
     id: parseQuestId('quest-picnic-meadow'),
@@ -112,13 +115,7 @@ export const SYNTHETIC_FAMILY_QUESTS: readonly Quest[] = [
     description: 'Pack a basket and share three favorite family memories.',
     status: 'in-progress',
     revision: 1,
-    createdAt: T0,
     updatedAt: T1,
-    createdByMemberId: memberSageId,
-    completion: null,
-    completionHistory: [],
-    dispute: null,
-    disputeResolution: null,
   },
   {
     id: parseQuestId('quest-library-map'),
@@ -126,46 +123,58 @@ export const SYNTHETIC_FAMILY_QUESTS: readonly Quest[] = [
     description: 'Sort the bookshelf and choose the next bedtime adventure.',
     status: 'completed',
     revision: 1,
-    createdAt: T0,
     updatedAt: T2,
-    createdByMemberId: memberRowanId,
-    completion: syntheticCompletion,
-    completionHistory: [syntheticCompletion],
-    dispute: null,
-    disputeResolution: null,
+    completedDate: '2026-01-03' as Quest['completedDate'],
+    completedByMemberId: memberSageId,
   },
 ];
 
-export const SYNTHETIC_QUEST_REVISIONS: readonly QuestRevision[] = [
+function questSnapshot(quest: Quest): Record<string, unknown> {
+  return { ...quest };
+}
+
+export const SYNTHETIC_QUEST_REVISIONS: readonly RevisionRecord[] = [
   {
     id: parseRevisionId('revision-quest-lantern-hollow-1'),
+    entityType: 'quest',
+    entityId: 'quest-lantern-hollow',
+    actorId: memberRobinId,
+    occurredAt: T0,
+    operation: 'created',
+    newVersion: 1,
     schemaVersion: FAMILY_QUEST_SCHEMA_VERSION,
-    questId: parseQuestId('quest-lantern-hollow'),
-    revision: 1,
-    action: 'initial',
-    actorMemberId: memberRobinId,
-    recordedAt: T0,
-    snapshot: SYNTHETIC_FAMILY_QUESTS[0],
+    snapshot: questSnapshot(SYNTHETIC_FAMILY_QUESTS[0]),
   },
   {
     id: parseRevisionId('revision-quest-picnic-meadow-1'),
+    entityType: 'quest',
+    entityId: 'quest-picnic-meadow',
+    actorId: memberSageId,
+    occurredAt: T1,
+    operation: 'started',
+    newVersion: 1,
     schemaVersion: FAMILY_QUEST_SCHEMA_VERSION,
-    questId: parseQuestId('quest-picnic-meadow'),
-    revision: 1,
-    action: 'initial',
-    actorMemberId: memberSageId,
-    recordedAt: T1,
-    snapshot: SYNTHETIC_FAMILY_QUESTS[1],
+    snapshot: questSnapshot(SYNTHETIC_FAMILY_QUESTS[1]),
   },
   {
     id: parseRevisionId('revision-quest-library-map-1'),
+    entityType: 'quest',
+    entityId: 'quest-library-map',
+    actorId: memberSageId,
+    occurredAt: T2,
+    operation: 'completed',
+    newVersion: 1,
     schemaVersion: FAMILY_QUEST_SCHEMA_VERSION,
-    questId: parseQuestId('quest-library-map'),
-    revision: 1,
-    action: 'initial',
-    actorMemberId: memberRowanId,
-    recordedAt: T2,
-    snapshot: SYNTHETIC_FAMILY_QUESTS[2],
+    snapshot: questSnapshot(SYNTHETIC_FAMILY_QUESTS[2]),
+  },
+  {
+    id: parseRevisionId('revision-quest-library-map-legacy'),
+    entityType: 'quest',
+    entityId: 'quest-library-map',
+    occurredAt: T1,
+    operation: 'legacy-import',
+    newVersion: 1,
+    snapshot: null,
   },
 ];
 
@@ -177,6 +186,8 @@ export const SYNTHETIC_PROGRESS_EVENTS: readonly ProgressEvent[] = [
     type: 'started',
     actorMemberId: memberSageId,
     occurredAt: T1,
+    previousStatus: 'open',
+    newStatus: 'in-progress',
   },
   {
     id: parseProgressEventId('progress-quest-library-map-1'),
@@ -185,6 +196,8 @@ export const SYNTHETIC_PROGRESS_EVENTS: readonly ProgressEvent[] = [
     type: 'completed',
     actorMemberId: memberSageId,
     occurredAt: T2,
+    previousStatus: 'in-progress',
+    newStatus: 'completed',
     note: 'Completed with synthetic evidence.',
   },
 ];
@@ -208,56 +221,41 @@ export const SYNTHETIC_IDENTITIES: readonly {
   readonly memberId: MemberId;
   readonly provider: IdentityProvider;
   readonly subject: string;
-}[] = [
-  {
-    memberId: memberRobinId,
-    provider: 'github',
-    subject: 'synthetic-robin',
-  },
-  {
-    memberId: memberSageId,
-    provider: 'microsoft-entra',
-    subject: 'synthetic-sage',
-  },
-  {
-    memberId: memberRowanId,
-    provider: 'github',
-    subject: 'synthetic-rowan',
-  },
-  {
-    memberId: memberCaseyId,
-    provider: 'github',
-    subject: 'synthetic-casey',
-  },
-];
+}[] = SYNTHETIC_MEMBERS.map((member) => ({
+  memberId: member.id,
+  provider: member.identityProvider as IdentityProvider,
+  subject: member.identitySubject as string,
+}));
 
 export const SYNTHETIC_IDENTITIES_BY_MEMBER: Readonly<
   Record<MemberId, VerifiedIdentity>
-> = {
-  [memberRobinId]: { provider: 'github', subject: 'synthetic-robin' },
-  [memberSageId]: {
-    provider: 'microsoft-entra',
-    subject: 'synthetic-sage',
-  },
-  [memberRowanId]: { provider: 'github', subject: 'synthetic-rowan' },
-  [memberCaseyId]: { provider: 'github', subject: 'synthetic-casey' },
-};
+> = Object.fromEntries(
+  SYNTHETIC_IDENTITIES.map((entry) => [
+    entry.memberId,
+    { provider: entry.provider, subject: entry.subject },
+  ]),
+) as Record<MemberId, VerifiedIdentity>;
 
 export const SYNTHETIC_ASSETS: readonly AssetMetadata[] = [
   {
     id: parseAssetId('asset-synthetic-map'),
-    questId: parseQuestId('quest-library-map'),
-    ownerMemberId: memberRowanId,
-    kind: 'image',
-    mediaType: 'image/png',
-    byteSize: 1024,
+    entityType: 'quest',
+    entityId: 'quest-library-map',
+    purpose: 'cover',
+    style: 'rpg',
+    theme: 'any',
+    driveFileId: 'synthetic-drive-file-map',
+    version: 1,
+    altText: 'Synthetic map placeholder',
+    sortOrder: 0,
+    enabled: false,
+    fileName: 'synthetic-map.png',
+    folder: 'synthetic-assets',
     checksumSha256: 'b'.repeat(64),
-    storageProvider: 'synthetic',
-    storageKey: 'synthetic://assets/asset-synthetic-map',
-    visibility: 'private',
-    createdAt: T2,
   },
 ];
+
+export const SYNTHETIC_REQUESTS: readonly FamilyQuestRequest[] = [];
 
 export const SYNTHETIC_PREVIEW_ACTOR: AuthenticatedActor = {
   memberId: memberRobinId,

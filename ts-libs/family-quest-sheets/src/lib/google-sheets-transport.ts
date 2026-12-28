@@ -1,7 +1,8 @@
 import { readGoogleServiceAccountFromEnv } from './google-auth';
 import type {
-  BatchUpdateSpreadsheetRequest,
   GoogleSheetsTransport,
+  SheetInputValues,
+  SheetsAppendOptions,
   SheetsTransportDataUpdate,
   SheetsTransportValueRange,
   SpreadsheetMetadata,
@@ -113,16 +114,25 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
     });
   }
 
-  async batchUpdateSpreadsheet(
+  async appendValues(
     spreadsheetId: string,
-    requests: readonly BatchUpdateSpreadsheetRequest[],
+    range: string,
+    values: SheetInputValues,
+    options: SheetsAppendOptions = {},
   ): Promise<void> {
     this.assertBoundSpreadsheet(spreadsheetId);
-    await this.request(`/${spreadsheetId}:batchUpdate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requests }),
+    const params = new URLSearchParams({
+      valueInputOption: options.valueInputOption ?? 'RAW',
+      insertDataOption: options.insertDataOption ?? 'INSERT_ROWS',
     });
+    await this.request(
+      `/${spreadsheetId}/values/${encodeURIComponent(range)}:append?${params.toString()}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ majorDimension: 'ROWS', values }),
+      },
+    );
   }
 }
 

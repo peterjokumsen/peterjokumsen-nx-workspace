@@ -759,7 +759,8 @@ describe('Family Quest API composition root', () => {
         idempotencyKey: 'revoke-again',
       }),
     );
-    expect(newKey.status).toBe(403);
+    expect(newKey.status).toBe(200);
+    expect(newKey.body).toEqual(revoked.body);
 
     const list = await api.handle(request('GET', '/api/invitations', sage));
     const listed = (

@@ -7,24 +7,24 @@ import {
   parseMemberId,
   parseProgressEventId,
   parseQuestId,
+  parseRequestId,
   parseRevisionId,
 } from './ids';
 import {
-  ASSET_STORAGE_PROVIDERS,
+  ASSET_PURPOSES,
+  ASSET_STYLES,
+  ASSET_THEMES,
   DISPUTE_RESOLUTION_OUTCOMES,
-  EDITORIAL_REQUEST_STATUSES,
   IDENTITY_PROVIDERS,
   INVITATION_STATUSES,
   MEMBER_ROLES,
   MEMBER_STATUSES,
   PROGRESS_EVENT_TYPES,
-  QUEST_ACTION_TYPES,
-  QUEST_REVISION_ACTIONS,
   QUEST_STATUSES,
+  REQUEST_STATUSES,
   type AssetMetadata,
   type Character,
-  type EditorialRequest,
-  type FamilyQuestSchemaVersion,
+  type FamilyQuestRequest,
   type IdentityProvider,
   type Invitation,
   type IsoDate,
@@ -32,18 +32,14 @@ import {
   type Member,
   type ProgressEvent,
   type Quest,
-  type QuestAction,
-  type QuestCompletion,
-  type QuestDispute,
-  type QuestDisputeResolution,
-  type QuestRevision,
   type QuestStatus,
-  type QuestTransitionRequest,
+  type RevisionRecord,
 } from './models';
 
 const ISO_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const STABLE_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export function assertEnum<T extends string>(
   value: unknown,
@@ -63,7 +59,7 @@ export function assertRecord(
   value: unknown,
   field: string,
 ): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new DomainValidationError(`${field} must be an object.`, { field });
   }
   return value as Record<string, unknown>;
@@ -120,14 +116,12 @@ export function assertNonNegativeInteger(
   return value;
 }
 
-const STABLE_STRING_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-
-function assertStableIdText(value: unknown, field: string): string {
+export function assertStableIdText(value: unknown, field: string): string {
   if (
     typeof value !== 'string' ||
     value.length === 0 ||
     value.length > 80 ||
-    !STABLE_STRING_ID_PATTERN.test(value)
+    !STABLE_ID_PATTERN.test(value)
   ) {
     throw new DomainValidationError(
       `${field} must be a stable lowercase identifier.`,
@@ -199,82 +193,31 @@ export function parseIsoDate(value: unknown, field = 'date'): IsoDate {
   return value as IsoDate;
 }
 
-function assertValidCompletion(value: unknown, field: string): QuestCompletion {
-  const completion = assertRecord(value, field);
-  const completedByMemberId = parseMemberId(completion['completedByMemberId']);
-  const completedAt = parseIsoDateTime(
-    completion['completedAt'],
-    `${field}.completedAt`,
-  );
-  const note = assertOptionalText(completion['note'], `${field}.note`, 2000);
-
-  return note === undefined
-    ? { completedByMemberId, completedAt }
-    : { completedByMemberId, completedAt, note };
-}
-
-function assertValidDispute(value: unknown, field: string): QuestDispute {
-  const dispute = assertRecord(value, field);
-  return {
-    disputedByMemberId: parseMemberId(dispute['disputedByMemberId']),
-    disputedAt: parseIsoDateTime(dispute['disputedAt'], `${field}.disputedAt`),
-    reason: assertText(dispute['reason'], `${field}.reason`, 1, 1000),
-    originalCompletion: assertValidCompletion(
-      dispute['originalCompletion'],
-      `${field}.originalCompletion`,
-    ),
-  };
-}
-
-function assertValidDisputeResolution(
+function optionalDateTime(
   value: unknown,
   field: string,
-): QuestDisputeResolution {
-  const resolution = assertRecord(value, field);
-  return {
-    resolvedByMemberId: parseMemberId(resolution['resolvedByMemberId']),
-    resolvedAt: parseIsoDateTime(
-      resolution['resolvedAt'],
-      `${field}.resolvedAt`,
-    ),
-    reason: assertText(resolution['reason'], `${field}.reason`, 1, 1000),
-    outcome: assertEnum(
-      resolution['outcome'],
-      DISPUTE_RESOLUTION_OUTCOMES,
-      `${field}.outcome`,
-    ),
-  };
+): IsoDateTime | undefined {
+  return value === undefined ? undefined : parseIsoDateTime(value, field);
 }
 
-export function assertValidMember(value: unknown): Member {
-  const member = assertRecord(value, 'member');
-  const base = {
-    id: parseMemberId(member['id']),
-    displayName: assertText(member['displayName'], 'member.displayName', 1, 80),
-    role: assertEnum(member['role'], MEMBER_ROLES, 'member.role'),
-    status: assertEnum(member['status'], MEMBER_STATUSES, 'member.status'),
-    createdAt: parseIsoDateTime(member['createdAt'], 'member.createdAt'),
-  };
-  const rawUpdatedAt = member['updatedAt'];
-  const updatedAt =
-    rawUpdatedAt === undefined
-      ? undefined
-      : parseIsoDateTime(rawUpdatedAt, 'member.updatedAt');
-  const rawProvider = member['identityProvider'];
-  const rawSubject = member['identitySubject'];
-  const hasIdentity = rawProvider !== undefined || rawSubject !== undefined;
-  const identityProvider = hasIdentity
-    ? assertEnum(rawProvider, IDENTITY_PROVIDERS, 'member.identityProvider')
-    : undefined;
-  const identitySubject = hasIdentity
-    ? assertText(rawSubject, 'member.identitySubject', 1, 160)
-    : undefined;
-  return {
-    ...base,
-    ...(updatedAt === undefined ? {} : { updatedAt }),
-    ...(identityProvider === undefined ? {} : { identityProvider }),
-    ...(identitySubject === undefined ? {} : { identitySubject }),
-  };
+function optionalDate(value: unknown, field: string): IsoDate | undefined {
+  return value === undefined ? undefined : parseIsoDate(value, field);
+}
+
+function optionalPositiveInteger(
+  value: unknown,
+  field: string,
+): number | undefined {
+  return value === undefined ? undefined : assertPositiveInteger(value, field);
+}
+
+function optionalNonNegativeInteger(
+  value: unknown,
+  field: string,
+): number | undefined {
+  return value === undefined
+    ? undefined
+    : assertNonNegativeInteger(value, field);
 }
 
 function optionalText(
@@ -287,319 +230,184 @@ function optionalText(
     : assertText(value, field, 1, maxLength);
 }
 
+function definedEntries(
+  entries: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(entries).filter(([, entry]) => entry !== undefined),
+  );
+}
+
+export function assertValidMember(value: unknown): Member {
+  const member = assertRecord(value, 'member');
+  const rawProvider = member['identityProvider'];
+  const rawSubject = member['identitySubject'];
+  const hasIdentity = rawProvider !== undefined || rawSubject !== undefined;
+  const identityProvider = hasIdentity
+    ? assertEnum(rawProvider, IDENTITY_PROVIDERS, 'member.identityProvider')
+    : undefined;
+  const identitySubject = hasIdentity
+    ? assertText(rawSubject, 'member.identitySubject', 1, 160)
+    : undefined;
+  return {
+    id: parseMemberId(member['id']),
+    displayName: assertText(member['displayName'], 'member.displayName', 1, 80),
+    role: assertEnum(member['role'], MEMBER_ROLES, 'member.role'),
+    status: assertEnum(member['status'], MEMBER_STATUSES, 'member.status'),
+    ...definedEntries({
+      createdAt: optionalDateTime(member['createdAt'], 'member.createdAt'),
+      updatedAt: optionalDateTime(member['updatedAt'], 'member.updatedAt'),
+      identityProviderSubject: optionalText(
+        member['identityProviderSubject'],
+        'member.identityProviderSubject',
+        400,
+      ),
+      identityProvider,
+      identitySubject,
+    }),
+  };
+}
+
 export function assertValidCharacter(value: unknown): Character {
   const character = assertRecord(value, 'character');
+  const rawMemberId = character['memberId'];
   const memberId =
-    character['memberId'] === null ||
-    character['memberId'] === undefined ||
-    character['memberId'] === ''
+    rawMemberId === null || rawMemberId === undefined || rawMemberId === ''
       ? null
-      : parseMemberId(character['memberId']);
-  const revisionRaw = character['revision'];
-  const revision =
-    revisionRaw === undefined
-      ? undefined
-      : assertPositiveInteger(revisionRaw, 'character.revision');
-  const updatedAtRaw = character['updatedAt'];
-  const updatedAt =
-    updatedAtRaw === undefined
-      ? undefined
-      : parseIsoDateTime(updatedAtRaw, 'character.updatedAt');
-  const optional = {
-    characterClass: optionalText(
-      character['characterClass'],
-      'character.characterClass',
-    ),
-    summary: optionalText(character['summary'], 'character.summary'),
-    signatureAbility: optionalText(
-      character['signatureAbility'],
-      'character.signatureAbility',
-    ),
-    equipment: optionalText(character['equipment'], 'character.equipment'),
-    comicWeakness: optionalText(
-      character['comicWeakness'],
-      'character.comicWeakness',
-    ),
-    visualContinuity: optionalText(
-      character['visualContinuity'],
-      'character.visualContinuity',
-    ),
-    personalQuest: optionalText(
-      character['personalQuest'],
-      'character.personalQuest',
-    ),
-    canonStatus: optionalText(
-      character['canonStatus'],
-      'character.canonStatus',
-    ),
-    sourceBlockId: optionalText(
-      character['sourceBlockId'],
-      'character.sourceBlockId',
-      200,
-    ),
-  };
-  const definedOptional = Object.fromEntries(
-    Object.entries(optional).filter(([, entry]) => entry !== undefined),
-  );
+      : parseMemberId(rawMemberId);
   return {
     id: parseCharacterId(character['id']),
     memberId,
     name: assertText(character['name'], 'character.name', 1, 80),
-    title: assertText(character['title'], 'character.title', 1, 80),
-    ...definedOptional,
-    ...(revision === undefined ? {} : { revision }),
-    ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...definedEntries({
+      title: optionalText(character['title'], 'character.title', 80),
+      characterClass: optionalText(
+        character['characterClass'],
+        'character.characterClass',
+      ),
+      summary: optionalText(character['summary'], 'character.summary'),
+      signatureAbility: optionalText(
+        character['signatureAbility'],
+        'character.signatureAbility',
+      ),
+      equipment: optionalText(character['equipment'], 'character.equipment'),
+      comicWeakness: optionalText(
+        character['comicWeakness'],
+        'character.comicWeakness',
+      ),
+      visualContinuity: optionalText(
+        character['visualContinuity'],
+        'character.visualContinuity',
+      ),
+      personalQuest: optionalText(
+        character['personalQuest'],
+        'character.personalQuest',
+      ),
+      canonStatus: optionalText(
+        character['canonStatus'],
+        'character.canonStatus',
+      ),
+      revision: optionalPositiveInteger(
+        character['revision'],
+        'character.revision',
+      ),
+      updatedAt: optionalDateTime(
+        character['updatedAt'],
+        'character.updatedAt',
+      ),
+      sourceBlockId: optionalText(
+        character['sourceBlockId'],
+        'character.sourceBlockId',
+        200,
+      ),
+    }),
   };
 }
 
 export function assertValidQuest(value: unknown): Quest {
   const quest = assertRecord(value, 'quest');
-  const id = parseQuestId(quest['id']);
   const status = assertEnum(quest['status'], QUEST_STATUSES, 'quest.status');
-  const revision = assertPositiveInteger(quest['revision'], 'quest.revision');
-
-  const rawCompletion = quest['completion'];
-  const completion =
-    rawCompletion === null
-      ? null
-      : assertValidCompletion(rawCompletion, 'quest.completion');
-
-  if (!Array.isArray(quest['completionHistory'])) {
-    throw new DomainValidationError(
-      'quest.completionHistory must be an array.',
-      { field: 'quest.completionHistory' },
-    );
-  }
-  const completionHistory = quest['completionHistory'].map(
-    (entry: unknown, index: number) =>
-      assertValidCompletion(entry, `quest.completionHistory[${index}]`),
-  );
-
-  const rawDispute = quest['dispute'];
-  const dispute =
-    rawDispute === null
-      ? null
-      : assertValidDispute(rawDispute, 'quest.dispute');
-
-  const rawResolution = quest['disputeResolution'];
-  const disputeResolution =
-    rawResolution === null
-      ? null
-      : assertValidDisputeResolution(rawResolution, 'quest.disputeResolution');
-
-  assertQuestStateInvariants(status, completion, dispute, disputeResolution);
-
-  const dueDateRaw = quest['dueDate'];
-  const dueDate =
-    dueDateRaw === undefined
-      ? undefined
-      : parseIsoDate(dueDateRaw, 'quest.dueDate');
-  const completedDateRaw = quest['completedDate'];
-  const completedDate =
-    completedDateRaw === undefined
-      ? undefined
-      : parseIsoDate(completedDateRaw, 'quest.completedDate');
   const completedByRaw = quest['completedByMemberId'];
-  const completedByMemberId =
-    completedByRaw === undefined ? undefined : parseMemberId(completedByRaw);
-  const optional = {
-    objective: optionalText(quest['objective'], 'quest.objective', 2000),
-    reward: optionalText(quest['reward'], 'quest.reward', 2000),
-    sourceBlockId: optionalText(
-      quest['sourceBlockId'],
-      'quest.sourceBlockId',
-      200,
-    ),
-    sourceNote: optionalText(quest['sourceNote'], 'quest.sourceNote', 2000),
-  };
-  const definedOptional = Object.fromEntries(
-    Object.entries(optional).filter(([, entry]) => entry !== undefined),
-  );
-
   return {
-    id,
+    id: parseQuestId(quest['id']),
     title: assertText(quest['title'], 'quest.title', 1, 120),
     description: assertText(quest['description'], 'quest.description', 1, 2000),
     status,
-    revision,
-    createdAt: parseIsoDateTime(quest['createdAt'], 'quest.createdAt'),
+    revision: assertPositiveInteger(quest['revision'], 'quest.revision'),
     updatedAt: parseIsoDateTime(quest['updatedAt'], 'quest.updatedAt'),
-    createdByMemberId: parseMemberId(quest['createdByMemberId']),
-    completion,
-    completionHistory,
-    dispute,
-    disputeResolution,
-    ...definedOptional,
-    ...(dueDate === undefined ? {} : { dueDate }),
-    ...(completedDate === undefined ? {} : { completedDate }),
-    ...(completedByMemberId === undefined ? {} : { completedByMemberId }),
+    ...definedEntries({
+      objective: optionalText(quest['objective'], 'quest.objective', 2000),
+      dueDate: optionalDate(quest['dueDate'], 'quest.dueDate'),
+      reward: optionalText(quest['reward'], 'quest.reward', 2000),
+      completedDate: optionalDate(
+        quest['completedDate'],
+        'quest.completedDate',
+      ),
+      completedByMemberId:
+        completedByRaw === undefined
+          ? undefined
+          : parseMemberId(completedByRaw),
+      sourceBlockId: optionalText(
+        quest['sourceBlockId'],
+        'quest.sourceBlockId',
+        200,
+      ),
+      sourceNote: optionalText(quest['sourceNote'], 'quest.sourceNote', 2000),
+    }),
   };
-}
-
-function assertOpenOrInProgressInvariants(
-  status: 'open' | 'in-progress',
-  completion: QuestCompletion | null,
-  dispute: QuestDispute | null,
-  disputeResolution: QuestDisputeResolution | null,
-): void {
-  if (completion !== null) {
-    throw new DomainValidationError(
-      `A quest in '${status}' status cannot have an active completion.`,
-      { field: 'quest.completion' },
-    );
-  }
-  if (dispute === null) {
-    if (disputeResolution !== null) {
-      throw new DomainValidationError(
-        'quest.disputeResolution requires quest.dispute.',
-        { field: 'quest.disputeResolution' },
-      );
-    }
-    return;
-  }
-  if (disputeResolution?.outcome !== 'reopened') {
-    throw new DomainValidationError(
-      `A quest in '${status}' status with a dispute requires a reopened resolution.`,
-      { field: 'quest.disputeResolution' },
-    );
-  }
-}
-
-function assertCompletedInvariants(
-  completion: QuestCompletion | null,
-  dispute: QuestDispute | null,
-  disputeResolution: QuestDisputeResolution | null,
-): void {
-  if (completion === null) {
-    throw new DomainValidationError(
-      "A quest in 'completed' status requires completion.",
-      { field: 'quest.completion' },
-    );
-  }
-  if (dispute === null) {
-    if (disputeResolution !== null) {
-      throw new DomainValidationError(
-        'quest.disputeResolution requires quest.dispute.',
-        { field: 'quest.disputeResolution' },
-      );
-    }
-    return;
-  }
-  if (disputeResolution?.outcome !== 'upheld-completion') {
-    throw new DomainValidationError(
-      "A completed quest with a dispute requires an 'upheld-completion' resolution.",
-      { field: 'quest.disputeResolution' },
-    );
-  }
-}
-
-function assertDisputedInvariants(
-  completion: QuestCompletion | null,
-  dispute: QuestDispute | null,
-  disputeResolution: QuestDisputeResolution | null,
-): void {
-  if (completion === null) {
-    throw new DomainValidationError(
-      "A quest in 'disputed' status requires the disputed completion.",
-      { field: 'quest.completion' },
-    );
-  }
-  if (dispute === null) {
-    throw new DomainValidationError(
-      "A quest in 'disputed' status requires a dispute.",
-      { field: 'quest.dispute' },
-    );
-  }
-  if (disputeResolution !== null) {
-    throw new DomainValidationError(
-      "A quest in 'disputed' status cannot have a resolution.",
-      { field: 'quest.disputeResolution' },
-    );
-  }
-}
-
-function assertQuestStateInvariants(
-  status: QuestStatus,
-  completion: QuestCompletion | null,
-  dispute: QuestDispute | null,
-  disputeResolution: QuestDisputeResolution | null,
-): void {
-  switch (status) {
-    case 'open':
-    case 'in-progress':
-      assertOpenOrInProgressInvariants(
-        status,
-        completion,
-        dispute,
-        disputeResolution,
-      );
-      return;
-    case 'completed':
-      assertCompletedInvariants(completion, dispute, disputeResolution);
-      return;
-    case 'disputed':
-      assertDisputedInvariants(completion, dispute, disputeResolution);
-  }
 }
 
 export function assertValidProgressEvent(value: unknown): ProgressEvent {
   const event = assertRecord(value, 'progressEvent');
-  const note = assertOptionalText(event['note'], 'progressEvent.note', 2000);
-  const rawPreviousStatus = event['previousStatus'];
-  const previousStatus =
-    rawPreviousStatus === undefined
-      ? undefined
-      : assertEnum(
-          rawPreviousStatus,
-          QUEST_STATUSES,
-          'progressEvent.previousStatus',
-        );
-  const rawNewStatus = event['newStatus'];
-  const newStatus =
-    rawNewStatus === undefined
-      ? undefined
-      : assertEnum(rawNewStatus, QUEST_STATUSES, 'progressEvent.newStatus');
-  const reason = assertOptionalText(
-    event['reason'],
-    'progressEvent.reason',
-    1000,
-  );
-  const rawRelated = event['relatedEventId'];
-  const relatedEventId =
-    rawRelated === undefined ? undefined : parseProgressEventId(rawRelated);
-  const sourceBlockId = optionalText(
-    event['sourceBlockId'],
-    'progressEvent.sourceBlockId',
-    200,
-  );
-  const base = {
+  const rawPrevious = event['previousStatus'];
+  const rawNew = event['newStatus'];
+  return {
     id: parseProgressEventId(event['id']),
     questId: parseQuestId(event['questId']),
-    revision: assertPositiveInteger(
-      event['revision'],
-      'progressEvent.revision',
-    ),
     type: assertEnum(event['type'], PROGRESS_EVENT_TYPES, 'progressEvent.type'),
-    actorMemberId: parseMemberId(event['actorMemberId']),
-    occurredAt: parseIsoDateTime(
-      event['occurredAt'],
-      'progressEvent.occurredAt',
-    ),
-  };
-  return {
-    ...base,
-    ...(note === undefined ? {} : { note }),
-    ...(previousStatus === undefined ? {} : { previousStatus }),
-    ...(newStatus === undefined ? {} : { newStatus }),
-    ...(reason === undefined ? {} : { reason }),
-    ...(relatedEventId === undefined ? {} : { relatedEventId }),
-    ...(sourceBlockId === undefined ? {} : { sourceBlockId }),
+    ...definedEntries({
+      revision: optionalPositiveInteger(
+        event['revision'],
+        'progressEvent.revision',
+      ),
+      actorMemberId:
+        event['actorMemberId'] === undefined
+          ? undefined
+          : parseMemberId(event['actorMemberId']),
+      occurredAt: optionalDateTime(
+        event['occurredAt'],
+        'progressEvent.occurredAt',
+      ),
+      previousStatus:
+        rawPrevious === undefined
+          ? undefined
+          : assertEnum(
+              rawPrevious,
+              QUEST_STATUSES,
+              'progressEvent.previousStatus',
+            ),
+      newStatus:
+        rawNew === undefined
+          ? undefined
+          : assertEnum(rawNew, QUEST_STATUSES, 'progressEvent.newStatus'),
+      reason: optionalText(event['reason'], 'progressEvent.reason', 1000),
+      relatedEventId:
+        event['relatedEventId'] === undefined
+          ? undefined
+          : parseProgressEventId(event['relatedEventId']),
+      sourceBlockId: optionalText(
+        event['sourceBlockId'],
+        'progressEvent.sourceBlockId',
+        200,
+      ),
+      note: optionalText(event['note'], 'progressEvent.note', 2000),
+    }),
   };
 }
 
 export function assertValidInvitation(value: unknown): Invitation {
   const invitation = assertRecord(value, 'invitation');
-  const issuedAt = parseIsoDateTime(
+  const issuedAt = optionalDateTime(
     invitation['issuedAt'],
     'invitation.issuedAt',
   );
@@ -607,77 +415,176 @@ export function assertValidInvitation(value: unknown): Invitation {
     invitation['expiresAt'],
     'invitation.expiresAt',
   );
-  if (Date.parse(expiresAt) <= Date.parse(issuedAt)) {
+  if (issuedAt !== undefined && Date.parse(expiresAt) <= Date.parse(issuedAt)) {
     throw new DomainValidationError(
       'invitation.expiresAt must be after invitation.issuedAt.',
       { field: 'invitation.expiresAt' },
     );
   }
-
-  const recipientLabel = assertOptionalText(
-    invitation['recipientLabel'],
-    'invitation.recipientLabel',
-    80,
-  );
-  const rawAcceptedBy = invitation['acceptedByMemberId'];
-  const acceptedByMemberId =
-    rawAcceptedBy === undefined ? undefined : parseMemberId(rawAcceptedBy);
-  const rawClaimedAt = invitation['claimedAt'];
-  const claimedAt =
-    rawClaimedAt === undefined
-      ? undefined
-      : parseIsoDateTime(rawClaimedAt, 'invitation.claimedAt');
-  const rawRevokedAt = invitation['revokedAt'];
-  const revokedAt =
-    rawRevokedAt === undefined
-      ? undefined
-      : parseIsoDateTime(rawRevokedAt, 'invitation.revokedAt');
-
+  const rawProvider = invitation['recipientIdentityProvider'];
+  const rawSubject = invitation['recipientIdentitySubject'];
+  const hasRecipientIdentity =
+    rawProvider !== undefined || rawSubject !== undefined;
+  const recipientIdentityProvider = hasRecipientIdentity
+    ? assertEnum(
+        rawProvider,
+        IDENTITY_PROVIDERS,
+        'invitation.recipientIdentityProvider',
+      )
+    : undefined;
+  const recipientIdentitySubject = hasRecipientIdentity
+    ? assertText(rawSubject, 'invitation.recipientIdentitySubject', 1, 160)
+    : undefined;
   return {
     id: parseInvitationId(invitation['id']),
-    recipientIdentityProvider: assertEnum(
-      invitation['recipientIdentityProvider'],
-      IDENTITY_PROVIDERS,
-      'invitation.recipientIdentityProvider',
-    ),
-    recipientIdentitySubject: assertText(
-      invitation['recipientIdentitySubject'],
-      'invitation.recipientIdentitySubject',
-      1,
-      160,
-    ),
     role: assertEnum(invitation['role'], MEMBER_ROLES, 'invitation.role'),
     tokenHash: assertSha256Hex(invitation['tokenHash'], 'invitation.tokenHash'),
-    issuedByMemberId: parseMemberId(invitation['issuedByMemberId']),
-    issuedAt,
     expiresAt,
     status: assertEnum(
       invitation['status'],
       INVITATION_STATUSES,
       'invitation.status',
     ),
-    ...(recipientLabel === undefined ? {} : { recipientLabel }),
-    ...(acceptedByMemberId === undefined ? {} : { acceptedByMemberId }),
-    ...(claimedAt === undefined ? {} : { claimedAt }),
-    ...(revokedAt === undefined ? {} : { revokedAt }),
+    ...definedEntries({
+      recipientLabel: optionalText(
+        invitation['recipientLabel'],
+        'invitation.recipientLabel',
+        80,
+      ),
+      recipientIdentityProvider,
+      recipientIdentitySubject,
+      issuedByMemberId:
+        invitation['issuedByMemberId'] === undefined
+          ? undefined
+          : parseMemberId(invitation['issuedByMemberId']),
+      issuedAt,
+      acceptedByMemberId:
+        invitation['acceptedByMemberId'] === undefined
+          ? undefined
+          : parseMemberId(invitation['acceptedByMemberId']),
+      claimedAt: optionalDateTime(
+        invitation['claimedAt'],
+        'invitation.claimedAt',
+      ),
+      revokedAt: optionalDateTime(
+        invitation['revokedAt'],
+        'invitation.revokedAt',
+      ),
+    }),
   };
 }
 
-function assertValidResultReference(
-  value: unknown,
-  field: string,
-): Record<string, unknown> {
-  const reference = assertRecord(value, field);
-  if (Array.isArray(value)) {
-    throw new DomainValidationError(`${field} must be an object.`, { field });
+export function assertValidRevisionRecord(value: unknown): RevisionRecord {
+  const revision = assertRecord(value, 'revision');
+  const rawSchemaVersion = revision['schemaVersion'];
+  const snapshotRaw = revision['snapshot'];
+  let snapshot: Record<string, unknown> | null = null;
+  if (snapshotRaw !== undefined && snapshotRaw !== null) {
+    snapshot = assertRecord(snapshotRaw, 'revision.snapshot');
   }
-  return reference;
+  return {
+    id: parseRevisionId(revision['id']),
+    entityType: assertText(
+      revision['entityType'],
+      'revision.entityType',
+      1,
+      200,
+    ),
+    entityId: assertText(revision['entityId'], 'revision.entityId', 1, 200),
+    operation: assertText(revision['operation'], 'revision.operation', 1, 200),
+    newVersion: assertPositiveInteger(
+      revision['newVersion'],
+      'revision.newVersion',
+    ),
+    snapshot,
+    ...definedEntries({
+      actorId:
+        revision['actorId'] === undefined ||
+        revision['actorId'] === null ||
+        revision['actorId'] === ''
+          ? undefined
+          : parseMemberId(revision['actorId']),
+      occurredAt: optionalDateTime(
+        revision['occurredAt'],
+        'revision.occurredAt',
+      ),
+      previousVersion: optionalNonNegativeInteger(
+        revision['previousVersion'],
+        'revision.previousVersion',
+      ),
+      reason: optionalText(revision['reason'], 'revision.reason', 1000),
+      idempotencyKey:
+        revision['idempotencyKey'] === undefined ||
+        revision['idempotencyKey'] === null ||
+        revision['idempotencyKey'] === ''
+          ? undefined
+          : assertText(
+              revision['idempotencyKey'],
+              'revision.idempotencyKey',
+              3,
+              128,
+            ),
+      schemaVersion:
+        rawSchemaVersion === undefined ||
+        rawSchemaVersion === null ||
+        rawSchemaVersion === ''
+          ? undefined
+          : assertPositiveInteger(rawSchemaVersion, 'revision.schemaVersion'),
+    }),
+  };
+}
+
+export function assertValidAssetMetadata(value: unknown): AssetMetadata {
+  const asset = assertRecord(value, 'asset');
+  const checksumRaw = asset['checksumSha256'];
+  return {
+    id: parseAssetId(asset['id']),
+    purpose: assertEnum(asset['purpose'], ASSET_PURPOSES, 'asset.purpose'),
+    style: assertEnum(asset['style'], ASSET_STYLES, 'asset.style'),
+    theme: assertEnum(asset['theme'], ASSET_THEMES, 'asset.theme'),
+    version: assertPositiveInteger(asset['version'], 'asset.version'),
+    sortOrder: assertNonNegativeInteger(asset['sortOrder'], 'asset.sortOrder'),
+    enabled:
+      typeof asset['enabled'] === 'boolean'
+        ? asset['enabled']
+        : (() => {
+            throw new DomainValidationError(
+              'asset.enabled must be a boolean.',
+              {
+                field: 'asset.enabled',
+              },
+            );
+          })(),
+    ...definedEntries({
+      entityType: optionalText(asset['entityType'], 'asset.entityType', 200),
+      entityId: optionalText(asset['entityId'], 'asset.entityId', 200),
+      screen: optionalText(asset['screen'], 'asset.screen', 200),
+      driveFileId: optionalText(asset['driveFileId'], 'asset.driveFileId', 400),
+      altText: optionalText(asset['altText'], 'asset.altText', 400),
+      fileName: optionalText(asset['fileName'], 'asset.fileName', 400),
+      folder: optionalText(asset['folder'], 'asset.folder', 400),
+      sourceBlockId: optionalText(
+        asset['sourceBlockId'],
+        'asset.sourceBlockId',
+        200,
+      ),
+      sourceReference: optionalText(
+        asset['sourceReference'],
+        'asset.sourceReference',
+        400,
+      ),
+      checksumSha256:
+        checksumRaw === undefined
+          ? undefined
+          : assertSha256Hex(checksumRaw, 'asset.sha256'),
+    }),
+  };
 }
 
 function parseResultReferences(
   value: unknown,
 ): readonly Record<string, unknown>[] | null {
-  if (value === null) {
+  if (value === undefined || value === null) {
     return null;
   }
   if (!Array.isArray(value)) {
@@ -687,264 +594,75 @@ function parseResultReferences(
     );
   }
   return value.map((entry, index) =>
-    assertValidResultReference(entry, `request.resultReferences[${index}]`),
+    assertRecord(entry, `request.resultReferences[${index}]`),
   );
 }
 
-export function assertValidEditorialRequest(value: unknown): EditorialRequest {
+export function assertValidFamilyQuestRequest(
+  value: unknown,
+): FamilyQuestRequest {
   const request = assertRecord(value, 'request');
   const payload = assertRecord(request['payload'], 'request.payload');
-  if (Array.isArray(request['payload'])) {
-    throw new DomainValidationError('request.payload must be an object.', {
-      field: 'request.payload',
-    });
-  }
-  const resultReferences = parseResultReferences(request['resultReferences']);
-  const items = assertRecord(request, 'request');
-  const requesterId = parseMemberId(items['requesterId']);
   const targetEntityId = optionalText(
-    items['targetEntityId'],
+    request['targetEntityId'],
     'request.targetEntityId',
     200,
   );
-  const rawTargetVersion = items['targetVersion'];
-  const targetVersion =
-    rawTargetVersion === undefined
-      ? undefined
-      : assertNonNegativeInteger(rawTargetVersion, 'request.targetVersion');
-  const attemptId = optionalText(items['attemptId'], 'request.attemptId', 200);
-  const claimedAt =
-    items['claimedAt'] === undefined
-      ? undefined
-      : parseIsoDateTime(items['claimedAt'], 'request.claimedAt');
-  const leaseUntil =
-    items['leaseUntil'] === undefined
-      ? undefined
-      : parseIsoDateTime(items['leaseUntil'], 'request.leaseUntil');
-  const errorSummary = optionalText(
-    items['errorSummary'],
-    'request.errorSummary',
-    2000,
+  const targetVersion = optionalNonNegativeInteger(
+    request['targetVersion'],
+    'request.targetVersion',
   );
-  const processorId = optionalText(
-    items['processorId'],
-    'request.processorId',
-    200,
+  const attemptCount = optionalNonNegativeInteger(
+    request['attemptCount'],
+    'request.attemptCount',
   );
-  if (processorId !== undefined && processorId === requesterId) {
-    throw new DomainValidationError(
-      'request.processorId must be distinct from request.requesterId.',
-      { field: 'request.processorId' },
-    );
-  }
+  const revision = optionalPositiveInteger(
+    request['revision'],
+    'request.revision',
+  );
   return {
-    id: assertStableIdText(items['id'], 'request.id'),
-    type: assertText(items['type'], 'request.type', 1, 120),
+    id: parseRequestId(request['id']),
+    type: assertText(request['type'], 'request.type', 1, 120),
     payload,
-    requesterId,
-    requestedAt: parseIsoDateTime(items['requestedAt'], 'request.requestedAt'),
-    ...(targetEntityId === undefined ? {} : { targetEntityId }),
-    ...(targetVersion === undefined ? {} : { targetVersion }),
-    status: assertEnum(
-      items['status'],
-      EDITORIAL_REQUEST_STATUSES,
-      'request.status',
+    requesterId: parseMemberId(request['requesterId']),
+    requestedAt: parseIsoDateTime(
+      request['requestedAt'],
+      'request.requestedAt',
     ),
-    ...(attemptId === undefined ? {} : { attemptId }),
-    attemptCount: assertNonNegativeInteger(
-      items['attemptCount'],
-      'request.attemptCount',
-    ),
-    ...(claimedAt === undefined ? {} : { claimedAt }),
-    ...(leaseUntil === undefined ? {} : { leaseUntil }),
-    resultReferences,
-    ...(errorSummary === undefined ? {} : { errorSummary }),
-    updatedAt: parseIsoDateTime(items['updatedAt'], 'request.updatedAt'),
-    revision: assertPositiveInteger(items['revision'], 'request.revision'),
-    idempotencyKey: String(parseIdempotencyKey(items['idempotencyKey'])),
-    ...(processorId === undefined ? {} : { processorId }),
+    status: assertEnum(request['status'], REQUEST_STATUSES, 'request.status'),
+    resultReferences: parseResultReferences(request['resultReferences']),
+    idempotencyKey: String(parseIdempotencyKey(request['idempotencyKey'])),
+    ...definedEntries({
+      targetEntityId,
+      targetVersion,
+      attemptId: optionalText(request['attemptId'], 'request.attemptId', 200),
+      attemptCount,
+      claimedAt: optionalDateTime(request['claimedAt'], 'request.claimedAt'),
+      leaseUntil: optionalDateTime(request['leaseUntil'], 'request.leaseUntil'),
+      errorSummary: optionalText(
+        request['errorSummary'],
+        'request.errorSummary',
+        2000,
+      ),
+      updatedAt: optionalDateTime(request['updatedAt'], 'request.updatedAt'),
+      revision,
+      processorId: optionalText(
+        request['processorId'],
+        'request.processorId',
+        200,
+      ),
+      processedAt: optionalDateTime(
+        request['processedAt'],
+        'request.processedAt',
+      ),
+    }),
   };
 }
 
-export function assertValidAssetMetadata(value: unknown): AssetMetadata {
-  const asset = assertRecord(value, 'asset');
-  if (asset['kind'] !== 'image') {
-    throw new DomainValidationError("asset.kind must be 'image'.", {
-      field: 'asset.kind',
-    });
-  }
-  if (asset['visibility'] !== 'private') {
-    throw new DomainValidationError("asset.visibility must be 'private'.", {
-      field: 'asset.visibility',
-    });
-  }
-  const rawQuestId = asset['questId'];
-  const questId = rawQuestId === null ? null : parseQuestId(rawQuestId);
-
-  return {
-    id: parseAssetId(asset['id']),
-    questId,
-    ownerMemberId: parseMemberId(asset['ownerMemberId']),
-    kind: 'image',
-    mediaType: assertText(asset['mediaType'], 'asset.mediaType', 1, 100),
-    byteSize: assertPositiveInteger(asset['byteSize'], 'asset.byteSize'),
-    checksumSha256: assertSha256Hex(
-      asset['checksumSha256'],
-      'asset.checksumSha256',
-    ),
-    storageProvider: assertEnum(
-      asset['storageProvider'],
-      ASSET_STORAGE_PROVIDERS,
-      'asset.storageProvider',
-    ),
-    storageKey: assertText(asset['storageKey'], 'asset.storageKey', 1, 200),
-    visibility: 'private',
-    createdAt: parseIsoDateTime(asset['createdAt'], 'asset.createdAt'),
-  };
+export function assertQuestStatus(value: unknown, field: string): QuestStatus {
+  return assertEnum(value, QUEST_STATUSES, field);
 }
 
-export function assertValidQuestRevision(value: unknown): QuestRevision {
-  const revisionRecord = assertRecord(value, 'revision');
-  const rawSchemaVersion = revisionRecord['schemaVersion'];
-  if (rawSchemaVersion !== 1 && rawSchemaVersion !== 2) {
-    throw new DomainValidationError('revision.schemaVersion must be 1 or 2.', {
-      field: 'revision.schemaVersion',
-    });
-  }
-  const schemaVersion: FamilyQuestSchemaVersion = rawSchemaVersion;
-  const questId = parseQuestId(revisionRecord['questId']);
-  const revision = assertPositiveInteger(
-    revisionRecord['revision'],
-    'revision.revision',
-  );
-  const snapshot = assertValidQuest(revisionRecord['snapshot']);
-  if (snapshot.id !== questId) {
-    throw new DomainValidationError(
-      'revision.snapshot.id must match revision.questId.',
-      { field: 'revision.snapshot.id' },
-    );
-  }
-  if (snapshot.revision !== revision) {
-    throw new DomainValidationError(
-      'revision.snapshot.revision must match revision.revision.',
-      { field: 'revision.snapshot.revision' },
-    );
-  }
-  const reason = assertOptionalText(
-    revisionRecord['reason'],
-    'revision.reason',
-    1000,
-  );
-  const rawPreviousSnapshot = revisionRecord['previousSnapshot'];
-  let previousSnapshot: Quest | null | undefined;
-  if (rawPreviousSnapshot === null) {
-    previousSnapshot = null;
-  } else if (rawPreviousSnapshot !== undefined) {
-    previousSnapshot = assertValidQuest(rawPreviousSnapshot);
-  }
-  const rawIdempotencyKey = revisionRecord['idempotencyKey'];
-  const idempotencyKey =
-    rawIdempotencyKey === undefined
-      ? undefined
-      : assertText(rawIdempotencyKey, 'revision.idempotencyKey', 3, 128);
-
-  return {
-    id: parseRevisionId(revisionRecord['id']),
-    schemaVersion,
-    questId,
-    revision,
-    action: assertEnum(
-      revisionRecord['action'],
-      QUEST_REVISION_ACTIONS,
-      'revision.action',
-    ),
-    actorMemberId: parseMemberId(revisionRecord['actorMemberId']),
-    recordedAt: parseIsoDateTime(
-      revisionRecord['recordedAt'],
-      'revision.recordedAt',
-    ),
-    snapshot,
-    ...(reason === undefined ? {} : { reason }),
-    ...(previousSnapshot === undefined ? {} : { previousSnapshot }),
-    ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
-  };
-}
-
-export function assertValidQuestTransitionRequest(
-  value: unknown,
-): QuestTransitionRequest {
-  const request = assertRecord(value, 'transition');
-  const type = assertEnum(
-    request['type'],
-    QUEST_ACTION_TYPES,
-    'transition.type',
-  );
-
-  switch (type) {
-    case 'start':
-      return { type };
-    case 'complete': {
-      const note = assertOptionalText(request['note'], 'transition.note', 2000);
-      return note === undefined ? { type } : { type, note };
-    }
-    case 'dispute':
-      return {
-        type,
-        reason: assertText(request['reason'], 'transition.reason', 1, 1000),
-      };
-    case 'resolve-dispute':
-      return {
-        type,
-        reason: assertText(request['reason'], 'transition.reason', 1, 1000),
-        outcome: assertEnum(
-          request['outcome'],
-          DISPUTE_RESOLUTION_OUTCOMES,
-          'transition.outcome',
-        ),
-      };
-  }
-}
-
-export function assertValidQuestAction(value: unknown): QuestAction {
-  const action = assertRecord(value, 'questAction');
-  const type = assertEnum(
-    action['type'],
-    QUEST_ACTION_TYPES,
-    'questAction.type',
-  );
-  const actorMemberId = parseMemberId(action['actorMemberId']);
-  const occurredAt = parseIsoDateTime(
-    action['occurredAt'],
-    'questAction.occurredAt',
-  );
-
-  switch (type) {
-    case 'start':
-      return { type, actorMemberId, occurredAt };
-    case 'complete': {
-      const note = assertOptionalText(action['note'], 'questAction.note', 2000);
-      return note === undefined
-        ? { type, actorMemberId, occurredAt }
-        : { type, actorMemberId, occurredAt, note };
-    }
-    case 'dispute':
-      return {
-        type,
-        actorMemberId,
-        occurredAt,
-        reason: assertText(action['reason'], 'questAction.reason', 1, 1000),
-      };
-    case 'resolve-dispute':
-      return {
-        type,
-        actorMemberId,
-        occurredAt,
-        reason: assertText(action['reason'], 'questAction.reason', 1, 1000),
-        outcome: assertEnum(
-          action['outcome'],
-          DISPUTE_RESOLUTION_OUTCOMES,
-          'questAction.outcome',
-        ),
-      };
-  }
+export function assertDisputeOutcome(value: unknown, field: string) {
+  return assertEnum(value, DISPUTE_RESOLUTION_OUTCOMES, field);
 }

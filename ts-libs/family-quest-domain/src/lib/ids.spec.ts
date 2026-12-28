@@ -1,6 +1,8 @@
 import { DomainValidationError } from './errors';
 import {
+  buildInvitationId,
   buildProgressEventId,
+  buildRequestId,
   buildRevisionId,
   parseAssetId,
   parseCharacterId,
@@ -9,6 +11,7 @@ import {
   parseMemberId,
   parseProgressEventId,
   parseQuestId,
+  parseRequestId,
   parseRevisionId,
   STABLE_ID_PATTERN,
 } from './ids';
@@ -24,6 +27,18 @@ describe('stable IDs', () => {
     );
     expect(parseRevisionId('revision-1')).toBe('revision-1');
     expect(parseAssetId('asset-synthetic-map')).toBe('asset-synthetic-map');
+    expect(parseRequestId('request-abc123')).toBe('request-abc123');
+  });
+
+  it('derives small stable request and invitation IDs from actor-bound idempotency keys', () => {
+    const actor = parseMemberId('member-robin');
+    const requestId = buildRequestId(actor, 'queue-key-1');
+    const invitationId = buildInvitationId(actor, 'invite-key-1');
+    expect(requestId).toMatch(/^request-[a-f0-9]{16}$/);
+    expect(invitationId).toMatch(/^invitation-[a-f0-9]{16}$/);
+    expect(buildRequestId(actor, 'queue-key-1')).toBe(requestId);
+    expect(buildRequestId(actor, 'queue-key-2')).not.toBe(requestId);
+    expect(buildInvitationId(actor, 'invite-key-1')).toBe(invitationId);
   });
 
   it.each([

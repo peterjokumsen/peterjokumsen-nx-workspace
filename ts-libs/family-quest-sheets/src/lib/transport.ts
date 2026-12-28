@@ -32,16 +32,9 @@ export interface SpreadsheetMetadata {
   }[];
 }
 
-export interface BatchUpdateSpreadsheetRequest {
-  readonly addSheet?: {
-    readonly properties: {
-      readonly title: string;
-      readonly sheetId?: number;
-    };
-  };
-  readonly deleteSheet?: {
-    readonly sheetId: number;
-  };
+export interface SheetsAppendOptions {
+  readonly valueInputOption?: 'RAW' | 'USER_ENTERED';
+  readonly insertDataOption?: 'INSERT_ROWS' | 'OVERWRITE';
 }
 
 export interface GoogleSheetsTransport {
@@ -56,9 +49,11 @@ export interface GoogleSheetsTransport {
     data: readonly SheetsTransportDataUpdate[],
     valueInputOption?: 'RAW' | 'USER_ENTERED',
   ): Promise<void>;
-  batchUpdateSpreadsheet(
+  appendValues(
     spreadsheetId: string,
-    requests: readonly BatchUpdateSpreadsheetRequest[],
+    range: string,
+    values: SheetInputValues,
+    options?: SheetsAppendOptions,
   ): Promise<void>;
 }
 
@@ -90,315 +85,29 @@ interface FakeSpreadsheet {
   readonly sheets: Map<string, FakeSheet>;
 }
 
-interface ParsedSheetRange {
-  readonly sheetName: string;
-  readonly startRow: number;
-  readonly startColumn: number;
-  readonly endRow?: number;
-  readonly endColumn?: number;
-  readonly hasCellPart: boolean;
-  readonly hasColon: boolean;
-  readonly rowOnly: boolean;
-  readonly columnOnly: boolean;
-}
-
 function cloneValues(values: SheetValues): SheetCellValue[][] {
   return values.map((row) => [...row]);
-}
-
-function unquoteSheetName(value: string): string {
-  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-    return value.slice(1, -1).replace(/''/g, "'");
-  }
-  return value;
-}
-
-function splitSheetRange(range: string): {
-  readonly sheetName: string;
-  readonly cellPart: string;
-} {
-  const separator = range.indexOf('!');
-  if (separator === -1) {
-    return { sheetName: unquoteSheetName(range), cellPart: '' };
-  }
-  return {
-    sheetName: unquoteSheetName(range.slice(0, separator)),
-    cellPart: range.slice(separator + 1),
-  };
-}
-
-function columnToIndex(column: string): number {
-  let index = 0;
-  for (const character of column.toUpperCase()) {
-    index = index * 26 + ((character.codePointAt(0) as number) - 64);
-  }
-  return index - 1;
-}
-
-function parseCellReference(
-  reference: string,
-  range: string,
-): { readonly row: number; readonly column: number } {
-  const match = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(reference);
-  if (match === null) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
-  }
-  const row = Number.parseInt(match[2] as string, 10) - 1;
-  if (row < 0) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
-  }
-  return { row, column: columnToIndex(match[1] as string) };
-}
-
-function parseColumnReference(reference: string, range: string): number {
-  const match = /^\$?([A-Za-z]{1,3})\$?$/.exec(reference);
-  if (match === null) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
-  }
-  return columnToIndex(match[1] as string);
-}
-
-function parseRowReference(reference: string, range: string): number {
-  const match = /^\$?(\d+)$/.exec(reference);
-  if (match === null) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
-  }
-  const row = Number.parseInt(match[1] as string, 10) - 1;
-  if (row < 0) {
-    throw new SheetsTransportError(
-      `Invalid Google Sheets range: ${range}`,
-      400,
-    );
-  }
-  return row;
-}
-
-function invalidRange(range: string): never {
-  throw new SheetsTransportError(`Invalid Google Sheets range: ${range}`, 400);
-}
-
-function parseRowReferenceRange(
-  sheetName: string,
-  start: string,
-  end: string | undefined,
-  range: string,
-): ParsedSheetRange {
-  if (end !== undefined && !/^\$?\d+$/.test(end)) {
-    invalidRange(range);
-  }
-  const startRow = parseRowReference(start, range);
-  const endRow = end === undefined ? startRow : parseRowReference(end, range);
-  if (endRow < startRow) {
-    invalidRange(range);
-  }
-  return {
-    sheetName,
-    startRow,
-    endRow,
-    startColumn: 0,
-    hasCellPart: true,
-    hasColon: end !== undefined,
-    rowOnly: true,
-    columnOnly: false,
-  };
-}
-
-function parseColumnReferenceRange(
-  sheetName: string,
-  start: string,
-  end: string | undefined,
-  range: string,
-): ParsedSheetRange {
-  if (end !== undefined && !/^\$?[A-Za-z]{1,3}\$?$/.test(end)) {
-    invalidRange(range);
-  }
-  const startColumn = parseColumnReference(start, range);
-  const endColumn =
-    end === undefined ? startColumn : parseColumnReference(end, range);
-  if (endColumn < startColumn) {
-    invalidRange(range);
-  }
-  return {
-    sheetName,
-    startRow: 0,
-    startColumn,
-    endColumn,
-    hasCellPart: true,
-    hasColon: end !== undefined,
-    rowOnly: false,
-    columnOnly: true,
-  };
-}
-
-function parseCellReferenceRange(
-  sheetName: string,
-  start: string,
-  end: string | undefined,
-  range: string,
-): ParsedSheetRange {
-  const startCell = parseCellReference(start, range);
-  if (end === undefined) {
-    return {
-      sheetName,
-      startRow: startCell.row,
-      startColumn: startCell.column,
-      hasCellPart: true,
-      hasColon: false,
-      rowOnly: false,
-      columnOnly: false,
-    };
-  }
-  if (/^\$?[A-Za-z]{1,3}\$?$/.test(end)) {
-    const endColumn = parseColumnReference(end, range);
-    if (endColumn < startCell.column) {
-      invalidRange(range);
-    }
-    return {
-      sheetName,
-      startRow: startCell.row,
-      startColumn: startCell.column,
-      endColumn,
-      hasCellPart: true,
-      hasColon: true,
-      rowOnly: false,
-      columnOnly: false,
-    };
-  }
-  if (/^\$?\d+$/.test(end)) {
-    const endRow = parseRowReference(end, range);
-    if (endRow < startCell.row) {
-      invalidRange(range);
-    }
-    return {
-      sheetName,
-      startRow: startCell.row,
-      startColumn: startCell.column,
-      endRow,
-      hasCellPart: true,
-      hasColon: true,
-      rowOnly: false,
-      columnOnly: false,
-    };
-  }
-  const endCell = parseCellReference(end, range);
-  if (endCell.row < startCell.row || endCell.column < startCell.column) {
-    invalidRange(range);
-  }
-  return {
-    sheetName,
-    startRow: startCell.row,
-    startColumn: startCell.column,
-    endRow: endCell.row,
-    endColumn: endCell.column,
-    hasCellPart: true,
-    hasColon: true,
-    rowOnly: false,
-    columnOnly: false,
-  };
-}
-
-function parseSheetRange(range: string): ParsedSheetRange {
-  const { sheetName, cellPart } = splitSheetRange(range);
-  if (sheetName === '') {
-    invalidRange(range);
-  }
-  if (cellPart === '') {
-    return {
-      sheetName,
-      startRow: 0,
-      startColumn: 0,
-      hasCellPart: false,
-      hasColon: false,
-      rowOnly: false,
-      columnOnly: false,
-    };
-  }
-  const parts = cellPart.split(':');
-  if (parts.length > 2 || parts.includes('')) {
-    invalidRange(range);
-  }
-  const start = parts[0] as string;
-  const end = parts[1];
-  if (/^\$?\d+$/.test(start)) {
-    return parseRowReferenceRange(sheetName, start, end, range);
-  }
-  if (/^\$?[A-Za-z]{1,3}\$?$/.test(start)) {
-    return parseColumnReferenceRange(sheetName, start, end, range);
-  }
-  return parseCellReferenceRange(sheetName, start, end, range);
 }
 
 function trimSheetValues(
   values: readonly (readonly SheetCellValue[])[],
 ): SheetCellValue[][] {
   const trimmedRows = values.map((row) => {
-    let end = row.length;
-    while (end > 0 && row[end - 1] === '') {
-      end -= 1;
+    const rowCopy = [...row];
+    while (rowCopy.length > 0 && rowCopy[rowCopy.length - 1] === '') {
+      rowCopy.pop();
     }
-    return row.slice(0, end);
+    return rowCopy;
   });
-  let lastRow = trimmedRows.length;
   while (
-    lastRow > 0 &&
-    (trimmedRows[lastRow - 1] as readonly SheetCellValue[]).every(
+    trimmedRows.length > 0 &&
+    (trimmedRows[trimmedRows.length - 1] as SheetCellValue[]).every(
       (cell) => cell === '',
     )
   ) {
-    lastRow -= 1;
+    trimmedRows.pop();
   }
-  return trimmedRows.slice(0, lastRow);
-}
-
-function isInputCell(value: SheetInputCell): value is SheetCellValue {
-  if (typeof value === 'string' || typeof value === 'boolean') {
-    return true;
-  }
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-function assertInputCells(values: SheetInputValues): void {
-  for (const row of values) {
-    for (const cell of row) {
-      if (cell === null || cell === undefined) {
-        continue;
-      }
-      if (!isInputCell(cell)) {
-        throw new SheetsTransportError(
-          'Google Sheets values must be strings, finite numbers, booleans, null, or omitted.',
-          400,
-        );
-      }
-    }
-  }
-}
-
-function transpose(values: SheetInputValues): SheetInputCell[][] {
-  let width = 0;
-  for (const row of values) {
-    width = Math.max(width, row.length);
-  }
-  const transposed: SheetInputCell[][] = [];
-  for (let column = 0; column < width; column += 1) {
-    const row: SheetInputCell[] = [];
-    for (const sourceRow of values) {
-      row.push(sourceRow[column]);
-    }
-    transposed.push(row);
-  }
-  return transposed;
+  return trimmedRows;
 }
 
 function sheetDimensions(rows: readonly (readonly SheetCellValue[])[]): {
@@ -412,18 +121,49 @@ function sheetDimensions(rows: readonly (readonly SheetCellValue[])[]): {
   return { rows: rows.length, columns };
 }
 
+function isInputCell(value: SheetInputCell): value is SheetCellValue {
+  if (typeof value === 'string' || typeof value === 'boolean') {
+    return true;
+  }
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function transpose(values: SheetInputValues): SheetInputCell[][] {
+  const width = Math.max(0, ...values.map((row) => row.length));
+  return Array.from({ length: width }, (_, column) =>
+    values.map((row) => row[column]),
+  );
+}
+
+function parseSheetAndRange(range: string): {
+  readonly sheet: string;
+  readonly headerOnly: boolean;
+} {
+  const separator = range.indexOf('!');
+  if (separator === -1) {
+    if (range === '') {
+      throw new SheetsTransportError(`Invalid Sheets range: ${range}`, 400);
+    }
+    return { sheet: range, headerOnly: false };
+  }
+  const sheet = range.slice(0, separator);
+  const cellRange = range.slice(separator + 1);
+  if (sheet === '' || (cellRange !== '1:1' && !/^A\d+$/.test(cellRange))) {
+    throw new SheetsTransportError(`Invalid Sheets range: ${range}`, 400);
+  }
+  return { sheet, headerOnly: cellRange === '1:1' };
+}
+
 /**
- * Deterministic fake Google Sheets provider used to exercise realistic API
- * request/response shapes without network or credentials. Reads model A1 range
- * bounds, trailing-empty normalization, provider cell types and missing values
- * for empty ranges. Writes are range scoped: omitted/null cells preserve
- * existing values, empty strings clear cells and writes may fail before,
- * during (partial) or after applying data to model ambiguous retries.
+ * Lightweight deterministic fake of the Google Sheets values API. It models
+ * range-scoped writes (null/undefined preserves cells, empty string clears
+ * them), trailing-empty normalization on reads, and queued provider failures.
  */
 export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
   readonly environment?: 'staging' | 'production';
   private readonly spreadsheets = new Map<string, FakeSpreadsheet>();
   private readonly failures: QueuedFailure[] = [];
+  private readonly appendFailures: FakeFailureMode[] = [];
 
   constructor(
     readonly spreadsheetId = 'synthetic-family-quest-sheet',
@@ -449,6 +189,10 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
       applyCount: options.applyCount ?? 1,
       match: options.match,
     });
+  }
+
+  queueAppendValuesFailure(mode: FakeFailureMode): void {
+    this.appendFailures.push(mode);
   }
 
   async getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata> {
@@ -478,70 +222,31 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
   ): Promise<readonly SheetsTransportValueRange[]> {
     const spreadsheet = this.requireSpreadsheet(spreadsheetId);
     return ranges.map((range) => {
-      const parsed = parseSheetRange(range);
-      const sheet = this.requireSheet(spreadsheet, parsed.sheetName);
-      const dimensions = sheetDimensions(sheet.values);
-      let startRow = parsed.startRow;
-      let endRow = parsed.endRow ?? dimensions.rows - 1;
-      let startColumn = parsed.startColumn;
-      let endColumn = parsed.endColumn ?? dimensions.columns - 1;
-      if (
-        parsed.hasCellPart &&
-        !parsed.hasColon &&
-        !parsed.rowOnly &&
-        !parsed.columnOnly
-      ) {
-        endRow = startRow;
-        endColumn = startColumn;
-      }
-      if (parsed.rowOnly) {
-        startColumn = 0;
-        endColumn = dimensions.columns - 1;
-      }
-      if (parsed.columnOnly) {
-        startRow = 0;
-        endRow = dimensions.rows - 1;
-      }
-      if (endRow < startRow || endColumn < startColumn) {
-        return { range, majorDimension: 'ROWS' };
-      }
-      const values: SheetCellValue[][] = [];
-      const lastRow = Math.min(endRow, dimensions.rows - 1);
-      const lastColumn = Math.min(endColumn, dimensions.columns - 1);
-      for (let rowIndex = startRow; rowIndex <= lastRow; rowIndex += 1) {
-        const sourceRow = sheet.values[rowIndex] ?? [];
-        const row: SheetCellValue[] = [];
-        for (
-          let columnIndex = startColumn;
-          columnIndex <= lastColumn;
-          columnIndex += 1
-        ) {
-          row.push(sourceRow[columnIndex] ?? '');
-        }
-        values.push(row);
-      }
-      const trimmed = trimSheetValues(values);
+      const parsed = parseSheetAndRange(range);
+      const sheet = this.requireSheet(spreadsheet, parsed.sheet);
+      const values = parsed.headerOnly
+        ? sheet.values.slice(0, 1)
+        : sheet.values;
+      const trimmed = trimSheetValues(cloneValues(values));
       return trimmed.length === 0
         ? { range, majorDimension: 'ROWS' }
-        : {
-            range,
-            majorDimension: 'ROWS',
-            values: cloneValues(trimmed),
-          };
+        : { range, majorDimension: 'ROWS', values: trimmed };
     });
   }
 
   async batchUpdateValues(
     spreadsheetId: string,
     data: readonly SheetsTransportDataUpdate[],
+    _valueInputOption: 'RAW' | 'USER_ENTERED' = 'RAW',
   ): Promise<void> {
     const spreadsheet = this.requireSpreadsheet(spreadsheetId);
     const failureIndex = this.failures.findIndex(
       (failure) => failure.match?.(data) ?? true,
     );
-    const failure =
-      failureIndex === -1 ? undefined : this.failures.splice(failureIndex, 1);
-    const selectedFailure = failure?.[0];
+    const selectedFailure =
+      failureIndex === -1
+        ? undefined
+        : this.failures.splice(failureIndex, 1)[0];
     if (selectedFailure?.mode === 'before') {
       throw new SheetsTransportError(
         'Synthetic Sheets write failed before apply.',
@@ -552,9 +257,6 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
       selectedFailure?.mode === 'partial'
         ? data.slice(0, selectedFailure.applyCount)
         : data;
-    for (const update of updates) {
-      this.validateRangeUpdate(spreadsheet, update);
-    }
     for (const update of updates) {
       this.applyRangeUpdate(spreadsheet, update);
     }
@@ -569,56 +271,68 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
     }
   }
 
-  async batchUpdateSpreadsheet(
+  async appendValues(
     spreadsheetId: string,
-    requests: readonly BatchUpdateSpreadsheetRequest[],
+    range: string,
+    values: SheetInputValues,
+    _options: SheetsAppendOptions = {},
   ): Promise<void> {
     const spreadsheet = this.requireSpreadsheet(spreadsheetId);
-    for (const request of requests) {
-      if (request.addSheet !== undefined) {
-        const { title, sheetId } = request.addSheet.properties;
-        if (spreadsheet.sheets.has(title)) {
-          throw new SheetsTransportError(`Sheet already exists: ${title}`, 400);
-        }
-        if (
-          sheetId !== undefined &&
-          [...spreadsheet.sheets.values()].some(
-            (sheet) => sheet.sheetId === sheetId,
-          )
-        ) {
-          throw new SheetsTransportError(
-            `Sheet id already exists: ${sheetId}`,
-            400,
-          );
-        }
-        const nextSheetId = Math.max(
-          -1,
-          ...[...spreadsheet.sheets.values()].map((sheet) => sheet.sheetId),
-        );
-        spreadsheet.sheets.set(title, {
-          sheetId: sheetId ?? nextSheetId + 1,
-          values: [],
-        });
-        continue;
-      }
-      if (request.deleteSheet !== undefined) {
-        const entry = [...spreadsheet.sheets.entries()].find(
-          ([, sheet]) => sheet.sheetId === request.deleteSheet?.sheetId,
-        );
-        if (entry === undefined) {
-          throw new SheetsTransportError(
-            `Sheet id not found: ${request.deleteSheet.sheetId}`,
-            400,
-          );
-        }
-        spreadsheet.sheets.delete(entry[0]);
-        continue;
-      }
+    const parsed = parseSheetAndRange(range);
+    if (parsed.headerOnly) {
       throw new SheetsTransportError(
-        'Unsupported synthetic spreadsheet update request.',
+        `Append cannot target header-only range ${range}.`,
         400,
       );
     }
+    const sheet = this.requireSheet(spreadsheet, parsed.sheet);
+    const failure = this.appendFailures.shift();
+    if (failure === 'before') {
+      throw new SheetsTransportError(
+        'Synthetic Sheets append failed before apply.',
+        503,
+      );
+    }
+    const rows = values.map((row) => this.validateAppendRow(row));
+    let appendIndex = sheet.values.length;
+    while (
+      appendIndex > 0 &&
+      (sheet.values[appendIndex - 1] as SheetCellValue[]).every(
+        (cell) => cell === '',
+      )
+    ) {
+      appendIndex -= 1;
+    }
+    rows.forEach((row, rowIndex) => {
+      while (sheet.values.length <= appendIndex + rowIndex) {
+        sheet.values.push([]);
+      }
+      sheet.values[appendIndex + rowIndex] = row;
+    });
+    if (failure === 'after' || failure === 'partial') {
+      throw new SheetsTransportError(
+        'Synthetic Sheets append response was ambiguous.',
+        503,
+      );
+    }
+  }
+
+  private validateAppendRow(row: readonly SheetInputCell[]): SheetCellValue[] {
+    const validated: SheetCellValue[] = [];
+    for (const cell of row) {
+      if (cell === null || cell === undefined) {
+        validated.push('');
+        continue;
+      }
+      if (!isInputCell(cell)) {
+        throw new SheetsTransportError(
+          'Google Sheets values must be strings, finite numbers, booleans, null or omitted.',
+          400,
+        );
+      }
+      validated.push(cell);
+    }
+    return validated;
   }
 
   /** Test helper: copy of raw stored values for a sheet. */
@@ -629,117 +343,111 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
     );
   }
 
-  /** Test helper: overwrite raw values (simulates direct edits or backup). */
+  /** Test helper: overwrite raw values (simulates direct edits). */
   setSheetValues(title: string, values: SheetValues): void {
     const spreadsheet = this.requireSpreadsheet(this.spreadsheetId);
     const existing = spreadsheet.sheets.get(title);
     const sheet =
       existing ??
       (() => {
-        const nextSheetId = Math.max(
-          -1,
-          ...[...spreadsheet.sheets.values()].map((sheet) => sheet.sheetId),
-        );
-        const created = { sheetId: nextSheetId + 1, values: [] };
+        const nextSheetId =
+          Math.max(
+            -1,
+            ...[...spreadsheet.sheets.values()].map((entry) => entry.sheetId),
+          ) + 1;
+        const created: FakeSheet = { sheetId: nextSheetId, values: [] };
         spreadsheet.sheets.set(title, created);
         return created;
       })();
     sheet.values = cloneValues(values);
   }
 
-  /** Test helper: remove a sheet to model missing schema/migration states. */
+  /** Test helper: remove a sheet to model missing schema states. */
   deleteSheet(title: string): void {
     this.requireSpreadsheet(this.spreadsheetId).sheets.delete(title);
   }
 
-  private resolveUpdateBounds(update: SheetsTransportDataUpdate): {
-    readonly parsed: ParsedSheetRange;
-    readonly rows: readonly (readonly SheetInputCell[])[];
-  } {
-    const parsed = parseSheetRange(update.range);
-    assertInputCells(update.values);
-    const rows =
-      update.majorDimension === 'COLUMNS'
-        ? transpose(update.values)
-        : update.values.map((row) => [...row]);
-    return { parsed, rows };
-  }
-
-  private validateRangeUpdate(
-    spreadsheet: FakeSpreadsheet,
+  private resolveWriteRows(
     update: SheetsTransportDataUpdate,
-  ): void {
-    const { parsed, rows } = this.resolveUpdateBounds(update);
-    this.requireSheet(spreadsheet, parsed.sheetName);
-    if (!parsed.hasColon) {
-      return;
+  ): readonly SheetInputCell[][] {
+    if (update.majorDimension === 'COLUMNS') {
+      return transpose(update.values);
     }
-    const maxRows =
-      parsed.endRow === undefined
-        ? undefined
-        : parsed.endRow - parsed.startRow + 1;
-    const maxColumns =
-      parsed.endColumn === undefined
-        ? undefined
-        : parsed.endColumn - parsed.startColumn + 1;
-    if (maxRows !== undefined && rows.length > maxRows) {
-      throw new SheetsTransportError(
-        `Requested write exceeds range rows for ${update.range}.`,
-        400,
-      );
-    }
-    if (
-      maxColumns !== undefined &&
-      rows.some(
-        (row) =>
-          row.length > maxColumns &&
-          row
-            .slice(maxColumns)
-            .some((cell) => cell !== null && cell !== undefined),
-      )
-    ) {
-      throw new SheetsTransportError(
-        `Requested write exceeds range columns for ${update.range}.`,
-        400,
-      );
-    }
+    return update.values.map((row) => [...row]);
   }
 
   private applyRangeUpdate(
     spreadsheet: FakeSpreadsheet,
     update: SheetsTransportDataUpdate,
   ): void {
-    const { parsed, rows } = this.resolveUpdateBounds(update);
-    const sheet = this.requireSheet(spreadsheet, parsed.sheetName);
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-      const sourceRow = rows[rowIndex] as readonly SheetInputCell[];
-      const hasCommands = sourceRow.some(
-        (cell) => cell !== null && cell !== undefined,
+    const parsed = parseSheetAndRange(update.range);
+    if (parsed.headerOnly) {
+      throw new SheetsTransportError(
+        `Requested write targets header-only range ${update.range}.`,
+        400,
       );
-      if (!hasCommands) {
-        continue;
-      }
-      const targetRowIndex = parsed.startRow + rowIndex;
-      while (sheet.values.length <= targetRowIndex) {
-        sheet.values.push([]);
-      }
-      const targetRow = sheet.values[targetRowIndex] as SheetCellValue[];
-      const requiredLength = parsed.startColumn + sourceRow.length;
-      while (targetRow.length < requiredLength) {
-        targetRow.push('');
-      }
-      for (
-        let columnIndex = 0;
-        columnIndex < sourceRow.length;
-        columnIndex += 1
-      ) {
-        const value = sourceRow[columnIndex];
-        if (value === null || value === undefined) {
-          continue;
-        }
-        targetRow[parsed.startColumn + columnIndex] = value;
+    }
+    const sheet = this.requireSheet(spreadsheet, parsed.sheet);
+    const rows = this.resolveWriteRows(update);
+    if (!update.range.includes('!')) {
+      this.replaceSheetValues(sheet, rows);
+      return;
+    }
+    const cellRef = update.range.slice(update.range.indexOf('!') + 1);
+    const startRow = Number.parseInt(cellRef.slice(1), 10) - 1;
+    this.writeRowsAt(sheet, startRow, rows);
+  }
+
+  private replaceSheetValues(
+    sheet: FakeSheet,
+    rows: readonly (readonly SheetInputCell[])[],
+  ): void {
+    for (const row of rows) {
+      if (!row.every((cell) => cell === null || cell === undefined)) {
+        throw new SheetsTransportError(
+          'Full-sheet synthetic writes require populated cells.',
+          400,
+        );
       }
     }
+    sheet.values = rows.map(() => []);
+  }
+
+  private writeRowsAt(
+    sheet: FakeSheet,
+    startRow: number,
+    rows: readonly (readonly SheetInputCell[])[],
+  ): void {
+    rows.forEach((sourceRow, rowIndex) => {
+      sourceRow.forEach((value, columnIndex) => {
+        if (value === null || value === undefined) {
+          return;
+        }
+        if (!isInputCell(value)) {
+          throw new SheetsTransportError(
+            'Google Sheets values must be strings, finite numbers, booleans, null or omitted.',
+            400,
+          );
+        }
+        this.setCell(sheet, startRow + rowIndex, columnIndex, value);
+      });
+    });
+  }
+
+  private setCell(
+    sheet: FakeSheet,
+    rowIndex: number,
+    columnIndex: number,
+    value: SheetCellValue,
+  ): void {
+    while (sheet.values.length <= rowIndex) {
+      sheet.values.push([]);
+    }
+    const targetRow = sheet.values[rowIndex] as SheetCellValue[];
+    while (targetRow.length <= columnIndex) {
+      targetRow.push('');
+    }
+    targetRow[columnIndex] = value;
   }
 
   private requireSpreadsheet(spreadsheetId: string): FakeSpreadsheet {

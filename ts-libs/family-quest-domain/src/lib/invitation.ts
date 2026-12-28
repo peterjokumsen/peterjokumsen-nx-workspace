@@ -1,28 +1,34 @@
 import {
   AuthenticationError,
   AuthorizationError,
+  DomainValidationError,
+} from './errors';
+import type { VerifiedIdentity } from './identity';
+import { IDENTITY_PROVIDERS, MEMBER_ROLES, type Invitation } from './models';
+import {
   assertEnum,
   assertSha256Hex,
   assertText,
   parseIsoDateTime,
-  type CreateInvitationInput,
-  type Invitation,
-  type MemberRole,
-  type VerifiedIdentity,
-} from '@peterjokumsen/family-quest/domain';
+} from './validation';
 
 export interface ValidatedCreateInvitationInput {
   readonly recipientLabel: string;
   readonly recipientIdentityProvider: 'github' | 'microsoft-entra';
   readonly recipientIdentitySubject: string;
-  readonly role: MemberRole;
+  readonly role: 'member' | 'admin';
   readonly tokenHash: string;
   readonly expiresAt: ReturnType<typeof parseIsoDateTime>;
 }
 
-export function validateCreateInvitationInput(
-  input: CreateInvitationInput,
-): ValidatedCreateInvitationInput {
+export function validateCreateInvitationInput(input: {
+  readonly recipientLabel: string;
+  readonly recipientIdentityProvider: 'github' | 'microsoft-entra';
+  readonly recipientIdentitySubject: string;
+  readonly role: 'member' | 'admin';
+  readonly tokenHash: string;
+  readonly expiresAt: string;
+}): ValidatedCreateInvitationInput {
   return {
     recipientLabel: assertText(
       input.recipientLabel,
@@ -32,7 +38,7 @@ export function validateCreateInvitationInput(
     ),
     recipientIdentityProvider: assertEnum(
       input.recipientIdentityProvider,
-      ['github', 'microsoft-entra'] as const,
+      IDENTITY_PROVIDERS,
       'invitation.recipientIdentityProvider',
     ),
     recipientIdentitySubject: assertText(
@@ -41,27 +47,36 @@ export function validateCreateInvitationInput(
       1,
       160,
     ),
-    role: assertEnum(
-      input.role,
-      ['member', 'admin'] as const,
-      'invitation.role',
-    ),
+    role: assertEnum(input.role, MEMBER_ROLES, 'invitation.role'),
     tokenHash: assertSha256Hex(input.tokenHash, 'invitation.tokenHash'),
     expiresAt: parseIsoDateTime(input.expiresAt, 'invitation.expiresAt'),
   };
 }
 
 export function assertClaimableInvitation(
-  invitation: Invitation,
+  invitation: Invitation | undefined,
   identity: VerifiedIdentity,
   tokenHash: string,
   acceptedAt: string,
 ): void {
+  if (invitation === undefined) {
+    throw new DomainValidationError('Invitation was not found.', {
+      field: 'invitation.id',
+    });
+  }
   if (invitation.status === 'revoked') {
     throw new AuthorizationError('Invitation has been revoked.');
   }
   if (invitation.status === 'accepted') {
     throw new AuthorizationError('Invitation has already been accepted.');
+  }
+  if (
+    invitation.recipientIdentityProvider === undefined ||
+    invitation.recipientIdentitySubject === undefined
+  ) {
+    throw new AuthorizationError(
+      'Invitation has no verified recipient identity binding.',
+    );
   }
   if (
     invitation.recipientIdentityProvider !== identity.provider ||

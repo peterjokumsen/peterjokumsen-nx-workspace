@@ -5,12 +5,12 @@ import {
   SYNTHETIC_FAMILY_QUESTS,
   SYNTHETIC_INVITATIONS,
   SYNTHETIC_MEMBERS,
+  SYNTHETIC_PREVIEW_ACTOR,
   SYNTHETIC_PROGRESS_EVENTS,
   SYNTHETIC_QUEST_REVISIONS,
 } from './fixtures';
-import { parseMemberId, parseProgressEventId } from './ids';
-import type { Quest } from './models';
-import { applyQuestTransition } from './transitions';
+import { parseQuestId, parseRevisionId } from './ids';
+import { validateRequestSubmission } from './request-validation';
 import {
   assertEnum,
   assertNonNegativeInteger,
@@ -18,1006 +18,412 @@ import {
   assertPositiveInteger,
   assertRecord,
   assertSha256Hex,
+  assertStableIdText,
   assertText,
   assertValidAssetMetadata,
   assertValidCharacter,
-  assertValidEditorialRequest,
+  assertValidFamilyQuestRequest,
   assertValidInvitation,
   assertValidMember,
   assertValidProgressEvent,
   assertValidQuest,
-  assertValidQuestAction,
-  assertValidQuestRevision,
-  assertValidQuestTransitionRequest,
+  assertValidRevisionRecord,
   parseIsoDate,
   parseIsoDateTime,
   validateIdentity,
 } from './validation';
 
-const T4 = parseIsoDateTime('2026-01-05T00:00:00.000Z', 'test');
-const T5 = parseIsoDateTime('2026-01-06T00:00:00.000Z', 'test');
-const T6 = parseIsoDateTime('2026-01-07T00:00:00.000Z', 'test');
-const sageId = parseMemberId('member-sage');
-const robinId = parseMemberId('member-robin');
-
-const openQuest = SYNTHETIC_FAMILY_QUESTS[0];
-const inProgressQuest = SYNTHETIC_FAMILY_QUESTS[1];
-const completedQuest = SYNTHETIC_FAMILY_QUESTS[2];
-const completion = completedQuest.completion;
-if (completion === null) {
-  throw new Error('Synthetic completed fixture is missing completion.');
-}
-const disputedQuest = applyQuestTransition(completedQuest, 1, {
-  type: 'dispute',
-  actorMemberId: sageId,
-  occurredAt: T4,
-  reason: 'Needs review',
-});
-const upheldQuest = applyQuestTransition(disputedQuest, 2, {
-  type: 'resolve-dispute',
-  actorMemberId: robinId,
-  occurredAt: T5,
-  reason: 'Completion upheld',
-  outcome: 'upheld-completion',
-});
-const reopenedQuest = applyQuestTransition(disputedQuest, 2, {
-  type: 'resolve-dispute',
-  actorMemberId: robinId,
-  occurredAt: T5,
-  reason: 'Reopen for more context',
-  outcome: 'reopened',
-});
-const reopenedInProgress = applyQuestTransition(reopenedQuest, 3, {
-  type: 'start',
-  actorMemberId: robinId,
-  occurredAt: T6,
-});
-
-function expectInvalid(fn: () => unknown): void {
-  expect(fn).toThrow(DomainValidationError);
-}
-
 describe('validation primitives', () => {
-  it('validates objects, enums, text, integers, digests and timestamps', () => {
-    expect(assertRecord({ value: 1 }, 'x')).toEqual({ value: 1 });
-    expect(assertEnum('admin', ['member', 'admin'], 'role')).toBe('admin');
-    expect(assertText('hello', 'field', 1, 10)).toBe('hello');
+  it('validates objects, enums, text, integers, digests, dates and identities', () => {
+    expect(assertRecord({ a: 1 }, 'value')).toEqual({ a: 1 });
+    expect(assertEnum('admin', ['admin', 'member'] as const, 'role')).toBe(
+      'admin',
+    );
+    expect(assertText(' Robin ', 'name', 1, 80)).toBe(' Robin ');
     expect(assertOptionalText(undefined, 'note', 10)).toBeUndefined();
-    expect(assertOptionalText('note', 'note', 10)).toBe('note');
     expect(assertPositiveInteger(2, 'revision')).toBe(2);
+    expect(assertNonNegativeInteger(0, 'sortOrder')).toBe(0);
+    expect(assertStableIdText('quest-one', 'id')).toBe('quest-one');
     expect(assertSha256Hex('a'.repeat(64), 'hash')).toBe('a'.repeat(64));
-    expect(parseIsoDateTime('2026-01-01T00:00:00.000Z', 'time')).toBe(
-      '2026-01-01T00:00:00.000Z',
+    expect(parseIsoDate('2026-01-10')).toBe('2026-01-10');
+    expect(parseIsoDateTime('2026-01-10T00:00:00.000Z')).toBe(
+      '2026-01-10T00:00:00.000Z',
     );
-    expect(parseIsoDateTime('2026-01-01T00:00:00.000Z')).toBe(
-      '2026-01-01T00:00:00.000Z',
-    );
+    expect(
+      validateIdentity({ provider: 'github', subject: 'synthetic-robin' }),
+    ).toEqual({ provider: 'github', subject: 'synthetic-robin' });
   });
 
-  it('rejects invalid primitive values', () => {
-    expectInvalid(() => assertRecord(null, 'x'));
-    expectInvalid(() => assertRecord('nope', 'x'));
-    expectInvalid(() => assertEnum(1, ['a'], 'x'));
-    expectInvalid(() => assertEnum('b', ['a'], 'x'));
-    expectInvalid(() => assertText(1, 'x', 1, 5));
-    expectInvalid(() => assertText('   ', 'x', 1, 5));
-    expectInvalid(() => assertText('abcdef', 'x', 1, 5));
-    expectInvalid(() => assertOptionalText(1, 'x', 5));
-    expectInvalid(() => assertPositiveInteger('1', 'x'));
-    expectInvalid(() => assertPositiveInteger(1.5, 'x'));
-    expectInvalid(() => assertPositiveInteger(0, 'x'));
-    expectInvalid(() => assertSha256Hex(1, 'x'));
-    expectInvalid(() => assertSha256Hex('abc', 'x'));
-    expectInvalid(() => parseIsoDateTime(1, 'x'));
-    expectInvalid(() => parseIsoDateTime('2026-01-01T00:00:00Z', 'x'));
-    expectInvalid(() => parseIsoDateTime('2026-13-01T00:00:00.000Z', 'x'));
-    expectInvalid(() => parseIsoDateTime('2026-02-30T00:00:00.000Z', 'x'));
+  it('rejects malformed primitive values', () => {
+    expect(() => assertRecord([], 'value')).toThrow(DomainValidationError);
+    expect(() =>
+      assertEnum('owner', ['admin', 'member'] as const, 'role'),
+    ).toThrow(DomainValidationError);
+    expect(() => assertText(' ', 'name', 1, 10)).toThrow(DomainValidationError);
+    expect(() => assertPositiveInteger(0, 'revision')).toThrow(
+      DomainValidationError,
+    );
+    expect(() => assertNonNegativeInteger(-1, 'sortOrder')).toThrow(
+      DomainValidationError,
+    );
+    expect(() => assertStableIdText('Bad ID', 'id')).toThrow(
+      DomainValidationError,
+    );
+    expect(() => assertSha256Hex('bad', 'hash')).toThrow(DomainValidationError);
+    expect(() => parseIsoDate('2026-02-30')).toThrow(DomainValidationError);
+    expect(() => parseIsoDateTime('2026-01-10')).toThrow(DomainValidationError);
+    expect(() =>
+      validateIdentity({ provider: 'google', subject: 'x' }),
+    ).toThrow(DomainValidationError);
   });
 });
 
-describe('model validation', () => {
-  it('accepts all valid synthetic and transitioned models', () => {
-    expect(assertValidMember(SYNTHETIC_MEMBERS[0])).toEqual(
-      SYNTHETIC_MEMBERS[0],
-    );
-    expect(assertValidCharacter(SYNTHETIC_CHARACTERS[0])).toEqual(
-      SYNTHETIC_CHARACTERS[0],
-    );
-    for (const quest of [
-      openQuest,
-      inProgressQuest,
-      completedQuest,
-      disputedQuest,
-      upheldQuest,
-      reopenedQuest,
-      reopenedInProgress,
-    ]) {
-      expect(assertValidQuest(quest)).toBeTruthy();
-    }
-    const completionWithoutNote: Quest = {
-      ...completedQuest,
-      completion: {
-        completedByMemberId: sageId,
-        completedAt: completion.completedAt,
-      },
-      completionHistory: [
-        {
-          completedByMemberId: sageId,
-          completedAt: completion.completedAt,
-        },
-      ],
-    };
-    expect(assertValidQuest(completionWithoutNote).completion).toEqual({
-      completedByMemberId: sageId,
-      completedAt: completion.completedAt,
-    });
-    for (const event of SYNTHETIC_PROGRESS_EVENTS) {
-      expect(assertValidProgressEvent(event)).toEqual(event);
-    }
-    for (const invitation of [
-      SYNTHETIC_INVITATIONS[0],
-      {
-        ...SYNTHETIC_INVITATIONS[0],
-        status: 'accepted',
-        acceptedByMemberId: parseMemberId('member-rowan'),
-      },
-      {
-        ...SYNTHETIC_INVITATIONS[0],
-        status: 'revoked',
-        revokedAt: T4,
-      },
-    ]) {
-      expect(assertValidInvitation(invitation)).toBeTruthy();
-    }
-    expect(assertValidAssetMetadata(SYNTHETIC_ASSETS[0])).toEqual(
-      SYNTHETIC_ASSETS[0],
-    );
+describe('canonical model validation', () => {
+  it('accepts synthetic models and optional historical omissions', () => {
+    expect(SYNTHETIC_MEMBERS.map(assertValidMember)).toHaveLength(4);
+    expect(SYNTHETIC_CHARACTERS.map(assertValidCharacter)).toHaveLength(3);
+    expect(SYNTHETIC_FAMILY_QUESTS.map(assertValidQuest)).toHaveLength(3);
     expect(
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], questId: null })
-        .questId,
-    ).toBeNull();
-    for (const revision of SYNTHETIC_QUEST_REVISIONS) {
-      expect(assertValidQuestRevision(revision)).toEqual(revision);
-    }
-    expect(assertValidQuestRevision(SYNTHETIC_QUEST_REVISIONS[0])).toEqual(
-      SYNTHETIC_QUEST_REVISIONS[0],
-    );
-    expect(assertValidQuestTransitionRequest({ type: 'start' })).toEqual({
-      type: 'start',
-    });
-    expect(assertValidQuestTransitionRequest({ type: 'complete' })).toEqual({
-      type: 'complete',
-    });
+      SYNTHETIC_PROGRESS_EVENTS.map(assertValidProgressEvent),
+    ).toHaveLength(2);
+    expect(SYNTHETIC_INVITATIONS.map(assertValidInvitation)).toHaveLength(1);
     expect(
-      assertValidQuestTransitionRequest({ type: 'complete', note: 'done' }),
-    ).toEqual({ type: 'complete', note: 'done' });
+      SYNTHETIC_QUEST_REVISIONS.map(assertValidRevisionRecord),
+    ).toHaveLength(4);
+    expect(SYNTHETIC_ASSETS.map(assertValidAssetMetadata)).toHaveLength(1);
+
     expect(
-      assertValidQuestTransitionRequest({
-        type: 'dispute',
-        reason: 'missing context',
-      }),
-    ).toEqual({ type: 'dispute', reason: 'missing context' });
-    expect(
-      assertValidQuestTransitionRequest({
-        type: 'resolve-dispute',
-        reason: 'resolved',
-        outcome: 'reopened',
+      assertValidMember({
+        id: 'member-historical',
+        displayName: 'Historical',
+        role: 'member',
+        status: 'active',
       }),
     ).toEqual({
-      type: 'resolve-dispute',
-      reason: 'resolved',
-      outcome: 'reopened',
+      id: 'member-historical',
+      displayName: 'Historical',
+      role: 'member',
+      status: 'active',
     });
     expect(
-      assertValidQuestAction({
-        type: 'start',
-        actorMemberId: robinId,
-        occurredAt: T4,
+      assertValidCharacter({
+        id: 'character-pet',
+        memberId: null,
+        name: 'Pet',
       }),
-    ).toEqual({
-      type: 'start',
-      actorMemberId: robinId,
-      occurredAt: T4,
-    });
+    ).toMatchObject({ id: 'character-pet', memberId: null, name: 'Pet' });
     expect(
-      assertValidQuestAction({
-        type: 'complete',
-        actorMemberId: robinId,
-        occurredAt: T4,
+      assertValidProgressEvent({
+        id: 'progress-old',
+        questId: 'quest-old',
+        type: 'started',
       }),
-    ).toEqual({
-      type: 'complete',
-      actorMemberId: robinId,
-      occurredAt: T4,
-    });
+    ).toMatchObject({ id: 'progress-old', type: 'started' });
     expect(
-      assertValidQuestAction({
-        type: 'complete',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        note: 'done',
+      assertValidInvitation({
+        id: 'invitation-old',
+        role: 'member',
+        tokenHash: 'a'.repeat(64),
+        expiresAt: '2030-01-01T00:00:00.000Z',
+        status: 'pending',
       }),
-    ).toMatchObject({ note: 'done' });
+    ).toMatchObject({ id: 'invitation-old', status: 'pending' });
     expect(
-      assertValidQuestAction({
-        type: 'dispute',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        reason: 'review',
+      assertValidRevisionRecord({
+        id: 'revision-old',
+        entityType: 'quest',
+        entityId: 'quest-old',
+        operation: 'legacy-import',
+        newVersion: 1,
+        snapshot: null,
       }),
-    ).toMatchObject({ reason: 'review' });
+    ).toMatchObject({ id: 'revision-old', snapshot: null });
     expect(
-      assertValidQuestAction({
-        type: 'resolve-dispute',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        reason: 'resolve',
-        outcome: 'upheld-completion',
+      assertValidAssetMetadata({
+        id: 'asset-old',
+        purpose: 'cover',
+        style: 'rpg',
+        theme: 'any',
+        version: 1,
+        sortOrder: 0,
+        enabled: false,
       }),
-    ).toMatchObject({ outcome: 'upheld-completion' });
+    ).toMatchObject({ enabled: false });
+    expect(
+      assertValidFamilyQuestRequest({
+        id: 'request-12345678',
+        type: 'quest.start',
+        payload: {},
+        requesterId: 'member-robin',
+        requestedAt: '2026-01-10T00:00:00.000Z',
+        status: 'pending',
+        idempotencyKey: 'key-1',
+      }),
+    ).toMatchObject({ status: 'pending', resultReferences: null });
   });
 
-  it('rejects malformed member, character and progress event records', () => {
-    expectInvalid(() => assertValidMember(null));
-    expectInvalid(() =>
-      assertValidMember({ ...SYNTHETIC_MEMBERS[0], id: 'Bad' }),
-    );
-    expectInvalid(() =>
-      assertValidMember({ ...SYNTHETIC_MEMBERS[0], displayName: ' ' }),
-    );
-    expectInvalid(() =>
+  it('rejects malformed model fields', () => {
+    expect(() =>
       assertValidMember({
         ...SYNTHETIC_MEMBERS[0],
-        displayName: 'x'.repeat(81),
+        identitySubject: undefined,
       }),
-    );
-    expectInvalid(() =>
-      assertValidMember({ ...SYNTHETIC_MEMBERS[0], role: 'owner' }),
-    );
-    expectInvalid(() =>
-      assertValidMember({ ...SYNTHETIC_MEMBERS[0], status: 'disabled' }),
-    );
-    expectInvalid(() =>
-      assertValidMember({ ...SYNTHETIC_MEMBERS[0], createdAt: 'bad' }),
-    );
-
-    expectInvalid(() => assertValidCharacter(null));
-    expectInvalid(() =>
-      assertValidCharacter({ ...SYNTHETIC_CHARACTERS[0], id: 'Bad' }),
-    );
-    expectInvalid(() =>
-      assertValidCharacter({ ...SYNTHETIC_CHARACTERS[0], memberId: 'Bad' }),
-    );
-    expectInvalid(() =>
+    ).toThrow(DomainValidationError);
+    expect(() =>
       assertValidCharacter({ ...SYNTHETIC_CHARACTERS[0], name: '' }),
-    );
-    expectInvalid(() =>
-      assertValidCharacter({ ...SYNTHETIC_CHARACTERS[0], title: '' }),
-    );
-
-    expectInvalid(() => assertValidProgressEvent(null));
-    expectInvalid(() =>
-      assertValidProgressEvent({ ...SYNTHETIC_PROGRESS_EVENTS[0], id: 'Bad' }),
-    );
-    expectInvalid(() =>
+    ).toThrow(DomainValidationError);
+    expect(() =>
+      assertValidQuest({ ...SYNTHETIC_FAMILY_QUESTS[0], status: 'Open' }),
+    ).toThrow(DomainValidationError);
+    expect(() =>
       assertValidProgressEvent({
         ...SYNTHETIC_PROGRESS_EVENTS[0],
-        questId: 'Bad',
+        type: 'unknown',
       }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({
-        ...SYNTHETIC_PROGRESS_EVENTS[0],
-        revision: 0,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({
-        ...SYNTHETIC_PROGRESS_EVENTS[0],
-        type: 'paused',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({
-        ...SYNTHETIC_PROGRESS_EVENTS[0],
-        actorMemberId: 'Bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({
-        ...SYNTHETIC_PROGRESS_EVENTS[0],
-        occurredAt: 'bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({ ...SYNTHETIC_PROGRESS_EVENTS[0], note: ' ' }),
-    );
-  });
-
-  it('rejects malformed quest fields and state invariants', () => {
-    expectInvalid(() => assertValidQuest(null));
-    expectInvalid(() =>
-      assertValidQuest({ ...openQuest, id: 'Bad', status: 'open' }),
-    );
-    expectInvalid(() => assertValidQuest({ ...openQuest, title: '' }));
-    expectInvalid(() => assertValidQuest({ ...openQuest, description: '' }));
-    expectInvalid(() =>
-      assertValidQuest({ ...openQuest, status: 'cancelled' }),
-    );
-    expectInvalid(() => assertValidQuest({ ...openQuest, revision: 0 }));
-    expectInvalid(() => assertValidQuest({ ...openQuest, createdAt: 'bad' }));
-    expectInvalid(() => assertValidQuest({ ...openQuest, updatedAt: 'bad' }));
-    expectInvalid(() =>
-      assertValidQuest({ ...openQuest, createdByMemberId: 'Bad' }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({ ...openQuest, completion: { bad: true } }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completionHistory: 'not-an-array',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completionHistory: [{ bad: true }],
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({ ...openQuest, dispute: { bad: true } }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        disputeResolution: { bad: true },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completion: {
-          ...completion,
-          completedByMemberId: 'Bad',
-        },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completion: { ...completion, completedAt: 'bad' },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completion: { ...completion, note: ' ' },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        dispute: {
-          ...disputedQuest.dispute,
-          disputedByMemberId: 'Bad',
-        },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        dispute: { ...disputedQuest.dispute, disputedAt: 'bad' },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        dispute: { ...disputedQuest.dispute, reason: ' ' },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        dispute: {
-          ...disputedQuest.dispute,
-          originalCompletion: { bad: true },
-        },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...upheldQuest,
-        disputeResolution: {
-          ...upheldQuest.disputeResolution,
-          resolvedByMemberId: 'Bad',
-        },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...upheldQuest,
-        disputeResolution: {
-          ...upheldQuest.disputeResolution,
-          resolvedAt: 'bad',
-        },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...upheldQuest,
-        disputeResolution: { ...upheldQuest.disputeResolution, reason: ' ' },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...upheldQuest,
-        disputeResolution: {
-          ...upheldQuest.disputeResolution,
-          outcome: 'maybe',
-        },
-      }),
-    );
-
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completion,
-        completionHistory: [completion],
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        dispute: disputedQuest.dispute,
-        disputeResolution: null,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        dispute: null,
-        disputeResolution: reopenedQuest.disputeResolution,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...openQuest,
-        completion: null,
-        status: 'completed',
-        dispute: null,
-        disputeResolution: null,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...completedQuest,
-        dispute: null,
-        disputeResolution: reopenedQuest.disputeResolution,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...completedQuest,
-        dispute: disputedQuest.dispute,
-        disputeResolution: null,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        completion: null,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        dispute: null,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({
-        ...disputedQuest,
-        disputeResolution: reopenedQuest.disputeResolution,
-      }),
-    );
-  });
-
-  it('rejects malformed invitations, assets, revisions and transition commands', () => {
-    expectInvalid(() => assertValidInvitation(null));
-    expectInvalid(() =>
-      assertValidInvitation({ ...SYNTHETIC_INVITATIONS[0], id: 'Bad' }),
-    );
-    expectInvalid(() =>
+    ).toThrow(DomainValidationError);
+    expect(() =>
       assertValidInvitation({
         ...SYNTHETIC_INVITATIONS[0],
-        recipientLabel: '',
+        expiresAt: 'not-a-time',
       }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        recipientIdentityProvider: 'other',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        recipientIdentitySubject: '',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({ ...SYNTHETIC_INVITATIONS[0], role: 'owner' }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        tokenHash: 'short',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        issuedByMemberId: 'Bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        issuedAt: 'bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        expiresAt: 'bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        expiresAt: SYNTHETIC_INVITATIONS[0].issuedAt,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        status: 'cancelled',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        acceptedByMemberId: 'Bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidInvitation({
-        ...SYNTHETIC_INVITATIONS[0],
-        revokedAt: 'bad',
-      }),
-    );
-
-    expectInvalid(() => assertValidAssetMetadata(null));
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], kind: 'video' }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({
-        ...SYNTHETIC_ASSETS[0],
-        visibility: 'public',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], id: 'Bad' }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], questId: 'Bad' }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({
-        ...SYNTHETIC_ASSETS[0],
-        ownerMemberId: 'Bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], mediaType: '' }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], byteSize: 0 }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({
-        ...SYNTHETIC_ASSETS[0],
-        checksumSha256: 'abc',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({
-        ...SYNTHETIC_ASSETS[0],
-        storageProvider: 'dropbox',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], storageKey: '' }),
-    );
-    expectInvalid(() =>
-      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], createdAt: 'bad' }),
-    );
-
-    expectInvalid(() => assertValidQuestRevision(null));
-    expectInvalid(() =>
-      assertValidQuestRevision({
+    ).toThrow(DomainValidationError);
+    expect(() =>
+      assertValidRevisionRecord({
         ...SYNTHETIC_QUEST_REVISIONS[0],
-        schemaVersion: 3,
+        snapshot: [],
       }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        id: 'Bad',
+    ).toThrow(DomainValidationError);
+    expect(() =>
+      assertValidAssetMetadata({ ...SYNTHETIC_ASSETS[0], enabled: 'yes' }),
+    ).toThrow(DomainValidationError);
+    expect(() =>
+      assertValidFamilyQuestRequest({
+        id: 'request-12345678',
+        type: 'quest.start',
+        payload: [],
+        requesterId: 'member-robin',
+        requestedAt: '2026-01-10T00:00:00.000Z',
+        status: 'pending',
+        idempotencyKey: 'key-1',
       }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        questId: 'Bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        revision: 0,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        action: 'paused',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        actorMemberId: 'Bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        recordedAt: 'bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        snapshot: { ...openQuest, title: '' },
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        snapshot: SYNTHETIC_FAMILY_QUESTS[1],
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...SYNTHETIC_QUEST_REVISIONS[0],
-        revision: 2,
-        snapshot: { ...openQuest, revision: 1 },
-      }),
-    );
-
-    expectInvalid(() => assertValidQuestTransitionRequest(null));
-    expectInvalid(() => assertValidQuestTransitionRequest({ type: 'cancel' }));
-    expectInvalid(() =>
-      assertValidQuestTransitionRequest({ type: 'complete', note: ' ' }),
-    );
-    expectInvalid(() =>
-      assertValidQuestTransitionRequest({ type: 'dispute', reason: '' }),
-    );
-    expectInvalid(() =>
-      assertValidQuestTransitionRequest({
-        type: 'resolve-dispute',
-        reason: ' ',
-        outcome: 'reopened',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestTransitionRequest({
-        type: 'resolve-dispute',
-        reason: 'resolved',
-        outcome: 'unknown',
-      }),
-    );
-
-    expectInvalid(() => assertValidQuestAction(null));
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'cancel',
-        actorMemberId: robinId,
-        occurredAt: T4,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'start',
-        actorMemberId: 'Bad',
-        occurredAt: T4,
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'start',
-        actorMemberId: robinId,
-        occurredAt: 'bad',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'complete',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        note: ' ',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'dispute',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        reason: ' ',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'resolve-dispute',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        reason: ' ',
-        outcome: 'reopened',
-      }),
-    );
-    expectInvalid(() =>
-      assertValidQuestAction({
-        type: 'resolve-dispute',
-        actorMemberId: robinId,
-        occurredAt: T4,
-        reason: 'resolved',
-        outcome: 'invalid',
-      }),
-    );
-  });
-
-  it('validates verified identity provider and subject', () => {
-    expect(
-      validateIdentity({ provider: 'github', subject: 'synthetic-user' }),
-    ).toEqual({ provider: 'github', subject: 'synthetic-user' });
-    expect(
-      validateIdentity({
-        provider: 'microsoft-entra',
-        subject: 'synthetic-entra-user',
-      }),
-    ).toEqual({
-      provider: 'microsoft-entra',
-      subject: 'synthetic-entra-user',
-    });
-    expectInvalid(() => validateIdentity(null));
-    expectInvalid(() =>
-      validateIdentity({ provider: 'google', subject: 'synthetic-user' }),
-    );
-    expectInvalid(() => validateIdentity({ provider: 'github', subject: ' ' }));
-    expectInvalid(() =>
-      validateIdentity({ provider: 'github', subject: 'a'.repeat(161) }),
-    );
+    ).toThrow(DomainValidationError);
   });
 });
 
-describe('v2 schema validation primitives and extended contracts', () => {
-  it('validates non-negative integers and date-only values', () => {
-    expect(assertNonNegativeInteger(0, 'count')).toBe(0);
-    expect(assertNonNegativeInteger(4, 'count')).toBe(4);
-    expectInvalid(() => assertNonNegativeInteger('1', 'count'));
-    expectInvalid(() => assertNonNegativeInteger(-1, 'count'));
-    expectInvalid(() => assertNonNegativeInteger(1.5, 'count'));
-    expect(parseIsoDate('2026-02-28')).toBe('2026-02-28');
-    expect(parseIsoDate('2026-02-28', 'field')).toBe('2026-02-28');
-    expectInvalid(() => parseIsoDate(1));
-    expectInvalid(() => parseIsoDate('2026-2-1'));
-    expectInvalid(() => parseIsoDate('2026-02-30'));
-    expectInvalid(() => parseIsoDate('2026-13-01'));
-  });
+describe('request submission validation', () => {
+  const actor = SYNTHETIC_PREVIEW_ACTOR;
 
-  it('preserves extended member, character, quest and progress event fields', () => {
-    const member = {
-      ...SYNTHETIC_MEMBERS[0],
-      updatedAt: T4,
-      identityProvider: 'github' as const,
-      identitySubject: 'synthetic-robin',
-    };
-    expect(assertValidMember(member)).toEqual(member);
-    expectInvalid(() => assertValidMember({ ...member, updatedAt: 'bad' }));
-    expectInvalid(() =>
-      assertValidMember({
-        ...SYNTHETIC_MEMBERS[0],
-        identityProvider: 'github',
-      }),
-    );
-
-    const character = {
-      ...SYNTHETIC_CHARACTERS[0],
-      memberId: null,
-      characterClass: 'Keeper',
-      summary: 'Summary',
-      signatureAbility: 'Beacon',
-      equipment: 'Lamp',
-      comicWeakness: 'Naps',
-      visualContinuity: 'Cloak',
-      personalQuest: 'Quest',
-      canonStatus: 'canon',
-      revision: 2,
-      updatedAt: T4,
-      sourceBlockId: 'block-character',
-    };
-    expect(assertValidCharacter(character)).toEqual(character);
-    expectInvalid(() => assertValidCharacter({ ...character, revision: 0 }));
-    expectInvalid(() =>
-      assertValidCharacter({ ...character, updatedAt: 'bad' }),
-    );
-    expectInvalid(() =>
-      assertValidCharacter({ ...character, sourceBlockId: ' ' }),
-    );
-
-    const quest = {
-      ...openQuest,
-      objective: 'Objective',
-      reward: 'Reward',
-      dueDate: parseIsoDate('2026-02-01'),
-      completedDate: parseIsoDate('2026-02-02'),
-      completedByMemberId: sageId,
-      sourceBlockId: 'block-quest',
-      sourceNote: 'Note',
-    };
-    expect(assertValidQuest(quest)).toEqual(quest);
-    expectInvalid(() => assertValidQuest({ ...quest, dueDate: 'bad' }));
-    expectInvalid(() =>
-      assertValidQuest({ ...quest, completedDate: '2026-02-30' }),
-    );
-    expectInvalid(() =>
-      assertValidQuest({ ...quest, completedByMemberId: 'Bad' }),
-    );
-    expectInvalid(() => assertValidQuest({ ...quest, objective: ' ' }));
-    expectInvalid(() => assertValidQuest({ ...quest, sourceNote: ' ' }));
-
-    const event = {
-      ...SYNTHETIC_PROGRESS_EVENTS[0],
-      previousStatus: 'open' as const,
-      newStatus: 'in-progress' as const,
-      reason: 'Synthetic reason',
-      relatedEventId: parseProgressEventId('progress-other'),
-      sourceBlockId: 'block-progress',
-    };
-    expect(assertValidProgressEvent(event)).toEqual(event);
-    expectInvalid(() =>
-      assertValidProgressEvent({ ...event, previousStatus: 'bad' }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({ ...event, newStatus: 'bad' }),
-    );
-    expectInvalid(() => assertValidProgressEvent({ ...event, reason: ' ' }));
-    expectInvalid(() =>
-      assertValidProgressEvent({ ...event, relatedEventId: 'Bad' }),
-    );
-    expectInvalid(() =>
-      assertValidProgressEvent({ ...event, sourceBlockId: ' ' }),
-    );
-  });
-
-  it('validates invitations with optional labels/claimed timestamps and historic revisions', () => {
-    const invitation = {
-      ...SYNTHETIC_INVITATIONS[0],
-      claimedAt: T4,
-    };
-    expect(assertValidInvitation(invitation)).toEqual(invitation);
-    const withoutLabel = { ...SYNTHETIC_INVITATIONS[0] };
-    delete (withoutLabel as { recipientLabel?: string }).recipientLabel;
-    expect(assertValidInvitation(withoutLabel)).not.toHaveProperty(
-      'recipientLabel',
-    );
-    expectInvalid(() =>
-      assertValidInvitation({ ...invitation, claimedAt: 'bad' }),
-    );
-
-    const revision = {
-      ...SYNTHETIC_QUEST_REVISIONS[0],
-      schemaVersion: 1 as const,
-      reason: 'Synthetic reason',
-      previousSnapshot: openQuest,
-      idempotencyKey: 'synthetic-key',
-    };
-    expect(assertValidQuestRevision(revision)).toEqual(revision);
-    expectInvalid(() => assertValidQuestRevision({ ...revision, reason: ' ' }));
-    expectInvalid(() =>
-      assertValidQuestRevision({ ...revision, schemaVersion: '1' }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({ ...revision, idempotencyKey: ' ' }),
-    );
-    expectInvalid(() =>
-      assertValidQuestRevision({
-        ...revision,
-        previousSnapshot: { invalid: true },
-      }),
-    );
-  });
-
-  it('validates editorial requests and rejects malformed or conflicting fields', () => {
-    const request = {
-      id: 'request-editorial-1',
-      type: 'update-character',
-      payload: { field: 'summary' },
-      requesterId: robinId,
-      requestedAt: T4,
-      targetEntityId: 'character-luna',
-      targetVersion: 0,
-      status: 'processing' as const,
-      attemptId: 'attempt-1',
-      attemptCount: 1,
-      claimedAt: T4,
-      leaseUntil: T5,
-      resultReferences: [{ assetId: 'asset-synthetic-map' }],
-      errorSummary: 'Retry scheduled',
-      updatedAt: T5,
-      revision: 1,
-      idempotencyKey: 'editorial-0001',
-      processorId: 'worker-1',
-    };
-    expect(assertValidEditorialRequest(request)).toEqual(request);
-    const minimal = {
-      id: 'request-editorial-2',
-      type: 'create-note',
-      payload: {},
-      requesterId: sageId,
-      requestedAt: T4,
-      status: 'pending' as const,
-      attemptCount: 0,
-      resultReferences: null,
-      updatedAt: T4,
-      revision: 1,
-      idempotencyKey: 'editorial-0002',
-    };
-    expect(assertValidEditorialRequest(minimal)).toEqual(minimal);
-
-    const invalidRequests: readonly unknown[] = [
-      null,
-      { ...request, payload: [] },
-      { ...request, payload: 'not-an-object' },
-      { ...request, resultReferences: 'not-an-array' },
-      { ...request, resultReferences: [null] },
-      { ...request, resultReferences: [[]] },
-      { ...request, targetEntityId: ' ' },
-      { ...request, targetVersion: -1 },
-      { ...request, targetVersion: 1.5 },
-      { ...request, attemptId: ' ' },
-      { ...request, claimedAt: 'bad' },
-      { ...request, leaseUntil: 'bad' },
-      { ...request, errorSummary: ' ' },
-      { ...request, processorId: robinId },
-      { ...request, processorId: ' ' },
-      { ...request, id: 'Bad' },
-      { ...request, id: `request-${'a'.repeat(80)}` },
-      { ...request, type: '' },
-      { ...request, requesterId: 'Bad' },
-      { ...request, requestedAt: 'bad' },
-      { ...request, status: 'unknown' },
-      { ...request, attemptCount: -1 },
-      { ...request, attemptCount: 1.5 },
-      { ...request, updatedAt: 'bad' },
-      { ...request, revision: 0 },
-      { ...request, idempotencyKey: 'bad key' },
+  it('validates every supported request type and normalizes derived request ids', () => {
+    const validInputs = [
+      {
+        idempotencyKey: 'create-quest-1',
+        type: 'quest.create',
+        payload: {
+          title: 'Walk the dog',
+          description: 'Take the dog around the block.',
+          dueDate: '2026-02-01',
+          objective: 'Exercise',
+        },
+      },
+      {
+        idempotencyKey: 'edit-quest-1',
+        type: 'content.edit',
+        targetEntityId: 'quest-lantern-hollow',
+        targetVersion: 1,
+        payload: {
+          entityType: 'quest',
+          changes: { title: 'New title', objective: null },
+        },
+      },
+      {
+        idempotencyKey: 'edit-character-1',
+        type: 'content.edit',
+        targetEntityId: 'character-luna',
+        payload: {
+          entityType: 'character',
+          changes: { title: 'Story Keeper', memberId: null },
+        },
+      },
+      {
+        idempotencyKey: 'revert-quest-1',
+        type: 'content.revert',
+        targetEntityId: 'quest-library-map',
+        targetVersion: 1,
+        payload: {
+          entityType: 'quest',
+          revisionId: 'revision-quest-library-map-1',
+        },
+      },
+      {
+        idempotencyKey: 'start-quest-1',
+        type: 'quest.start',
+        targetEntityId: 'quest-lantern-hollow',
+        payload: {},
+      },
+      {
+        idempotencyKey: 'complete-quest-1',
+        type: 'quest.complete',
+        targetEntityId: 'quest-picnic-meadow',
+        payload: { note: 'Done' },
+      },
+      {
+        idempotencyKey: 'dispute-quest-1',
+        type: 'quest.dispute',
+        targetEntityId: 'quest-library-map',
+        payload: { reason: 'Please check' },
+      },
+      {
+        idempotencyKey: 'resolve-quest-1',
+        type: 'quest.resolve-dispute',
+        targetEntityId: 'quest-library-map',
+        payload: { reason: 'Upheld', outcome: 'upheld-completion' },
+      },
+      {
+        idempotencyKey: 'profile-edit-1',
+        type: 'profile.edit',
+        targetEntityId: 'member-robin',
+        payload: { displayName: 'Robin Updated', title: 'Story Guide' },
+      },
     ];
-    for (const invalid of invalidRequests) {
-      expectInvalid(() => assertValidEditorialRequest(invalid));
+    for (const input of validInputs) {
+      const validated = validateRequestSubmission(actor, input);
+      expect(validated.id).toMatch(/^request-[a-f0-9]{16}$/);
+      expect(validated.type).toBe(input.type);
+      expect(validated.idempotencyKey).toBe(input.idempotencyKey);
     }
+  });
+
+  it('rejects unsupported, malformed and out-of-scope submissions', () => {
+    const invalidInputs: readonly unknown[] = [
+      {},
+      {
+        idempotencyKey: 'x',
+        type: 'quest.start',
+        targetEntityId: 'q',
+        payload: {},
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'unknown',
+        targetEntityId: 'q',
+        payload: {},
+      },
+      { idempotencyKey: 'key-1', type: 'quest.start', payload: {} },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.start',
+        targetEntityId: 'quest-one',
+        payload: { extra: true },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.create',
+        targetEntityId: 'quest-one',
+        payload: { title: 'A', description: 'B' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.create',
+        payload: { title: ' ', description: 'B' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'content.edit',
+        targetEntityId: 'quest-one',
+        payload: { entityType: 'quest', changes: {} },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'content.edit',
+        targetEntityId: 'quest-one',
+        payload: {
+          entityType: 'quest',
+          changes: { title: null },
+        },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'content.edit',
+        targetEntityId: 'quest-one',
+        payload: {
+          entityType: 'quest',
+          changes: { unsupported: 'value' },
+        },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'content.edit',
+        targetEntityId: 'quest-one',
+        payload: {
+          entityType: 'quest',
+          changes: { dueDate: 'not-a-date' },
+        },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'content.edit',
+        targetEntityId: 'character-luna',
+        payload: {
+          entityType: 'character',
+          changes: { memberId: 'Bad Member' },
+        },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'content.revert',
+        targetEntityId: 'quest-one',
+        payload: { entityType: 'character', revisionId: 'revision-1' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.dispute',
+        targetEntityId: 'quest-one',
+        payload: { reason: '' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.resolve-dispute',
+        targetEntityId: 'quest-one',
+        payload: { reason: 'Because', outcome: 'other' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'profile.edit',
+        targetEntityId: 'member-sage',
+        payload: { displayName: 'Nope' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'profile.edit',
+        targetEntityId: 'member-robin',
+        targetVersion: 1,
+        payload: { displayName: 'Nope' },
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.start',
+        targetEntityId: 'Bad ID',
+        payload: {},
+      },
+      {
+        idempotencyKey: 'key-1',
+        type: 'quest.start',
+        targetEntityId: 'quest-one',
+        targetVersion: -1,
+        payload: {},
+      },
+    ];
+    for (const input of invalidInputs) {
+      expect(() => validateRequestSubmission(actor, input)).toThrow(
+        DomainValidationError,
+      );
+    }
+  });
+});
+
+describe('target validation helpers', () => {
+  it('exposes stable target helpers', () => {
+    expect(parseQuestId('quest-one')).toBe('quest-one');
+    expect(parseRevisionId('revision-1')).toBe('revision-1');
   });
 });

@@ -1,300 +1,555 @@
-import { createDeterministicClock } from '@peterjokumsen/family-quest/domain';
 import {
-  assertFamilyQuestSheetHeader,
+  FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
+  FAMILY_QUEST_LAYOUT_NAME,
+  FAMILY_QUEST_SCHEMA_VERSION,
   FAMILY_QUEST_SHEET_HEADERS,
   FAMILY_QUEST_SHEET_NAMES,
-  FAMILY_QUEST_SHEETS_SCHEMA_VERSION,
-  initializeFamilyQuestSchema,
-  inspectFamilyQuestSchema,
-  migrateFamilyQuestSchema,
-  readCurrentFamilyQuestSchema,
-  readFamilyQuestSheetTables,
-  sheetReadRange,
-  sheetWriteRange,
-  writeFamilyQuestSheetTables,
+  assertFamilyQuestSheetHeader,
+  detectFamilyQuestSchemaLayout,
+  inspectFamilyQuestHeader,
+  loadCanonicalFamilyQuestSchemaContract,
+  normalizeFamilyQuestTableRows,
+  sha256Hex,
+  validateFamilyQuestSchema,
+  validateFamilyQuestSchemaTables,
+  validateFamilyQuestTable,
 } from './schema';
-import { createInMemoryWriteSerializer } from './serializer';
-import { FakeGoogleSheetsTransport } from './transport';
+import { FakeGoogleSheetsTransport, type SheetCellValue } from './transport';
 
 const spreadsheetId = 'schema-test-sheet';
-const sheetNames = [...FAMILY_QUEST_SHEET_NAMES];
+const T0 = '2026-01-10T00:00:00.000Z';
 
-function createOptions() {
-  const transport = new FakeGoogleSheetsTransport(spreadsheetId);
-  const serializer = createInMemoryWriteSerializer();
-  return { transport, serializer, spreadsheetId };
+function rowFor(
+  sheet: string,
+  values: Readonly<Record<string, SheetCellValue>>,
+): SheetCellValue[] {
+  return (FAMILY_QUEST_SHEET_HEADERS[sheet] as readonly string[]).map(
+    (header) => values[header] ?? '',
+  );
 }
 
-describe('Family Quest Sheets schema lifecycle', () => {
-  it('initializes a blank spreadsheet idempotently and validates current schema', async () => {
-    const { transport, serializer, spreadsheetId } = createOptions();
-    const options = { transport, spreadsheetId, serializer };
+function minimalTables(): Record<string, SheetCellValue[][]> {
+  const tables: Record<string, SheetCellValue[][]> = {};
+  for (const name of FAMILY_QUEST_SHEET_NAMES) {
+    tables[name] = [[...FAMILY_QUEST_SHEET_HEADERS[name]]];
+  }
+  (tables['Meta'] as SheetCellValue[][]).push(
+    rowFor('Meta', {
+      key: 'schemaVersion',
+      value: String(FAMILY_QUEST_SCHEMA_VERSION),
+    }),
+    rowFor('Meta', { key: 'layoutName', value: FAMILY_QUEST_LAYOUT_NAME }),
+    rowFor('Meta', {
+      key: 'schemaDigest',
+      value: FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
+    }),
+    rowFor('Meta', { key: 'initializedAt', value: T0 }),
+  );
+  return tables;
+}
 
-    const first = await initializeFamilyQuestSchema(options);
-    expect(first).toEqual({
-      schemaVersion: FAMILY_QUEST_SHEETS_SCHEMA_VERSION,
-      fromVersion: null,
-      initialized: true,
-      migrated: false,
-      createdSheets: sheetNames,
-    });
-    for (const name of FAMILY_QUEST_SHEET_NAMES) {
-      expect(transport.readSheet(name)[0]).toEqual([
-        ...FAMILY_QUEST_SHEET_HEADERS[name],
-      ]);
-    }
-    expect(transport.readSheet('Meta')).toEqual([
-      ['key', 'value'],
-      ['schemaVersion', '1'],
-      ['initializedAt', '2026-01-10T00:00:00.000Z'],
-    ]);
+function transportWith(
+  tables: Record<string, SheetCellValue[][]> = minimalTables(),
+): FakeGoogleSheetsTransport {
+  const transport = new FakeGoogleSheetsTransport(
+    spreadsheetId,
+    'Synthetic Schema Sheet',
+    'staging',
+  );
+  for (const [name, rows] of Object.entries(tables)) {
+    transport.setSheetValues(name, rows);
+  }
+  return transport;
+}
 
-    const second = await initializeFamilyQuestSchema({
-      transport,
-      spreadsheetId,
-      serializer,
-      clock: createDeterministicClock('2026-02-01T00:00:00.000Z'),
-    });
-    expect(second).toEqual({
-      schemaVersion: 1,
-      fromVersion: 1,
-      initialized: false,
-      migrated: false,
-      createdSheets: [],
-    });
-
-    const migrated = await migrateFamilyQuestSchema(options);
-    expect(migrated).toEqual(second);
-  });
-
-  it('preserves existing rows when initializing a partially provisioned spreadsheet', async () => {
-    const { transport, serializer, spreadsheetId } = createOptions();
-    transport.setSheetValues('Members', [
-      [...FAMILY_QUEST_SHEET_HEADERS.Members],
-      [
-        'member-existing',
-        'Existing',
-        'member',
-        'active',
-        '2026-01-01T00:00:00.000Z',
-        'github',
-        'synthetic-existing',
-      ],
-    ]);
-    transport.setSheetValues('Characters', []);
-    const result = await initializeFamilyQuestSchema({
-      transport,
-      spreadsheetId,
-      serializer,
-    });
-    expect(result.createdSheets).toEqual(
-      sheetNames.filter((name) => name !== 'Members' && name !== 'Characters'),
-    );
-    expect(transport.readSheet('Members')).toHaveLength(2);
-    expect(transport.readSheet('Characters')[0]).toEqual([
-      ...FAMILY_QUEST_SHEET_HEADERS.Characters,
+describe('canonical schema contract', () => {
+  it('loads the reviewed single schema contract with its digest', () => {
+    const loaded = loadCanonicalFamilyQuestSchemaContract();
+    expect(loaded.digest).toBe(FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST);
+    expect(sha256Hex(loaded.raw)).toBe(FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST);
+    expect(loaded.contract.schemaVersion).toBe(3);
+    expect(loaded.contract.layoutName).toBe('family-quest');
+    expect(loaded.contract.status).toBe('current');
+    expect(loaded.contract.contractFormatVersion).toBe(1);
+    expect(loaded.contract.contractName).toBe('family-quest');
+    expect(FAMILY_QUEST_SHEET_NAMES).toHaveLength(18);
+    expect(FAMILY_QUEST_SHEET_NAMES).not.toContain('MutationJournal');
+    expect(FAMILY_QUEST_SHEET_NAMES).toContain('Meta');
+    expect(loaded.contract.requestContract?.['supportedTypes']).toEqual([
+      'quest.create',
+      'content.edit',
+      'content.revert',
+      'quest.start',
+      'quest.complete',
+      'quest.dispute',
+      'quest.resolve-dispute',
+      'profile.edit',
     ]);
   });
 
-  it('requires explicit serialization and explicit migration for older schemas', async () => {
-    const { transport, serializer, spreadsheetId } = createOptions();
-    await expect(
-      initializeFamilyQuestSchema({ transport, spreadsheetId }),
-    ).rejects.toThrow(/single-writer serializer/);
-    await expect(
-      migrateFamilyQuestSchema({ transport, spreadsheetId }),
-    ).rejects.toThrow(/single-writer serializer/);
-    await expect(
-      migrateFamilyQuestSchema({ transport, spreadsheetId, serializer }),
-    ).rejects.toThrow(/not initialized/);
-
-    await initializeFamilyQuestSchema({ transport, spreadsheetId, serializer });
-    const meta = transport.readSheet('Meta');
-    meta[1] = ['schemaVersion', '0'];
-    transport.setSheetValues('Meta', meta);
-    await expect(
-      initializeFamilyQuestSchema({ transport, spreadsheetId, serializer }),
-    ).rejects.toThrow(/requires explicit migration/);
-
-    const migration = await migrateFamilyQuestSchema({
-      transport,
-      spreadsheetId,
-      serializer,
+  it('inspects and validates ordered headers strictly', () => {
+    const expected = ['id', 'name'];
+    expect(inspectFamilyQuestHeader('T', expected, undefined)).toEqual({
+      sheet: 'T',
+      kind: 'missing-header',
     });
-    expect(migration).toEqual({
-      schemaVersion: 1,
-      fromVersion: 0,
-      initialized: false,
-      migrated: true,
-      createdSheets: [],
+    expect(inspectFamilyQuestHeader('T', expected, ['id', 2])).toEqual({
+      sheet: 'T',
+      kind: 'unexpected-column',
+      unexpectedColumns: ['<non-string number>'],
     });
-    expect(transport.readSheet('Meta')[1]).toEqual(['schemaVersion', '1']);
-    expect(transport.readSheet('Meta')[2]).toEqual([
-      'initializedAt',
-      '2026-01-10T00:00:00.000Z',
+    expect(inspectFamilyQuestHeader('T', expected, ['id', 'id'])).toEqual({
+      sheet: 'T',
+      kind: 'duplicate-column',
+      duplicateColumns: ['id'],
+    });
+    expect(inspectFamilyQuestHeader('T', expected, ['id'])).toEqual({
+      sheet: 'T',
+      kind: 'missing-column',
+      missingColumns: ['name'],
+    });
+    expect(inspectFamilyQuestHeader('T', expected, ['id', 'x'])).toEqual({
+      sheet: 'T',
+      kind: 'missing-column',
+      missingColumns: ['name'],
+      unexpectedColumns: ['x'],
+    });
+    expect(inspectFamilyQuestHeader('T', expected, ['name', 'id'])).toEqual({
+      sheet: 'T',
+      kind: 'reordered-columns',
+    });
+    expect(inspectFamilyQuestHeader('T', expected, ['id', 'name'])).toBeNull();
+    expect(assertFamilyQuestSheetHeader('Meta', ['key', 'value'])).toEqual([
+      'key',
+      'value',
     ]);
+    expect(() => assertFamilyQuestSheetHeader('Unknown', ['id'])).toThrow(
+      /Unknown Family Quest sheet/,
+    );
+    expect(() => assertFamilyQuestSheetHeader('Meta', ['key'])).toThrow(
+      /missing column/,
+    );
   });
 
-  it('migrates legacy version 0 sheets by adding missing sheets/headers and preserving data', async () => {
-    const { transport, serializer, spreadsheetId } = createOptions();
-    transport.setSheetValues('Meta', [
-      ['key', 'value'],
-      ['schemaVersion', '0'],
-      ['initializedAt', '2025-12-01T00:00:00.000Z'],
-    ]);
-    transport.setSheetValues('Members', [
-      [...FAMILY_QUEST_SHEET_HEADERS.Members],
-      [
-        'member-legacy',
-        'Legacy',
-        'member',
-        'active',
-        '2025-12-01T00:00:00.000Z',
-        'github',
-        'synthetic-legacy',
-      ],
-    ]);
-    transport.setSheetValues('Quests', []);
-    const result = await migrateFamilyQuestSchema({
-      transport,
-      spreadsheetId,
-      serializer,
-      clock: createDeterministicClock('2026-03-01T00:00:00.000Z'),
-    });
-    expect(result.initialized).toBe(false);
-    expect(result.migrated).toBe(true);
-    expect(result.fromVersion).toBe(0);
-    expect(result.createdSheets).toEqual(
-      sheetNames.filter(
-        (name) => name !== 'Meta' && name !== 'Members' && name !== 'Quests',
-      ),
-    );
-    expect(transport.readSheet('Members')).toHaveLength(2);
-    expect(transport.readSheet('Quests')[0]).toEqual([
-      ...FAMILY_QUEST_SHEET_HEADERS.Quests,
-    ]);
-    expect(transport.readSheet('Meta')).toEqual([
-      ['key', 'value'],
-      ['schemaVersion', '1'],
-      ['initializedAt', '2025-12-01T00:00:00.000Z'],
-    ]);
-  });
-
-  it('rejects missing, empty, malformed, newer or unexpected schema states and rows', async () => {
-    const { transport, serializer, spreadsheetId } = createOptions();
-    const options = { transport, spreadsheetId, serializer };
-
-    transport.setSheetValues('Meta', [
-      ['key', 'value'],
-      ['schemaVersion', '2'],
-    ]);
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
-      /Unsupported Family Quest sheet schema version 2/,
-    );
-    transport.setSheetValues('Meta', [
-      ['key', 'value'],
-      ['other', 'value'],
-    ]);
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
-      /missing schemaVersion/,
-    );
-    transport.setSheetValues('Meta', [
-      ['key', 'value'],
-      ['schemaVersion', 'abc'],
-    ]);
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
-      /non-negative integer/,
-    );
-    transport.setSheetValues('Meta', []);
-
-    await initializeFamilyQuestSchema(options);
-    transport.deleteSheet('Requests');
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
-      /Family Quest sheet Requests is missing/,
-    );
-    transport.setSheetValues('Requests', []);
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
+  it('normalizes blank rows and pads trailing cells while rejecting extra populated cells', () => {
+    expect(
+      normalizeFamilyQuestTableRows('Meta', [
+        ['key', 'value'],
+        ['schemaVersion', '3'],
+        ['', ''],
+      ]),
+    ).toEqual([['schemaVersion', '3']]);
+    expect(
+      normalizeFamilyQuestTableRows('Meta', [
+        ['key', 'value'],
+        ['schemaVersion'],
+      ]),
+    ).toEqual([['schemaVersion', '']]);
+    expect(() =>
+      normalizeFamilyQuestTableRows('Meta', [
+        ['key', 'value'],
+        ['schemaVersion', '3', 7],
+      ]),
+    ).toThrow(/extra populated columns/);
+    expect(() => normalizeFamilyQuestTableRows('Meta', [])).toThrow(
       /missing headers/,
     );
-    transport.setSheetValues('Requests', [
-      [...FAMILY_QUEST_SHEET_HEADERS.Requests],
-    ]);
-    transport.setSheetValues('Members', [['wrong', 'headers']]);
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
-      /unexpected headers/,
-    );
-    transport.setSheetValues('Members', [
-      [...FAMILY_QUEST_SHEET_HEADERS.Members],
-      new Array<string>(FAMILY_QUEST_SHEET_HEADERS.Members.length + 1).fill(
-        'x',
-      ),
-    ]);
-    await expect(initializeFamilyQuestSchema(options)).rejects.toThrow(
-      /too many columns/,
-    );
   });
 
-  it('validates headers directly and inspects/reads/current tables', async () => {
-    const { transport, serializer, spreadsheetId } = createOptions();
-    const options = { transport, spreadsheetId, serializer };
+  it('validates every canonical table and Meta metadata', () => {
+    const tables = minimalTables();
+    const validated = validateFamilyQuestSchemaTables(tables);
+    expect(validated.schemaVersion).toBe(3);
+    expect(validated.layoutName).toBe('family-quest');
+    expect(validated.schemaDigest).toBe(FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST);
 
-    expect(() => assertFamilyQuestSheetHeader('Members', undefined)).toThrow(
-      /unexpected headers/,
-    );
-    expect(() => assertFamilyQuestSheetHeader('Members', [])).toThrow(
-      /unexpected headers/,
-    );
-    expect(() => assertFamilyQuestSheetHeader('Members', ['wrong'])).toThrow(
-      /unexpected headers/,
-    );
     expect(() =>
-      assertFamilyQuestSheetHeader('Members', [
-        ...FAMILY_QUEST_SHEET_HEADERS.Members,
+      validateFamilyQuestSchemaTables({
+        ...tables,
+        Unexpected: [['id']],
+      }),
+    ).toThrow(/unexpected sheet/);
+    expect(() =>
+      validateFamilyQuestSchemaTables({
+        ...tables,
+        Characters: [['id']],
+      }),
+    ).toThrow(/missing column/);
+    expect(() =>
+      validateFamilyQuestSchemaTables({
+        ...tables,
+        Characters: [
+          [...FAMILY_QUEST_SHEET_HEADERS['Characters'], 'unexpected'],
+        ],
+      }),
+    ).toThrow(/unexpected column/);
+    expect(() =>
+      validateFamilyQuestSchemaTables({
+        ...tables,
+        Meta: [['key']],
+      }),
+    ).toThrow(/missing/);
+    expect(() =>
+      validateFamilyQuestSchemaTables({
+        ...tables,
+        Characters: [
+          [...FAMILY_QUEST_SHEET_HEADERS['Characters']],
+          rowFor('Characters', { id: 'character-luna', name: 'Luna' }),
+          rowFor('Characters', { id: 'character-luna', name: 'Luna Two' }),
+        ],
+      }),
+    ).toThrow(/duplicate primary key/);
+    expect(() =>
+      validateFamilyQuestSchemaTables({
+        ...tables,
+        Characters: [
+          [...FAMILY_QUEST_SHEET_HEADERS['Characters']],
+          rowFor('Characters', { name: 'Missing Id' }),
+        ],
+      }),
+    ).toThrow(/missing primary key/);
+  });
+
+  it('rejects malformed cell values and historical rows with invalid present values', () => {
+    const tables = minimalTables();
+    const base = [...(tables['Quests'] as SheetCellValue[][])];
+    const withQuest = [
+      ...base,
+      rowFor('Quests', {
+        id: 'quest-one',
+        title: 'Quest',
+        description: 'Desc',
+        status: 'open',
+        revision: 1,
+        updatedAt: T0,
+      }),
+    ];
+    expect(validateFamilyQuestTable('Quests', withQuest)).toHaveLength(1);
+
+    const invalidCases: readonly [string, string, SheetCellValue[]][] = [
+      [
+        'Quests',
+        'status',
+        ['quest-one', 'Title', '', 'Desc', '', 'Open', '', '', '', 1, T0],
+      ],
+      [
+        'Quests',
+        'revision',
+        ['quest-one', 'Title', '', 'Desc', '', 'open', '', '', '', '1.5', T0],
+      ],
+      [
+        'Quests',
+        'updatedAt',
+        ['quest-one', 'Title', '', 'Desc', '', 'open', '', '', '', 1, 'bad'],
+      ],
+      [
+        'Quests',
+        'dueDate',
+        [
+          'quest-one',
+          'Title',
+          '',
+          'Desc',
+          '2026-02-30',
+          'open',
+          '',
+          '',
+          '',
+          1,
+          T0,
+        ],
+      ],
+      ['Meta', 'value', ['schemaVersion', '3', 'extra']],
+      [
+        'Requests',
+        'payload',
+        [
+          'request-one',
+          'quest.start',
+          '[]',
+          'member-robin',
+          T0,
+          '',
+          '',
+          'pending',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          T0,
+          1,
+          'key-1',
+          '',
+          '',
+        ],
+      ],
+      [
+        'Requests',
+        'resultReferences',
+        [
+          'request-one',
+          'quest.start',
+          '{}',
+          'member-robin',
+          T0,
+          '',
+          '',
+          'pending',
+          '',
+          '',
+          '',
+          '',
+          '{}',
+          '',
+          T0,
+          1,
+          'key-1',
+          '',
+          '',
+        ],
+      ],
+    ];
+    for (const [sheet, field, rawRow] of invalidCases) {
+      expect(() =>
+        validateFamilyQuestTable(sheet, [
+          FAMILY_QUEST_SHEET_HEADERS[sheet] as string[],
+          rawRow,
+        ]),
+      ).toThrow();
+      expect(field).toBeDefined();
+    }
+    expect(() =>
+      validateFamilyQuestTable('Quests', [
+        FAMILY_QUEST_SHEET_HEADERS['Quests'] as string[],
       ]),
     ).not.toThrow();
-    expect(sheetReadRange('Members')).toBe('Members');
-    expect(sheetWriteRange('Members')).toBe('Members!A1');
+    expect(() =>
+      validateFamilyQuestTable('Quests', [
+        FAMILY_QUEST_SHEET_HEADERS['Quests'] as string[],
+        ['', '', '', '', '', '', '', '', '', '', ''],
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Quests', [
+        FAMILY_QUEST_SHEET_HEADERS['Quests'] as string[],
+        ['quest-duplicate', '', '', '', '', '', '', '', '', 1, T0],
+        ['quest-duplicate', '', '', '', '', '', '', '', '', 1, T0],
+      ]),
+    ).toThrow(/duplicate primary key/);
+  });
 
-    const before = await inspectFamilyQuestSchema(transport, spreadsheetId);
-    expect(before.schemaVersion).toBeNull();
-    expect(before.missingSheets).toEqual(sheetNames);
+  it('validates typings for booleans, integers, strings, JSON and patterns', () => {
+    const table = (sheet: string, values: Record<string, SheetCellValue>) => [
+      FAMILY_QUEST_SHEET_HEADERS[sheet] as string[],
+      rowFor(sheet, values),
+    ];
+    expect(() =>
+      validateFamilyQuestTable(
+        'Assets',
+        table('Assets', {
+          id: 'asset-one',
+          purpose: 'cover',
+          style: 'rpg',
+          theme: 'any',
+          version: 1,
+          sortOrder: 0,
+          enabled: 'yes',
+        }),
+      ),
+    ).toThrow(/boolean/);
+    expect(() =>
+      validateFamilyQuestTable(
+        'Members',
+        table('Members', {
+          id: 'bad-id',
+          displayName: 'Name',
+          role: 'admin',
+          status: 'active',
+          createdAt: T0,
+        }),
+      ),
+    ).toThrow(/invalid format/);
+    expect(() =>
+      validateFamilyQuestTable(
+        'Members',
+        table('Members', {
+          id: 'member-one',
+          displayName: 5,
+          role: 'admin',
+          status: 'active',
+          createdAt: T0,
+        }),
+      ),
+    ).toThrow(/must be text/);
+    expect(() =>
+      validateFamilyQuestTable(
+        'Meta',
+        table('Meta', { key: 'key', value: 'value' }),
+      ),
+    ).not.toThrow();
+  });
+
+  it('validates Meta keys, duplicate keys, version, layout, digest and timestamp', () => {
+    const cases: readonly (readonly [string, string][])[] = [
+      [
+        ['schemaVersion', '3'],
+        ['layoutName', 'family-quest'],
+      ],
+      [
+        ['schemaVersion', '3'],
+        ['layoutName', 'family-quest'],
+        ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
+        ['initializedAt', T0],
+        ['extra', 'x'],
+      ],
+      [
+        ['schemaVersion', '2'],
+        ['layoutName', 'family-quest'],
+        ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
+        ['initializedAt', T0],
+      ],
+      [
+        ['schemaVersion', '3'],
+        ['layoutName', 'other'],
+        ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
+        ['initializedAt', T0],
+      ],
+      [
+        ['schemaVersion', '3'],
+        ['layoutName', 'family-quest'],
+        ['schemaDigest', '0'.repeat(64)],
+        ['initializedAt', T0],
+      ],
+      [
+        ['schemaVersion', '3'],
+        ['layoutName', 'family-quest'],
+        ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
+        ['initializedAt', 'bad'],
+      ],
+      [
+        ['schemaVersion', '3'],
+        ['schemaVersion', '3'],
+        ['layoutName', 'family-quest'],
+        ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
+        ['initializedAt', T0],
+      ],
+    ];
+    for (const rows of cases) {
+      const tables = minimalTables();
+      tables['Meta'] = [
+        ['key', 'value'],
+        ...rows.map(([key, value]) => [key, value] as SheetCellValue[]),
+      ];
+      expect(() => validateFamilyQuestSchemaTables(tables)).toThrow();
+    }
+  });
+
+  it('reads and validates a full schema through the transport', async () => {
+    const validated = await validateFamilyQuestSchema(
+      transportWith(),
+      spreadsheetId,
+    );
+    expect(validated.schemaVersion).toBe(3);
+    const missing = transportWith();
+    missing.deleteSheet('Meta');
     await expect(
-      readFamilyQuestSheetTables(transport, spreadsheetId, ['Members']),
-    ).rejects.toThrow(/is missing/);
-
-    await initializeFamilyQuestSchema(options);
-    const after = await inspectFamilyQuestSchema(transport, spreadsheetId);
-    expect(after.schemaVersion).toBe(1);
-    expect(after.missingSheets).toEqual([]);
-    const tables = await readCurrentFamilyQuestSchema(transport, spreadsheetId);
-    expect(Object.keys(tables)).toEqual(sheetNames);
-
-    const subset = { Members: tables.Members };
-    await writeFamilyQuestSheetTables(options, subset);
-    expect(transport.readSheet('Members')).toHaveLength(1);
-
-    transport.setSheetValues('Meta', []);
+      validateFamilyQuestSchema(missing, spreadsheetId),
+    ).rejects.toThrow(/missing sheet/);
+    const extra = transportWith();
+    extra.setSheetValues('Legacy', [['id']]);
     await expect(
-      readFamilyQuestSheetTables(transport, spreadsheetId, ['Members']),
-    ).rejects.toThrow(/missing schemaVersion/);
-    transport.setSheetValues('Meta', [
+      validateFamilyQuestSchema(extra, spreadsheetId),
+    ).rejects.toThrow(/unexpected sheet/);
+  });
+
+  it('detects empty, canonical and incompatible layouts with safe details', async () => {
+    const empty = new FakeGoogleSheetsTransport(spreadsheetId);
+    await expect(
+      detectFamilyQuestSchemaLayout(empty, spreadsheetId),
+    ).resolves.toMatchObject({ layout: 'empty' });
+
+    const canonical = transportWith();
+    await expect(
+      detectFamilyQuestSchemaLayout(canonical, spreadsheetId),
+    ).resolves.toMatchObject({ layout: 'canonical-v3' });
+
+    const missingMeta = transportWith();
+    missingMeta.deleteSheet('Meta');
+    const report = await detectFamilyQuestSchemaLayout(
+      missingMeta,
+      spreadsheetId,
+    );
+    expect(report.layout).toBe('incompatible');
+    expect(report.tabs.missing).toContain('Meta');
+    expect(report.meta.issues).toContain('missing');
+
+    const invalidMeta = transportWith();
+    invalidMeta.setSheetValues('Meta', [
       ['key', 'value'],
-      ['schemaVersion', '0'],
+      ['schemaVersion', '2'],
+      ['layoutName', 'other'],
+      ['schemaDigest', 'bad'],
+      ['initializedAt', 'bad'],
+      ['schemaVersion', '3'],
+      ['', ''],
+      ['bad', 4],
+    ]);
+    const invalid = await detectFamilyQuestSchemaLayout(
+      invalidMeta,
+      spreadsheetId,
+    );
+    expect(invalid.layout).toBe('incompatible');
+    expect(invalid.meta.issues).toEqual(
+      expect.arrayContaining([
+        'duplicate-key:schemaVersion',
+        'invalid-value',
+        'digest-mismatch',
+        'invalid-initializedAt',
+        'layout-name-mismatch',
+      ]),
+    );
+    expect(invalid.meta.schemaVersion).toBe(2);
+    invalidMeta.setSheetValues('Meta', [
+      ['key', 'value'],
+      ['schemaVersion', 'bad'],
     ]);
     await expect(
-      readFamilyQuestSheetTables(transport, spreadsheetId, ['Members']),
-    ).rejects.toThrow(/not current/);
-    transport.setSheetValues('Meta', [
+      detectFamilyQuestSchemaLayout(invalidMeta, spreadsheetId),
+    ).resolves.toMatchObject({
+      meta: { issues: expect.arrayContaining(['invalid-schemaVersion']) },
+    });
+    invalidMeta.setSheetValues('Meta', [
       ['key', 'value'],
-      ['schemaVersion', '1'],
+      ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
     ]);
-    transport.setSheetValues('Members', []);
     await expect(
-      readFamilyQuestSheetTables(transport, spreadsheetId, ['Members']),
-    ).rejects.toThrow(/missing headers/);
-    transport.deleteSheet('Members');
+      detectFamilyQuestSchemaLayout(invalidMeta, spreadsheetId),
+    ).resolves.toMatchObject({
+      meta: {
+        issues: expect.arrayContaining([
+          'missing-schemaVersion',
+          'missing-layoutName',
+          'missing-initializedAt',
+        ]),
+      },
+    });
+    invalidMeta.setSheetValues('Meta', [
+      ['key', 'value'],
+      ['schemaVersion', '3'],
+      ['layoutName', 'family-quest'],
+      ['schemaDigest', FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST],
+      ['initializedAt', T0],
+    ]);
+    // Incorrect header only on one sheet.
+    const target = minimalTables();
+    target['Quests'] = [['id', 'title']];
     await expect(
-      readFamilyQuestSheetTables(transport, spreadsheetId, ['Members']),
-    ).rejects.toThrow(/Family Quest sheet Members is missing/);
+      detectFamilyQuestSchemaLayout(transportWith(target), spreadsheetId),
+    ).resolves.toMatchObject({
+      layout: 'incompatible',
+      headerIssues: [expect.objectContaining({ sheet: 'Quests' })],
+    });
   });
 });

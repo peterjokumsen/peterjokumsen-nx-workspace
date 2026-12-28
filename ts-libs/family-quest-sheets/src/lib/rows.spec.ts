@@ -1,207 +1,365 @@
 import {
   SYNTHETIC_ASSETS,
-  SYNTHETIC_CHARACTERS,
   SYNTHETIC_FAMILY_QUESTS,
-  SYNTHETIC_IDENTITIES_BY_MEMBER,
   SYNTHETIC_INVITATIONS,
   SYNTHETIC_MEMBERS,
   SYNTHETIC_PROGRESS_EVENTS,
-  SYNTHETIC_QUEST_REVISIONS,
-  applyQuestTransitionMutation,
-  parseAssetId,
   parseIsoDateTime,
-  type AssetMetadata,
-  type Invitation,
+  type FamilyQuestRequest,
 } from '@peterjokumsen/family-quest/domain';
 import {
   decodeAssetRow,
   decodeCharacterRow,
-  decodeEntityRows,
   decodeInvitationRow,
   decodeMemberRow,
-  decodeProgressEventRow,
-  decodeQuestRevisionRow,
+  decodeMetaRows,
+  decodeProgressRow,
   decodeQuestRow,
   decodeRequestRow,
-  encodeAssetRow,
-  encodeCharacterRow,
-  encodeEntityTable,
+  decodeRevisionRow,
+  decodeTableRows,
   encodeInvitationRow,
   encodeMemberRow,
-  encodeProgressEventRow,
-  encodeQuestRevisionRow,
-  encodeQuestRow,
   encodeRequestRow,
-  type DurableRequestRecord,
 } from './rows';
 import { FAMILY_QUEST_SHEET_HEADERS } from './schema';
+import type { SheetCellValue } from './transport';
 
-const createdAt = parseIsoDateTime('2026-01-10T00:00:00.000Z');
+const T0 = parseIsoDateTime('2026-01-10T00:00:00.000Z');
 
-describe('Family Quest Sheets row mappers', () => {
-  it('round-trips fixtures and filters blank rows', () => {
-    for (const member of SYNTHETIC_MEMBERS) {
-      const stored = {
-        member,
-        identity: SYNTHETIC_IDENTITIES_BY_MEMBER[member.id],
-      };
-      expect(decodeMemberRow(encodeMemberRow(stored))).toEqual(stored);
-    }
-    for (const character of SYNTHETIC_CHARACTERS) {
-      expect(decodeCharacterRow(encodeCharacterRow(character))).toEqual(
-        character,
-      );
-    }
-    for (const quest of SYNTHETIC_FAMILY_QUESTS) {
-      expect(decodeQuestRow(encodeQuestRow(quest))).toEqual(quest);
-    }
-    for (const event of SYNTHETIC_PROGRESS_EVENTS) {
-      expect(decodeProgressEventRow(encodeProgressEventRow(event))).toEqual(
-        event,
-      );
-    }
-    for (const revision of SYNTHETIC_QUEST_REVISIONS) {
-      expect(decodeQuestRevisionRow(encodeQuestRevisionRow(revision))).toEqual(
-        revision,
-      );
-    }
-    for (const invitation of SYNTHETIC_INVITATIONS) {
-      expect(decodeInvitationRow(encodeInvitationRow(invitation))).toEqual(
-        invitation,
-      );
-    }
-    for (const asset of SYNTHETIC_ASSETS) {
-      expect(decodeAssetRow(encodeAssetRow(asset))).toEqual(asset);
-    }
+function rowFor(
+  sheet: string,
+  values: Readonly<Record<string, SheetCellValue | undefined>>,
+): SheetCellValue[] {
+  return (FAMILY_QUEST_SHEET_HEADERS[sheet] as readonly string[]).map(
+    (header) => values[header] ?? '',
+  );
+}
 
-    const table = encodeEntityTable('Members', [
-      encodeMemberRow({
-        member: SYNTHETIC_MEMBERS[0],
-        identity: SYNTHETIC_IDENTITIES_BY_MEMBER[SYNTHETIC_MEMBERS[0].id],
-      }),
-    ]);
-    expect(table[0]).toEqual([...FAMILY_QUEST_SHEET_HEADERS.Members]);
-    expect(
-      decodeEntityRows(
-        [...table, [], new Array<string>(table[0].length).fill('')],
-        decodeMemberRow,
-      ),
-    ).toHaveLength(1);
-  });
+function requestFixture(): FamilyQuestRequest {
+  return {
+    id: 'request-1234567890abcdef' as FamilyQuestRequest['id'],
+    type: 'quest.start',
+    payload: { key: 'value' },
+    requesterId: SYNTHETIC_MEMBERS[0].id,
+    requestedAt: T0,
+    status: 'pending',
+    resultReferences: null,
+    updatedAt: T0,
+    revision: 1,
+    idempotencyKey: 'queue-key-1',
+  };
+}
 
-  it('handles optional quest, event, invitation, asset and request fields', () => {
-    const completed = SYNTHETIC_FAMILY_QUESTS[2];
-    const disputed = applyQuestTransitionMutation({
-      quest: completed,
-      expectedRevision: completed.revision,
-      actorMemberId: SYNTHETIC_MEMBERS[1].id,
-      occurredAt: createdAt,
-      transition: { type: 'dispute', reason: 'Synthetic dispute' },
-    }).quest;
-    const resolved = applyQuestTransitionMutation({
-      quest: disputed,
-      expectedRevision: disputed.revision,
-      actorMemberId: SYNTHETIC_MEMBERS[0].id,
-      occurredAt: createdAt,
-      transition: {
-        type: 'resolve-dispute',
-        reason: 'Synthetic resolution',
-        outcome: 'upheld-completion',
-      },
-    }).quest;
-    for (const quest of [disputed, resolved]) {
-      expect(decodeQuestRow(encodeQuestRow(quest))).toEqual(quest);
-    }
-
-    const noteEvent = {
-      ...SYNTHETIC_PROGRESS_EVENTS[1],
-      note: 'Synthetic note',
-    };
-    expect(decodeProgressEventRow(encodeProgressEventRow(noteEvent))).toEqual(
-      noteEvent,
-    );
-    const noNoteEvent = {
-      ...SYNTHETIC_PROGRESS_EVENTS[0],
-    };
-    expect(encodeProgressEventRow(noNoteEvent)[6]).toBe('');
-    expect(decodeProgressEventRow(encodeProgressEventRow(noNoteEvent))).toEqual(
-      noNoteEvent,
-    );
-
-    const accepted: Invitation = {
-      ...SYNTHETIC_INVITATIONS[0],
-      status: 'accepted',
-      acceptedByMemberId: SYNTHETIC_MEMBERS[0].id,
-    };
-    expect(decodeInvitationRow(encodeInvitationRow(accepted))).toEqual(
-      accepted,
-    );
-    const revoked: Invitation = {
-      ...SYNTHETIC_INVITATIONS[0],
-      status: 'revoked',
-      revokedAt: createdAt,
-    };
-    expect(decodeInvitationRow(encodeInvitationRow(revoked))).toEqual(revoked);
-
-    const unassignedAsset: AssetMetadata = {
-      ...SYNTHETIC_ASSETS[0],
-      id: parseAssetId('asset-synthetic-unassigned'),
-      questId: null,
-    };
-    expect(encodeAssetRow(unassignedAsset)[1]).toBe('');
-    expect(decodeAssetRow(encodeAssetRow(unassignedAsset))).toEqual(
-      unassignedAsset,
-    );
-
-    const request: DurableRequestRecord = {
-      requestKey: '["member:member-robin","key-1"]',
-      actorKey: 'member:member-robin',
-      idempotencyKey: 'key-1',
-      operation: 'transitionQuest',
-      fingerprint: '{"operation":"transitionQuest"}',
-      status: 'completed',
-      createdAt,
-      updatedAt: createdAt,
-      result: { accepted: true },
-    };
-    expect(decodeRequestRow(encodeRequestRow(request))).toEqual(request);
-    const pending: DurableRequestRecord = { ...request, status: 'pending' };
-    expect(decodeRequestRow(encodeRequestRow(pending)).status).toBe('pending');
-  });
-
-  it('rejects malformed JSON cells and request rows', () => {
-    const questRow = encodeQuestRow(SYNTHETIC_FAMILY_QUESTS[0]);
-    questRow[8] = '{broken';
-    expect(() => decodeQuestRow(questRow)).toThrow(/valid JSON/);
-    questRow[8] = '';
-    questRow[9] = '{broken';
-    expect(() => decodeQuestRow(questRow)).toThrow(/valid JSON/);
-
-    const revisionRow = encodeQuestRevisionRow(SYNTHETIC_QUEST_REVISIONS[0]);
-    revisionRow[7] = '{broken';
-    expect(() => decodeQuestRevisionRow(revisionRow)).toThrow(/valid JSON/);
-
-    const requestRow = encodeRequestRow({
-      requestKey: '["member:member-robin","key-1"]',
-      actorKey: 'member:member-robin',
-      idempotencyKey: 'key-1',
-      operation: 'transitionQuest',
-      fingerprint: 'fingerprint',
-      status: 'completed',
-      createdAt,
-      updatedAt: createdAt,
-      result: { ok: true },
+describe('canonical row codecs', () => {
+  it('decodes and encodes members and invitations including historical omissions', () => {
+    const memberRow = rowFor('Members', {
+      id: 'member-robin',
+      identityProviderSubject: 'github:synthetic-robin',
+      displayName: 'Robin',
+      role: 'admin',
+      status: 'active',
+      createdAt: T0,
+      updatedAt: T0,
+      identityProvider: 'github',
+      identitySubject: 'synthetic-robin',
     });
-    const invalidJson = [...requestRow];
-    invalidJson[8] = '{broken';
-    expect(() => decodeRequestRow(invalidJson)).toThrow(/valid JSON/);
-    const nonObjectResult = [...requestRow];
-    nonObjectResult[8] = '"not-object"';
-    expect(() => decodeRequestRow(nonObjectResult)).toThrow(
-      /must be an object/,
+    const member = decodeMemberRow(memberRow);
+    expect(member).toMatchObject({
+      id: 'member-robin',
+      role: 'admin',
+      identityProvider: 'github',
+    });
+    expect(encodeMemberRow(member)).toEqual(memberRow);
+    expect(() =>
+      decodeMemberRow(
+        rowFor('Members', {
+          id: 'member-legacy',
+          displayName: 'Legacy',
+          role: 'member',
+          status: 'active',
+          createdAt: 'not-a-date',
+        }),
+      ),
+    ).toThrow();
+    expect(
+      decodeMemberRow(
+        rowFor('Members', {
+          id: 'member-legacy',
+          displayName: 'Legacy',
+          role: 'member',
+          status: 'active',
+        }),
+      ),
+    ).toEqual({
+      id: 'member-legacy',
+      displayName: 'Legacy',
+      role: 'member',
+      status: 'active',
+    });
+
+    const invitation = SYNTHETIC_INVITATIONS[0];
+    const invitationRow = encodeInvitationRow(invitation);
+    expect(decodeInvitationRow(invitationRow)).toEqual(invitation);
+    expect(
+      decodeInvitationRow(
+        rowFor('Invitations', {
+          id: 'invitation-legacy',
+          tokenHash: 'a'.repeat(64),
+          intendedRole: 'member',
+          expiresAt: '2030-01-01T00:00:00.000Z',
+          status: 'pending',
+        }),
+      ),
+    ).toMatchObject({ id: 'invitation-legacy', status: 'pending' });
+    expect(() =>
+      decodeInvitationRow(
+        rowFor('Invitations', {
+          id: 'invitation-bad',
+          tokenHash: '',
+          intendedRole: 'member',
+          expiresAt: '2030-01-01T00:00:00.000Z',
+          status: 'pending',
+        }),
+      ),
+    ).toThrow();
+  });
+
+  it('decodes characters, quests, progress, revisions, assets and requests', () => {
+    const quest = SYNTHETIC_FAMILY_QUESTS[2];
+    expect(
+      decodeQuestRow(
+        rowFor('Quests', {
+          id: quest.id,
+          title: quest.title,
+          description: quest.description,
+          status: quest.status,
+          revision: quest.revision,
+          updatedAt: quest.updatedAt,
+          completedDate: quest.completedDate ?? '',
+          completedByMemberId: quest.completedByMemberId ?? '',
+        }),
+      ),
+    ).toEqual(quest);
+    expect(() =>
+      decodeQuestRow(
+        rowFor('Quests', {
+          id: quest.id,
+          title: quest.title,
+          description: quest.description,
+          status: quest.status,
+          revision: '',
+          updatedAt: quest.updatedAt,
+        }),
+      ),
+    ).toThrow();
+
+    expect(
+      decodeCharacterRow(
+        rowFor('Characters', {
+          id: 'character-luna',
+          memberId: 'member-robin',
+          name: 'Luna',
+          title: 'Lantern Keeper',
+          revision: 2,
+          updatedAt: T0,
+        }),
+      ),
+    ).toMatchObject({ id: 'character-luna', revision: 2 });
+    expect(
+      decodeCharacterRow(
+        rowFor('Characters', {
+          id: 'character-pet',
+          name: 'Pet',
+        }),
+      ),
+    ).toEqual({ id: 'character-pet', memberId: null, name: 'Pet' });
+
+    const event = SYNTHETIC_PROGRESS_EVENTS[1];
+    expect(
+      decodeProgressRow(
+        rowFor('QuestProgress', {
+          id: event.id,
+          questId: event.questId,
+          eventType: event.type,
+          actorId: event.actorMemberId,
+          occurredAt: event.occurredAt,
+          previousStatus: event.previousStatus,
+          newStatus: event.newStatus,
+          reason: event.reason,
+          relatedEventId: event.relatedEventId,
+          revision: event.revision,
+          note: event.note,
+        }),
+      ),
+    ).toEqual(event);
+
+    expect(
+      decodeRevisionRow(
+        rowFor('Revisions', {
+          id: 'revision-one',
+          entityType: 'quest',
+          entityId: 'quest-one',
+          actorId: 'member-robin',
+          occurredAt: T0,
+          operation: 'created',
+          previousVersion: 0,
+          newVersion: 1,
+          reason: 'Initial',
+          idempotencyKey: 'key-1',
+          schemaVersion: 3,
+          snapshot: JSON.stringify({ id: 'quest-one' }),
+        }),
+      ),
+    ).toMatchObject({
+      id: 'revision-one',
+      snapshot: { id: 'quest-one' },
+    });
+    expect(
+      decodeRevisionRow(
+        rowFor('Revisions', {
+          id: 'revision-legacy',
+          entityType: 'quest',
+          entityId: 'quest-one',
+          operation: 'legacy',
+          newVersion: 1,
+        }),
+      ),
+    ).toMatchObject({ snapshot: null });
+    expect(() =>
+      decodeRevisionRow(
+        rowFor('Revisions', {
+          id: 'revision-bad',
+          entityType: 'quest',
+          entityId: 'quest-one',
+          operation: 'bad',
+          newVersion: 1,
+          snapshot: '{bad json',
+        }),
+      ),
+    ).toThrow();
+
+    const asset = SYNTHETIC_ASSETS[0];
+    expect(
+      decodeAssetRow(
+        rowFor('Assets', {
+          id: asset.id,
+          entityType: asset.entityType,
+          entityId: asset.entityId,
+          purpose: asset.purpose,
+          style: asset.style,
+          theme: asset.theme,
+          driveFileId: asset.driveFileId,
+          version: asset.version,
+          altText: asset.altText,
+          sortOrder: asset.sortOrder,
+          enabled: asset.enabled,
+          fileName: asset.fileName,
+          folder: asset.folder,
+          sha256: asset.checksumSha256,
+        }),
+      ),
+    ).toEqual(asset);
+    expect(() =>
+      decodeAssetRow(
+        rowFor('Assets', {
+          id: 'asset-bad',
+          purpose: 'cover',
+          style: 'rpg',
+          theme: 'any',
+          version: 1,
+          sortOrder: 0,
+          enabled: 'not-bool',
+        }),
+      ),
+    ).toThrow();
+
+    const request = requestFixture();
+    const requestRow = encodeRequestRow(request);
+    expect(decodeRequestRow(requestRow)).toEqual(request);
+    const withOptional = {
+      ...request,
+      targetEntityId: 'quest-one',
+      targetVersion: 1,
+      attemptId: 'attempt-1',
+      attemptCount: 1,
+      claimedAt: T0,
+      leaseUntil: T0,
+      resultReferences: [{ entityType: 'quest', entityId: 'quest-one' }],
+      errorSummary: 'None',
+      processorId: 'processor',
+      processedAt: T0,
+    };
+    expect(decodeRequestRow(encodeRequestRow(withOptional))).toEqual(
+      withOptional,
     );
-    const invalidStatus = [...requestRow];
-    invalidStatus[5] = 'unknown';
-    expect(() => decodeRequestRow(invalidStatus)).toThrow(/must be one of/);
+    expect(() =>
+      decodeRequestRow(
+        rowFor('Requests', {
+          id: 'request-bad',
+          type: 'quest.start',
+          payload: 'not json',
+          requesterId: 'member-robin',
+          requestedAt: T0,
+          status: 'pending',
+          updatedAt: T0,
+          revision: 1,
+          idempotencyKey: 'key-1',
+        }),
+      ),
+    ).toThrow();
+    expect(() =>
+      decodeRequestRow(
+        rowFor('Requests', {
+          id: 'request-bad',
+          type: 'quest.start',
+          requesterId: 'member-robin',
+          requestedAt: T0,
+          status: 'pending',
+          updatedAt: T0,
+          revision: 1,
+          idempotencyKey: 'key-1',
+        }),
+      ),
+    ).toThrow(/payload/);
+  });
+
+  it('decodes table rows, rejects missing headers and parses meta rows', () => {
+    const header = [...FAMILY_QUEST_SHEET_HEADERS['Members']];
+    const rows = [
+      header,
+      rowFor('Members', {
+        id: 'member-robin',
+        displayName: 'Robin',
+        role: 'admin',
+        status: 'active',
+      }),
+      ['', '', '', '', '', '', '', '', ''],
+    ];
+    expect(decodeTableRows('Members', rows, decodeMemberRow)).toHaveLength(1);
+    expect(() => decodeTableRows('Members', [], decodeMemberRow)).toThrow(
+      /missing headers/,
+    );
+    expect(
+      decodeMetaRows([
+        ['key', 'value'],
+        ['schemaVersion', '3'],
+        ['', ''],
+        [4, 'bad'],
+      ]),
+    ).toEqual({ schemaVersion: '3' });
+    expect(() =>
+      decodeMemberRow(
+        rowFor('Members', {
+          id: 'member-bad',
+          displayName: 'Bad',
+          role: 'admin',
+          status: 'active',
+          createdAt: T0,
+          identityProvider: 'github',
+          identitySubject: '',
+        }),
+      ),
+    ).toThrow();
   });
 });

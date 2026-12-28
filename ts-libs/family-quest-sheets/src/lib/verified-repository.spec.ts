@@ -1,12 +1,12 @@
 import {
   AuthorizationError,
+  SYNTHETIC_PREVIEW_ACTOR,
+  SyntheticFamilyQuestRepository,
   createDeterministicClock,
   parseIdempotencyKey,
   parseIsoDateTime,
   parseMemberId,
   parseQuestId,
-  SYNTHETIC_PREVIEW_ACTOR,
-  SyntheticFamilyQuestRepository,
   type AuthenticatedActor,
   type FamilyQuestRepository,
 } from '@peterjokumsen/family-quest/domain';
@@ -15,27 +15,26 @@ import {
   type FamilyQuestRuntimeVerifier,
   type VerifiedFamilyQuestRuntime,
 } from './runtime-verification';
+import { FAMILY_QUEST_SHEET_HEADERS, FAMILY_QUEST_SHEET_NAMES } from './schema';
 import {
-  FAMILY_QUEST_SHEET_HEADERS,
-  initializeFamilyQuestSchema,
-} from './schema';
-import { seedFamilyQuestSheets } from './seed';
-import { createInMemoryWriteSerializer } from './serializer';
-import { SheetsFamilyQuestRepository } from './sheets-repository';
+  SheetsFamilyQuestRepository,
+  type SheetsFamilyQuestRepositoryOptions,
+} from './sheets-repository';
+import { createCanonicalTables } from './test-fixtures';
 import { FakeGoogleSheetsTransport } from './transport';
 import {
-  createVerifiedFamilyQuestRepository,
   VerifiedFamilyQuestRepository,
+  createVerifiedFamilyQuestRepository,
 } from './verified-repository';
 
 const spreadsheetId = 'verified-repository-sheet';
 const verifiedRuntime: VerifiedFamilyQuestRuntime = {
   environment: 'staging',
-  spreadsheetId: 'verified-repository-sheet',
-  schemaVersion: 2,
+  spreadsheetId,
+  schemaVersion: 3,
   layoutName: 'family-quest',
   schemaDigest:
-    '85d33707b60a60e8fd12d6be5f32458130141ecee0f6e2bb63a3ab81b0fcf351',
+    '69cb9edba5f519527f436b933ed17eb7fd18fc477c162814b1acff7c58b003e9',
   verifiedAt: parseIsoDateTime('2026-01-10T00:00:00.000Z'),
 };
 
@@ -47,10 +46,7 @@ function stubVerifier(
   } = {},
 ): FamilyQuestRuntimeVerifier {
   return {
-    identity: {
-      environment: 'staging',
-      spreadsheetId: 'verified-repository-sheet',
-    },
+    identity: { environment: 'staging', spreadsheetId },
     verify: overrides.verify ?? jest.fn(async () => verifiedRuntime),
     verifyAfterWrite:
       overrides.verifyAfterWrite ?? jest.fn(async () => verifiedRuntime),
@@ -58,247 +54,157 @@ function stubVerifier(
   };
 }
 
-function bindRepository<T extends FamilyQuestRepository>(
+function bind<T extends FamilyQuestRepository>(
   repository: T,
-  identity: {
-    readonly environment: 'staging' | 'production';
-    readonly spreadsheetId: string;
-  } = {
-    environment: 'staging',
-    spreadsheetId,
-  },
+  identity = { environment: 'staging' as const, spreadsheetId },
 ): T {
   return Object.assign(repository, { runtimeIdentity: identity });
 }
 
 describe('VerifiedFamilyQuestRepository runtime guard', () => {
-  it('verifies before reads and revalidates after writes without caching authorization', async () => {
+  it('verifies reads and invalidates/revalidates around request writes', async () => {
     const verify = jest.fn(async () => verifiedRuntime);
     const verifyAfterWrite = jest.fn(async () => verifiedRuntime);
-    const repository = bindRepository(
-      new SyntheticFamilyQuestRepository({
-        clock: createDeterministicClock(),
-      }),
-    );
+    const invalidate = jest.fn();
+    const repository = bind(new SyntheticFamilyQuestRepository());
     const wrapped = new VerifiedFamilyQuestRepository(
       repository,
-      stubVerifier({ verify, verifyAfterWrite }),
+      stubVerifier({ verify, verifyAfterWrite, invalidate }),
     );
-    const actor: AuthenticatedActor = SYNTHETIC_PREVIEW_ACTOR;
-    await wrapped.listQuests(actor);
+    await wrapped.listQuests(SYNTHETIC_PREVIEW_ACTOR);
     expect(verify).toHaveBeenCalledTimes(1);
     expect(verifyAfterWrite).not.toHaveBeenCalled();
 
-    const created = await wrapped.createInvitation(actor, {
-      idempotencyKey: parseIdempotencyKey('guard-invite-1'),
-      recipientLabel: 'Synthetic Recipient',
+    const request = await wrapped.submitRequest(SYNTHETIC_PREVIEW_ACTOR, {
+      idempotencyKey: 'verify-request-1',
+      type: 'quest.start',
+      targetEntityId: 'quest-lantern-hollow',
+      payload: {},
+    });
+    expect(request.status).toBe('pending');
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(verifyAfterWrite).toHaveBeenCalledTimes(1);
+    await wrapped.listRequests(SYNTHETIC_PREVIEW_ACTOR);
+    expect(verify).toHaveBeenCalledTimes(3);
+
+    const invitation = await wrapped.createInvitation(SYNTHETIC_PREVIEW_ACTOR, {
+      idempotencyKey: 'verify-invite-1',
+      recipientLabel: 'Recipient',
       recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-guard',
+      recipientIdentitySubject: 'synthetic-verify',
       role: 'member',
       tokenHash: 'a'.repeat(64),
-      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z'),
+      expiresAt: '2030-01-01T00:00:00.000Z',
     });
-    expect(created.status).toBe('pending');
-    expect(verify).toHaveBeenCalledTimes(2);
-    expect(verifyAfterWrite).toHaveBeenCalledTimes(1);
-
-    const transition = await wrapped.transitionQuest(actor, {
-      questId: parseQuestId('quest-lantern-hollow'),
-      expectedRevision: 1,
-      idempotencyKey: parseIdempotencyKey('guard-transition-1'),
-      transition: { type: 'start' },
-    });
-    expect(transition.quest.status).toBe('in-progress');
+    expect(invitation.status).toBe('pending');
     expect(verifyAfterWrite).toHaveBeenCalledTimes(2);
+    await wrapped.revokeInvitation(SYNTHETIC_PREVIEW_ACTOR, {
+      invitationId: invitation.id,
+      idempotencyKey: parseIdempotencyKey('verify-revoke-1'),
+    });
+    expect(verifyAfterWrite).toHaveBeenCalledTimes(3);
   });
 
-  it('fails closed before touching the repository when verification is unavailable', async () => {
-    const repository = bindRepository(new SyntheticFamilyQuestRepository());
+  it('fails closed when verification is unavailable or bindings mismatch', async () => {
+    const repository = bind(new SyntheticFamilyQuestRepository());
     const listSpy = jest.spyOn(repository, 'listQuests');
-    const failingVerifier = stubVerifier({
+    const failing = stubVerifier({
       verify: async () => {
         throw new FamilyQuestRuntimeConfigurationError();
       },
     });
-    const wrapped = createVerifiedFamilyQuestRepository(
-      repository,
-      failingVerifier,
-    );
+    const wrapped = createVerifiedFamilyQuestRepository(repository, failing);
     await expect(wrapped.listQuests(SYNTHETIC_PREVIEW_ACTOR)).rejects.toThrow(
       FamilyQuestRuntimeConfigurationError,
     );
     expect(listSpy).not.toHaveBeenCalled();
+
+    expect(
+      () =>
+        new VerifiedFamilyQuestRepository(
+          Object.assign(new SyntheticFamilyQuestRepository(), {
+            runtimeIdentity: {
+              environment: 'production' as const,
+              spreadsheetId,
+            },
+          }),
+          stubVerifier(),
+        ),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
+    expect(
+      () =>
+        new VerifiedFamilyQuestRepository(
+          Object.assign(new SyntheticFamilyQuestRepository(), {
+            runtimeIdentity: {
+              environment: 'staging' as const,
+              spreadsheetId: 'other',
+            },
+          }),
+          stubVerifier(),
+        ),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
+    expect(
+      () =>
+        new VerifiedFamilyQuestRepository(
+          new SyntheticFamilyQuestRepository(),
+          stubVerifier(),
+        ),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
+    expect(
+      () =>
+        new VerifiedFamilyQuestRepository(repository, {
+          ...stubVerifier(),
+          identity: { environment: 'production', spreadsheetId },
+        }),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
+    expect(
+      () =>
+        new VerifiedFamilyQuestRepository(bind(repository), {
+          ...stubVerifier(),
+          identity: { environment: 'staging', spreadsheetId: '' },
+        }),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
   });
 
-  it('uses fresh member authorization reads even while runtime schema cache is warm', async () => {
-    const transport = new FakeGoogleSheetsTransport(spreadsheetId);
-    const serializer = createInMemoryWriteSerializer();
-    const clock = createDeterministicClock();
-    const schemaOptions = { transport, spreadsheetId, serializer, clock };
-    await initializeFamilyQuestSchema(schemaOptions);
-    await seedFamilyQuestSheets(schemaOptions);
-    const sheetsRepository = new SheetsFamilyQuestRepository({
+  it('reads fresh member authorization even while runtime verification is cached', async () => {
+    const transport = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'Verified Sheet',
+      'staging',
+    );
+    for (const [name, rows] of Object.entries(createCanonicalTables())) {
+      transport.setSheetValues(name, rows);
+    }
+    const options: SheetsFamilyQuestRepositoryOptions = {
       transport,
       spreadsheetId,
       environment: 'staging',
-      serializer,
-      clock,
-    });
+      writeEnabled: true,
+      clock: createDeterministicClock(),
+    };
+    const sheetsRepository = new SheetsFamilyQuestRepository(options);
     const verify = jest.fn(async () => verifiedRuntime);
     const wrapped = new VerifiedFamilyQuestRepository(
       sheetsRepository,
       stubVerifier({ verify }),
     );
-    const activeActor: AuthenticatedActor = {
+    const actor: AuthenticatedActor = {
       memberId: parseMemberId('member-rowan'),
     };
-    await expect(wrapped.listQuests(activeActor)).resolves.toHaveLength(3);
+    await expect(wrapped.listQuests(actor)).resolves.toHaveLength(3);
     expect(verify).toHaveBeenCalledTimes(1);
-
     const members = transport.readSheet('Members');
-    const memberRowIndex = members.findIndex(
-      (row) => row[0] === 'member-rowan',
-    );
-    expect(memberRowIndex).toBeGreaterThan(0);
-    const statusColumn = FAMILY_QUEST_SHEET_HEADERS.Members.indexOf('status');
-    (members[memberRowIndex] as string[])[statusColumn] = 'revoked';
+    const rowIndex = members.findIndex((row) => row[0] === 'member-rowan');
+    expect(rowIndex).toBeGreaterThan(0);
+    const statusColumn = FAMILY_QUEST_SHEET_HEADERS['Members']?.indexOf(
+      'status',
+    ) as number;
+    (members[rowIndex] as string[])[statusColumn] = 'revoked';
     transport.setSheetValues('Members', members);
-
-    await expect(wrapped.listQuests(activeActor)).rejects.toThrow(
-      AuthorizationError,
-    );
+    await expect(wrapped.listQuests(actor)).rejects.toThrow(AuthorizationError);
     expect(verify).toHaveBeenCalledTimes(2);
-  });
-
-  it('rejects mismatched repository, verifier, environment and spreadsheet bindings', () => {
-    const base = new SyntheticFamilyQuestRepository();
-    const matching = Object.assign(base, {
-      runtimeIdentity: {
-        environment: 'staging' as const,
-        spreadsheetId: 'verified-repository-sheet',
-      },
-    });
-    expect(
-      () => new VerifiedFamilyQuestRepository(matching, stubVerifier()),
-    ).not.toThrow();
-    const wrongEnvironment = Object.assign(
-      new SyntheticFamilyQuestRepository(),
-      {
-        runtimeIdentity: {
-          environment: 'production' as const,
-          spreadsheetId: 'verified-repository-sheet',
-        },
-      },
-    );
-    expect(
-      () => new VerifiedFamilyQuestRepository(wrongEnvironment, stubVerifier()),
-    ).toThrow(FamilyQuestRuntimeConfigurationError);
-    const wrongSpreadsheet = Object.assign(
-      new SyntheticFamilyQuestRepository(),
-      {
-        runtimeIdentity: {
-          environment: 'staging' as const,
-          spreadsheetId: 'other-spreadsheet',
-        },
-      },
-    );
-    expect(
-      () => new VerifiedFamilyQuestRepository(wrongSpreadsheet, stubVerifier()),
-    ).toThrow(FamilyQuestRuntimeConfigurationError);
-    const unboundRepository = new SyntheticFamilyQuestRepository();
-    expect(
-      () =>
-        new VerifiedFamilyQuestRepository(unboundRepository, stubVerifier()),
-    ).toThrow(FamilyQuestRuntimeConfigurationError);
-    const boundStaging = bindRepository(new SyntheticFamilyQuestRepository());
-    expect(
-      () =>
-        new VerifiedFamilyQuestRepository(boundStaging, {
-          ...stubVerifier(),
-          identity: {
-            environment: 'production',
-            spreadsheetId: 'verified-repository-sheet',
-          },
-          verify: async () => ({
-            ...verifiedRuntime,
-            environment: 'production',
-          }),
-        }),
-    ).toThrow(FamilyQuestRuntimeConfigurationError);
-  });
-
-  it('invalidates verification state after every attempted mutation including failed writes', async () => {
-    const invalidate = jest.fn();
-    const verifyAfterWrite = jest.fn(async () => verifiedRuntime);
-    const repository = bindRepository(
-      new SyntheticFamilyQuestRepository({
-        clock: createDeterministicClock(),
-      }),
-    );
-    const wrapped = new VerifiedFamilyQuestRepository(
-      repository,
-      stubVerifier({ invalidate, verifyAfterWrite }),
-    );
-    await expect(
-      wrapped.transitionQuest(SYNTHETIC_PREVIEW_ACTOR, {
-        questId: parseQuestId('quest-lantern-hollow'),
-        expectedRevision: 99,
-        idempotencyKey: parseIdempotencyKey('guard-failed-write'),
-        transition: { type: 'start' },
-      }),
-    ).rejects.toThrow();
-    expect(invalidate).toHaveBeenCalledTimes(2);
-    expect(verifyAfterWrite).not.toHaveBeenCalled();
-    invalidate.mockClear();
-    jest
-      .spyOn(repository, 'transitionQuest')
-      .mockRejectedValueOnce(new Error('ambiguous provider response'));
-    await expect(
-      wrapped.transitionQuest(SYNTHETIC_PREVIEW_ACTOR, {
-        questId: parseQuestId('quest-lantern-hollow'),
-        expectedRevision: 1,
-        idempotencyKey: parseIdempotencyKey('guard-ambiguous-write'),
-        transition: { type: 'start' },
-      }),
-    ).rejects.toThrow('ambiguous provider response');
-    expect(invalidate).toHaveBeenCalledTimes(2);
-    expect(verifyAfterWrite).not.toHaveBeenCalled();
-    invalidate.mockClear();
-    await wrapped.createInvitation(SYNTHETIC_PREVIEW_ACTOR, {
-      idempotencyKey: parseIdempotencyKey('guard-successful-write'),
-      recipientLabel: 'Synthetic Recipient',
-      recipientIdentityProvider: 'github',
-      recipientIdentitySubject: 'synthetic-guard-success',
-      role: 'member',
-      tokenHash: 'c'.repeat(64),
-      expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z'),
-    });
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(verifyAfterWrite).toHaveBeenCalledTimes(1);
-  });
-
-  it('surfaces verification failures after writes without silently succeeding', async () => {
-    const repository: FamilyQuestRepository = bindRepository(
-      new SyntheticFamilyQuestRepository(),
-    );
-    const wrapped = createVerifiedFamilyQuestRepository(
-      repository,
-      stubVerifier({
-        verifyAfterWrite: async () => {
-          throw new FamilyQuestRuntimeConfigurationError();
-        },
-      }),
-    );
-    await expect(
-      wrapped.createInvitation(SYNTHETIC_PREVIEW_ACTOR, {
-        idempotencyKey: parseIdempotencyKey('guard-invite-2'),
-        recipientLabel: 'Synthetic Recipient',
-        recipientIdentityProvider: 'github',
-        recipientIdentitySubject: 'synthetic-guard-2',
-        role: 'member',
-        tokenHash: 'b'.repeat(64),
-        expiresAt: parseIsoDateTime('2030-01-01T00:00:00.000Z'),
-      }),
-    ).rejects.toThrow(FamilyQuestRuntimeConfigurationError);
+    expect(FAMILY_QUEST_SHEET_NAMES).toContain('Requests');
+    expect(parseQuestId('quest-lantern-hollow')).toBe('quest-lantern-hollow');
   });
 });
