@@ -111,11 +111,30 @@ function assertTransportEnvironment(
   }
 }
 
+function assertSheetsTransportBinding(
+  transport: unknown,
+  config: FamilyQuestRuntimeConfig,
+): void {
+  assertTransportEnvironment(transport, config.environment);
+  const spreadsheetId = (transport as { readonly spreadsheetId?: unknown })
+    .spreadsheetId;
+  if (spreadsheetId !== config.spreadsheetId) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
+}
+
 async function verifyEnabledAssets(
   options: FamilyQuestRuntimeVerificationOptions,
   assets: readonly AssetRecordV2[],
 ): Promise<void> {
-  const enabledAssets = assets.filter((asset) => asset.enabled);
+  const enabledAssets = assets.filter(
+    (asset) =>
+      asset.enabled ||
+      asset.driveFileId !== undefined ||
+      asset.sha256 !== undefined ||
+      asset.storageProvider !== undefined ||
+      asset.fileName !== undefined,
+  );
   if (enabledAssets.length === 0) {
     return;
   }
@@ -131,7 +150,12 @@ async function verifyEnabledAssets(
       asset.fileName === undefined ||
       asset.mediaType === undefined ||
       asset.byteSize === undefined ||
-      asset.sha256 === undefined
+      asset.sha256 === undefined ||
+      asset.altText === undefined ||
+      asset.altText.trim() === '' ||
+      asset.ownerMemberId === undefined ||
+      asset.kind !== 'image' ||
+      asset.visibility !== 'private'
     ) {
       throw new FamilyQuestRuntimeConfigurationError();
     }
@@ -163,10 +187,7 @@ async function performVerification(
 ): Promise<VerifiedFamilyQuestRuntime> {
   try {
     validateConfig(options.config);
-    assertTransportEnvironment(
-      options.sheetsTransport,
-      options.config.environment,
-    );
+    assertSheetsTransportBinding(options.sheetsTransport, options.config);
     assertTransportEnvironment(
       options.driveTransport,
       options.config.environment,

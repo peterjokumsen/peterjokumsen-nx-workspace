@@ -45,6 +45,7 @@ export interface BatchUpdateSpreadsheetRequest {
 }
 
 export interface GoogleSheetsTransport {
+  readonly spreadsheetId?: string;
   getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata>;
   batchGetValues(
     spreadsheetId: string,
@@ -425,7 +426,7 @@ export class FakeGoogleSheetsTransport implements GoogleSheetsTransport {
   private readonly failures: QueuedFailure[] = [];
 
   constructor(
-    private readonly spreadsheetId = 'synthetic-family-quest-sheet',
+    readonly spreadsheetId = 'synthetic-family-quest-sheet',
     private readonly spreadsheetTitle = 'Family Quest Synthetic',
     environment?: 'staging' | 'production',
   ) {

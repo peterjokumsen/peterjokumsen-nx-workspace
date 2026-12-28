@@ -17,7 +17,7 @@ export interface GoogleSheetsTransportOptions {
 
 export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
   readonly environment: 'staging' | 'production';
-  private readonly spreadsheetId: string;
+  readonly spreadsheetId: string;
   private readonly fetchImpl: typeof fetch;
   private readonly accessTokenFactory: () => Promise<string>;
 
@@ -39,6 +39,12 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
         );
         return exchangeServiceAccountToken(jwt, fetchImpl);
       };
+    }
+  }
+
+  private assertBoundSpreadsheet(spreadsheetId: string): void {
+    if (spreadsheetId !== this.spreadsheetId) {
+      throw new SheetsTransportError('Spreadsheet binding mismatch.', 403);
     }
   }
 
@@ -67,6 +73,7 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
   }
 
   async getSpreadsheet(spreadsheetId: string): Promise<SpreadsheetMetadata> {
+    this.assertBoundSpreadsheet(spreadsheetId);
     const response = await this.request(
       `/${spreadsheetId}?fields=spreadsheetId,properties.title,sheets.properties`,
     );
@@ -77,6 +84,7 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
     spreadsheetId: string,
     ranges: readonly string[],
   ): Promise<readonly SheetsTransportValueRange[]> {
+    this.assertBoundSpreadsheet(spreadsheetId);
     const params = new URLSearchParams({
       valueRenderOption: 'UNFORMATTED_VALUE',
     });
@@ -97,6 +105,7 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
     data: readonly SheetsTransportDataUpdate[],
     valueInputOption: 'RAW' | 'USER_ENTERED' = 'RAW',
   ): Promise<void> {
+    this.assertBoundSpreadsheet(spreadsheetId);
     await this.request(`/${spreadsheetId}/values:batchUpdate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -108,6 +117,7 @@ export class GoogleSheetsHttpTransport implements GoogleSheetsTransport {
     spreadsheetId: string,
     requests: readonly BatchUpdateSpreadsheetRequest[],
   ): Promise<void> {
+    this.assertBoundSpreadsheet(spreadsheetId);
     await this.request(`/${spreadsheetId}:batchUpdate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

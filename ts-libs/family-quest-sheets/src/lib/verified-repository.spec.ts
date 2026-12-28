@@ -58,13 +58,28 @@ function stubVerifier(
   };
 }
 
+function bindRepository<T extends FamilyQuestRepository>(
+  repository: T,
+  identity: {
+    readonly environment: 'staging' | 'production';
+    readonly spreadsheetId: string;
+  } = {
+    environment: 'staging',
+    spreadsheetId,
+  },
+): T {
+  return Object.assign(repository, { runtimeIdentity: identity });
+}
+
 describe('VerifiedFamilyQuestRepository runtime guard', () => {
   it('verifies before reads and revalidates after writes without caching authorization', async () => {
     const verify = jest.fn(async () => verifiedRuntime);
     const verifyAfterWrite = jest.fn(async () => verifiedRuntime);
-    const repository = new SyntheticFamilyQuestRepository({
-      clock: createDeterministicClock(),
-    });
+    const repository = bindRepository(
+      new SyntheticFamilyQuestRepository({
+        clock: createDeterministicClock(),
+      }),
+    );
     const wrapped = new VerifiedFamilyQuestRepository(
       repository,
       stubVerifier({ verify, verifyAfterWrite }),
@@ -98,7 +113,7 @@ describe('VerifiedFamilyQuestRepository runtime guard', () => {
   });
 
   it('fails closed before touching the repository when verification is unavailable', async () => {
-    const repository = new SyntheticFamilyQuestRepository();
+    const repository = bindRepository(new SyntheticFamilyQuestRepository());
     const listSpy = jest.spyOn(repository, 'listQuests');
     const failingVerifier = stubVerifier({
       verify: async () => {
@@ -125,6 +140,7 @@ describe('VerifiedFamilyQuestRepository runtime guard', () => {
     const sheetsRepository = new SheetsFamilyQuestRepository({
       transport,
       spreadsheetId,
+      environment: 'staging',
       serializer,
       clock,
     });
@@ -189,31 +205,36 @@ describe('VerifiedFamilyQuestRepository runtime guard', () => {
     expect(
       () => new VerifiedFamilyQuestRepository(wrongSpreadsheet, stubVerifier()),
     ).toThrow(FamilyQuestRuntimeConfigurationError);
+    const unboundRepository = new SyntheticFamilyQuestRepository();
     expect(
       () =>
-        new VerifiedFamilyQuestRepository(
-          new SyntheticFamilyQuestRepository(),
-          {
-            ...stubVerifier(),
-            identity: {
-              environment: 'production',
-              spreadsheetId: 'verified-repository-sheet',
-            },
-            verify: async () => ({
-              ...verifiedRuntime,
-              environment: 'production',
-            }),
+        new VerifiedFamilyQuestRepository(unboundRepository, stubVerifier()),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
+    const boundStaging = bindRepository(new SyntheticFamilyQuestRepository());
+    expect(
+      () =>
+        new VerifiedFamilyQuestRepository(boundStaging, {
+          ...stubVerifier(),
+          identity: {
+            environment: 'production',
+            spreadsheetId: 'verified-repository-sheet',
           },
-        ),
-    ).not.toThrow();
+          verify: async () => ({
+            ...verifiedRuntime,
+            environment: 'production',
+          }),
+        }),
+    ).toThrow(FamilyQuestRuntimeConfigurationError);
   });
 
   it('invalidates verification state after every attempted mutation including failed writes', async () => {
     const invalidate = jest.fn();
     const verifyAfterWrite = jest.fn(async () => verifiedRuntime);
-    const repository = new SyntheticFamilyQuestRepository({
-      clock: createDeterministicClock(),
-    });
+    const repository = bindRepository(
+      new SyntheticFamilyQuestRepository({
+        clock: createDeterministicClock(),
+      }),
+    );
     const wrapped = new VerifiedFamilyQuestRepository(
       repository,
       stubVerifier({ invalidate, verifyAfterWrite }),
@@ -257,8 +278,9 @@ describe('VerifiedFamilyQuestRepository runtime guard', () => {
   });
 
   it('surfaces verification failures after writes without silently succeeding', async () => {
-    const repository: FamilyQuestRepository =
-      new SyntheticFamilyQuestRepository();
+    const repository: FamilyQuestRepository = bindRepository(
+      new SyntheticFamilyQuestRepository(),
+    );
     const wrapped = createVerifiedFamilyQuestRepository(
       repository,
       stubVerifier({

@@ -535,6 +535,17 @@ describe('Family Quest runtime schema and digest verification', () => {
     ]);
     assetsTables.Assets.push(
       encodeAssetRowV2({
+        id: 'asset-disabled-placeholder',
+        purpose: 'avatar',
+        style: 'pixel',
+        theme: 'any',
+        version: 1,
+        sortOrder: 0,
+        enabled: false,
+      }),
+    );
+    assetsTables.Assets.push(
+      encodeAssetRowV2({
         id: 'asset-runtime-portrait',
         screen: 'home',
         purpose: 'background',
@@ -656,28 +667,61 @@ describe('Family Quest runtime schema and digest verification', () => {
       },
       (ctx) => {
         const rows = ctx.sheets.readSheet('Assets');
-        const row = [...(rows[1] as unknown[])];
+        const row = [...(rows[2] as unknown[])];
         row[7] = schemaAssetFileId;
         ctx.sheets.setSheetValues('Assets', [
           rows[0] as string[],
+          rows[1] as string[],
           row as string[],
         ]);
       },
       (ctx) => {
         const rows = ctx.sheets.readSheet('Assets');
-        const row = [...(rows[1] as unknown[])];
+        const row = [...(rows[2] as unknown[])];
         row[20] = 99;
         ctx.sheets.setSheetValues('Assets', [
           rows[0] as string[],
+          rows[1] as string[],
           row as string[],
         ]);
       },
       (ctx) => {
         const rows = ctx.sheets.readSheet('Assets');
-        const row = [...(rows[1] as unknown[])];
+        const row = [...(rows[2] as unknown[])];
         row[21] = 'synthetic';
         ctx.sheets.setSheetValues('Assets', [
           rows[0] as string[],
+          rows[1] as string[],
+          row as string[],
+        ]);
+      },
+      (ctx) => {
+        const rows = ctx.sheets.readSheet('Assets');
+        const row = [...(rows[2] as unknown[])];
+        row[11] = 'false';
+        ctx.sheets.setSheetValues('Assets', [
+          rows[0] as string[],
+          rows[1] as string[],
+          row as string[],
+        ]);
+        ctx.drive.setFile(
+          {
+            id: assetFileId,
+            name: 'background.png',
+            mimeType: 'image/png',
+            parents: [assetsFolderId],
+          },
+          new TextEncoder().encode('tampered-disabled-asset-content'),
+        );
+      },
+      (ctx) => {
+        const rows = ctx.sheets.readSheet('Assets');
+        const row = [...(rows[2] as unknown[])];
+        row[11] = 'false';
+        row[17] = '';
+        ctx.sheets.setSheetValues('Assets', [
+          rows[0] as string[],
+          rows[1] as string[],
           row as string[],
         ]);
       },
@@ -709,5 +753,26 @@ describe('Family Quest runtime schema and digest verification', () => {
       driveTransport: missingFolderConfig.drive,
     });
     await expectGenericRejection(result);
+  });
+
+  it('rejects transporters bound to a different spreadsheet identity', async () => {
+    const foreignTransport = new FakeGoogleSheetsTransport(
+      'other-spreadsheet',
+      'Other Sheet',
+      'staging',
+    );
+    await expectGenericRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: foreignTransport,
+        driveTransport: createDriveTransport('staging'),
+      }),
+    );
+    const verifier = createFamilyQuestRuntimeVerifier({
+      config: config(),
+      sheetsTransport: foreignTransport,
+      driveTransport: createDriveTransport('staging'),
+    });
+    await expectGenericRejection(verifier.verify());
   });
 });

@@ -67,10 +67,12 @@ function assertRuntimeBinding(
     throw new FamilyQuestRuntimeConfigurationError();
   }
   const boundIdentity = repositoryIdentity(repository);
+  if (boundIdentity === undefined) {
+    throw new FamilyQuestRuntimeConfigurationError();
+  }
   if (
-    boundIdentity !== undefined &&
-    (boundIdentity.environment !== verifierIdentity.environment ||
-      boundIdentity.spreadsheetId !== verifierIdentity.spreadsheetId)
+    boundIdentity.environment !== verifierIdentity.environment ||
+    boundIdentity.spreadsheetId !== verifierIdentity.spreadsheetId
   ) {
     throw new FamilyQuestRuntimeConfigurationError();
   }
