@@ -393,4 +393,40 @@ describe('Family Quest runtime schema and digest verification', () => {
     await expectRejection(failing.verify(), 'provider');
     await expectRejection(failing.verify(), 'provider');
   });
+
+  it('verifies enabled private assets with production purpose and style vocabulary', async () => {
+    for (const overrides of [
+      { purpose: 'map', style: 'pixel-art' },
+      { purpose: 'crest', style: 'any' },
+      { purpose: 'card', style: 'pixel-art' },
+    ] as const) {
+      await expect(
+        verifyFamilyQuestRuntime({
+          config: config(),
+          sheetsTransport: createSheetsTransport('staging', tables(overrides)),
+          driveTransport: createDriveTransport(),
+          clock: { now: () => T0 },
+        }),
+      ).resolves.toMatchObject({
+        schemaVersion: 3,
+        layoutName: 'family-quest',
+        schemaDigest: FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
+      });
+    }
+    await expectRejection(
+      verifyFamilyQuestRuntime({
+        config: config(),
+        sheetsTransport: createSheetsTransport(
+          'staging',
+          tables({
+            purpose: 'map',
+            style: 'pixel-art',
+            driveFileId: schemaAssetFileId,
+          }),
+        ),
+        driveTransport: createDriveTransport(),
+      }),
+      'enabled-assets',
+    );
+  });
 });

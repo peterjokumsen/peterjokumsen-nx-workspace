@@ -3,6 +3,12 @@ import {
   SyntheticFamilyQuestRepository,
   createDeterministicClock,
   createSyntheticFamilyQuestEnvironment,
+  parseCharacterId,
+  parseIsoDate,
+  parseIsoDateTime,
+  parseProgressEventId,
+  parseQuestId,
+  parseRevisionId,
   type FamilyQuestRepository,
   type Member,
   type MemberRole,
@@ -1187,5 +1193,145 @@ describe('Family Quest API composition root', () => {
         }),
       ]),
     );
+  });
+
+  it('serves and targets production-shaped unprefixed content IDs with date-only history', async () => {
+    const repository = new SyntheticFamilyQuestRepository({
+      members: SYNTHETIC_MEMBERS,
+      quests: [
+        {
+          id: parseQuestId('lantern-hollow'),
+          title: 'The Lantern of Ember Hollow',
+          description: 'Gather stories.',
+          status: 'open',
+          revision: 2,
+          updatedAt: parseIsoDate('2025-11-03'),
+        },
+        {
+          id: parseQuestId('picnic-2'),
+          title: 'Picnic in Clover Meadow',
+          objective: 'Pack a basket and share memories.',
+          status: 'in-progress',
+          revision: 1,
+          updatedAt: parseIsoDate('2025-11-04'),
+        },
+      ],
+      characters: [
+        {
+          id: parseCharacterId('luna'),
+          memberId: SYNTHETIC_MEMBERS[0].id,
+          name: 'Luna',
+          title: 'Lantern Keeper',
+          revision: 2,
+          updatedAt: parseIsoDate('2025-11-02'),
+        },
+      ],
+      revisions: [
+        {
+          id: parseRevisionId('revision-lantern-hollow-1'),
+          entityType: 'quest',
+          entityId: 'lantern-hollow',
+          actorId: SYNTHETIC_MEMBERS[0].id,
+          occurredAt: parseIsoDateTime('2025-11-03T00:00:00.000Z'),
+          operation: 'imported',
+          newVersion: 2,
+          snapshot: { id: 'lantern-hollow' },
+        },
+      ],
+      progressEvents: [
+        {
+          id: parseProgressEventId('lantern-event-1'),
+          questId: parseQuestId('lantern-hollow'),
+          type: 'imported-completion',
+          occurredAt: parseIsoDate('2025-11-01'),
+        },
+      ],
+    });
+    const { api } = setup({}, repository);
+
+    const quests = await api.handle(request('GET', '/api/quests', rowan));
+    expect(quests.status).toBe(200);
+    expect(quests.body).toMatchObject({
+      quests: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'lantern-hollow',
+          updatedAt: '2025-11-03',
+        }),
+        expect.objectContaining({
+          id: 'picnic-2',
+          objective: 'Pack a basket and share memories.',
+          updatedAt: '2025-11-04',
+        }),
+      ]),
+    });
+    const historicalQuest = (
+      quests.body as {
+        quests: readonly Record<string, unknown>[];
+      }
+    ).quests.find((quest) => quest['id'] === 'picnic-2');
+    expect(historicalQuest).not.toHaveProperty('description');
+    const guild = await api.handle(request('GET', '/api/guild', rowan));
+    expect(guild.body).toMatchObject({
+      characters: [
+        {
+          id: 'luna',
+          updatedAt: parseIsoDate('2025-11-02'),
+        },
+      ],
+    });
+    const revisions = await api.handle(
+      request('GET', '/api/quests/lantern-hollow/revisions', rowan),
+    );
+    expect(revisions.status).toBe(200);
+    expect(revisions.body).toMatchObject({
+      revisions: [
+        {
+          id: 'revision-lantern-hollow-1',
+          entityId: 'lantern-hollow',
+          revertible: true,
+        },
+      ],
+    });
+
+    const start = await api.handle(
+      request('POST', '/api/requests', robin, {
+        idempotencyKey: 'production-api-start',
+        type: 'quest.start',
+        targetEntityId: 'lantern-hollow',
+        targetVersion: 2,
+        payload: {},
+      }),
+    );
+    expect(start.status).toBe(201);
+    expect(start.body).toMatchObject({
+      request: { targetEntityId: 'lantern-hollow', status: 'pending' },
+    });
+    const edit = await api.handle(
+      request('POST', '/api/requests', robin, {
+        idempotencyKey: 'production-api-edit',
+        type: 'content.edit',
+        targetEntityId: 'luna',
+        payload: {
+          entityType: 'character',
+          changes: { title: 'Story Keeper' },
+        },
+      }),
+    );
+    expect(edit.status).toBe(201);
+    expect(edit.body).toMatchObject({
+      request: { targetEntityId: 'luna', status: 'pending' },
+    });
+
+    for (const invalidTarget of ['missing-quest', 'Bad ID']) {
+      const response = await api.handle(
+        request('POST', '/api/requests', robin, {
+          idempotencyKey: `production-invalid-${invalidTarget}`,
+          type: 'quest.start',
+          targetEntityId: invalidTarget,
+          payload: {},
+        }),
+      );
+      expect(response.status).toBe(400);
+    }
   });
 });

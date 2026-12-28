@@ -10,6 +10,7 @@ import {
   parseQuestId,
   type AuthenticatedActor,
 } from '@peterjokumsen/family-quest/domain';
+import { createProductionShapedFamilyQuestTables } from './production-shaped-fixtures';
 import { FAMILY_QUEST_SHEET_HEADERS, FAMILY_QUEST_SHEET_NAMES } from './schema';
 import {
   SheetsFamilyQuestRepository,
@@ -145,8 +146,8 @@ describe('SheetsFamilyQuestRepository', () => {
       repository.listProgressEvents(robin, parseQuestId('quest-picnic-meadow')),
     ).resolves.toHaveLength(1);
     await expect(repository.listMembers(rowan)).resolves.toHaveLength(4);
-    await expect(repository.listCharacters(rowan)).resolves.toHaveLength(3);
-    await expect(repository.listAssets(rowan)).resolves.toHaveLength(1);
+    await expect(repository.listCharacters(robin)).resolves.toHaveLength(3);
+    await expect(repository.listAssets(robin)).resolves.toHaveLength(1);
     await expect(repository.listRequests(rowan)).resolves.toEqual([]);
     await expect(repository.listInvitations(robin)).resolves.toHaveLength(1);
     await expect(
@@ -749,5 +750,155 @@ describe('SheetsFamilyQuestRepository', () => {
     });
     expect(retried.status).toBe('pending');
     expect(requestRows(beforeFailure.transport)).toHaveLength(1);
+  });
+
+  it('reads and submits requests against production-shaped content IDs and historical values', async () => {
+    const transport = new FakeGoogleSheetsTransport(
+      spreadsheetId,
+      'Production-Shaped Sheet',
+      'staging',
+    );
+    for (const [name, rows] of Object.entries(
+      createProductionShapedFamilyQuestTables(),
+    )) {
+      transport.setSheetValues(name, rows);
+    }
+    const repository = new SheetsFamilyQuestRepository({
+      transport,
+      spreadsheetId,
+      environment: 'staging',
+      clock: createDeterministicClock(),
+      writeEnabled: true,
+    });
+    const before = Object.fromEntries(
+      FAMILY_QUEST_SHEET_NAMES.filter((name) => name !== 'Requests').map(
+        (name) => [name, transport.readSheet(name)],
+      ),
+    );
+
+    await expect(repository.listQuests(robin)).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'lantern-hollow',
+          updatedAt: '2025-11-03',
+        }),
+        expect.objectContaining({ id: 'picnic-2' }),
+      ]),
+    );
+    await expect(
+      repository.getQuest(robin, parseQuestId('lantern-hollow')),
+    ).resolves.toMatchObject({ title: 'The Lantern of Ember Hollow' });
+
+    const historicalQuest = await repository.getQuest(
+      robin,
+      parseQuestId('picnic-2'),
+    );
+    expect(historicalQuest).toMatchObject({
+      id: 'picnic-2',
+      objective: 'Pack a basket and share memories.',
+    });
+    expect(historicalQuest.description).toBeUndefined();
+    await expect(repository.listCharacters(robin)).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'luna', updatedAt: '2025-11-02' }),
+        expect.objectContaining({ id: 'bramble-2' }),
+      ]),
+    );
+    await expect(
+      repository.listProgressEvents(robin, parseQuestId('lantern-hollow')),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        id: 'lantern-event-1',
+        type: 'imported-completion',
+        occurredAt: '2025-11-01',
+      }),
+    ]);
+    await expect(
+      repository.listQuestRevisions(robin, parseQuestId('lantern-hollow')),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        id: 'revision-lantern-hollow-1',
+        entityId: 'lantern-hollow',
+      }),
+    ]);
+    await expect(repository.listAssets(robin)).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'lantern-crest',
+          purpose: 'crest',
+          style: 'any',
+        }),
+        expect.objectContaining({
+          id: 'lantern-map',
+          purpose: 'map',
+          style: 'pixel-art',
+        }),
+        expect.objectContaining({
+          id: 'lantern-card',
+          purpose: 'card',
+          style: 'rpg',
+        }),
+      ]),
+    );
+
+    const input = {
+      idempotencyKey: 'production-start-1',
+      type: 'quest.start',
+      targetEntityId: 'lantern-hollow',
+      targetVersion: 2,
+      payload: {},
+    };
+    const submitted = await repository.submitRequest(robin, input);
+    expect(submitted).toMatchObject({
+      status: 'pending',
+      targetEntityId: 'lantern-hollow',
+      targetVersion: 2,
+    });
+    await expect(repository.submitRequest(robin, input)).resolves.toEqual(
+      submitted,
+    );
+    const characterEdit = await repository.submitRequest(robin, {
+      idempotencyKey: 'production-edit-character-1',
+      type: 'content.edit',
+      targetEntityId: 'luna',
+      payload: { entityType: 'character', changes: { title: 'Story Keeper' } },
+    });
+    expect(characterEdit).toMatchObject({
+      targetEntityId: 'luna',
+      status: 'pending',
+    });
+    const revert = await repository.submitRequest(robin, {
+      idempotencyKey: 'production-revert-1',
+      type: 'content.revert',
+      targetEntityId: 'lantern-hollow',
+      targetVersion: 2,
+      payload: {
+        entityType: 'quest',
+        revisionId: 'revision-lantern-hollow-1',
+      },
+    });
+    expect(revert).toMatchObject({
+      targetEntityId: 'lantern-hollow',
+      status: 'pending',
+    });
+    for (const [name, rows] of Object.entries(before)) {
+      expect(transport.readSheet(name)).toEqual(rows);
+    }
+    await expect(
+      repository.submitRequest(robin, {
+        idempotencyKey: 'production-missing-1',
+        type: 'quest.start',
+        targetEntityId: 'missing-quest',
+        payload: {},
+      }),
+    ).rejects.toThrow(DomainValidationError);
+    await expect(
+      repository.submitRequest(robin, {
+        idempotencyKey: 'production-bad-target-1',
+        type: 'quest.start',
+        targetEntityId: 'Bad ID',
+        payload: {},
+      }),
+    ).rejects.toThrow(DomainValidationError);
   });
 });
