@@ -1,3 +1,4 @@
+export * from './lib/assets';
 export * from './lib/authorization';
 export * from './lib/clock';
 export * from './lib/errors';

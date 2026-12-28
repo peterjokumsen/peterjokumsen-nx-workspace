@@ -21,6 +21,8 @@ export type IsoDate = string & {
   readonly [isoDateBrand]: 'IsoDate';
 };
 
+export type RecordedTimestamp = IsoDateTime | IsoDate;
+
 export const FAMILY_QUEST_SCHEMA_VERSION = 3 as const;
 
 export const QUEST_STATUSES = [
@@ -49,6 +51,7 @@ export const PROGRESS_EVENT_TYPES = [
   'disputed',
   'dispute-resolved',
   'reopened',
+  'imported-completion',
 ] as const;
 export type ProgressEventType = (typeof PROGRESS_EVENT_TYPES)[number];
 
@@ -88,16 +91,27 @@ export const ASSET_PURPOSES = [
   'cover',
   'comic',
   'background',
+  'crest',
+  'map',
+  'card',
 ] as const;
 export type AssetPurpose = (typeof ASSET_PURPOSES)[number];
 
-export const ASSET_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
+export const ASSET_STYLES = [
+  'rpg',
+  'cartoon',
+  'pixel',
+  'pixel-art',
+  'any',
+] as const;
 export type AssetStyle = (typeof ASSET_STYLES)[number];
+
+export type AssetPresentationStyle = 'rpg' | 'cartoon' | 'pixel';
 
 export const ASSET_THEMES = ['light', 'dark', 'any'] as const;
 export type AssetTheme = (typeof ASSET_THEMES)[number];
 
-export const PROMPT_STYLES = ['rpg', 'cartoon', 'pixel'] as const;
+export const PROMPT_STYLES = ['rpg', 'cartoon', 'pixel', 'pixel-art'] as const;
 export type PromptStyle = (typeof PROMPT_STYLES)[number];
 
 export interface Member {
@@ -126,7 +140,7 @@ export interface Character {
   readonly personalQuest?: string;
   readonly canonStatus?: string;
   readonly revision?: number;
-  readonly updatedAt?: IsoDateTime;
+  readonly updatedAt?: RecordedTimestamp;
   readonly sourceBlockId?: string;
 }
 
@@ -134,14 +148,14 @@ export interface Quest {
   readonly id: QuestId;
   readonly title: string;
   readonly objective?: string;
-  readonly description: string;
+  readonly description?: string;
   readonly dueDate?: IsoDate;
   readonly status: QuestStatus;
   readonly reward?: string;
   readonly completedDate?: IsoDate;
   readonly completedByMemberId?: MemberId;
   readonly revision: number;
-  readonly updatedAt: IsoDateTime;
+  readonly updatedAt: RecordedTimestamp;
   readonly sourceBlockId?: string;
   readonly sourceNote?: string;
 }
@@ -152,7 +166,7 @@ export interface ProgressEvent {
   readonly revision?: number;
   readonly type: ProgressEventType;
   readonly actorMemberId?: MemberId;
-  readonly occurredAt?: IsoDateTime;
+  readonly occurredAt?: RecordedTimestamp;
   readonly previousStatus?: QuestStatus;
   readonly newStatus?: QuestStatus;
   readonly reason?: string;

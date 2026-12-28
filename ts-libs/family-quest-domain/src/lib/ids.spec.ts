@@ -50,6 +50,23 @@ describe('stable IDs', () => {
     expect(() => parseMemberId(value)).toThrow(DomainValidationError);
   });
 
+  it('accepts unprefixed historical content IDs without loosening security ID prefixes', () => {
+    expect(parseCharacterId('luna')).toBe('luna');
+    expect(parseQuestId('lantern-hollow')).toBe('lantern-hollow');
+    expect(parseProgressEventId('lantern-event-1')).toBe('lantern-event-1');
+    expect(parseAssetId('lantern-map')).toBe('lantern-map');
+    expect(() => parseMemberId('robin')).toThrow(DomainValidationError);
+    expect(() => parseInvitationId('synthetic-1')).toThrow(
+      DomainValidationError,
+    );
+    expect(() => parseRequestId('1234567890abcdef')).toThrow(
+      DomainValidationError,
+    );
+    expect(() => parseRevisionId('lantern-hollow-1')).toThrow(
+      DomainValidationError,
+    );
+  });
+
   it('parses valid idempotency keys', () => {
     expect(parseIdempotencyKey('retry-key:1')).toBe('retry-key:1');
   });

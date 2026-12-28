@@ -1,3 +1,4 @@
+import { createProductionShapedFamilyQuestTables } from './production-shaped-fixtures';
 import {
   FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST,
   FAMILY_QUEST_LAYOUT_NAME,
@@ -551,5 +552,195 @@ describe('canonical schema contract', () => {
       layout: 'incompatible',
       headerIssues: [expect.objectContaining({ sheet: 'Quests' })],
     });
+  });
+
+  it('validates the complete production-shaped 18-tab fixture with the canonical digest', () => {
+    const tables = createProductionShapedFamilyQuestTables();
+    const validated = validateFamilyQuestSchemaTables(tables);
+    expect(validated.schemaVersion).toBe(3);
+    expect(validated.schemaDigest).toBe(FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST);
+    expect(Object.keys(validated.tables)).toEqual([
+      ...FAMILY_QUEST_SHEET_NAMES,
+    ]);
+    expect(validated.tables['Characters']).toContainEqual(
+      expect.arrayContaining(['luna', '2025-11-02']),
+    );
+    expect(validated.tables['Quests']).toContainEqual(
+      expect.arrayContaining(['lantern-hollow', '2025-11-03']),
+    );
+    expect(validated.tables['QuestProgress']).toContainEqual(
+      expect.arrayContaining([
+        'lantern-event-1',
+        'imported-completion',
+        '2025-11-01',
+      ]),
+    );
+    expect(validated.tables['Adventures']).toContainEqual(
+      expect.arrayContaining(['ember-tale-01', '007', '2025-11-05']),
+    );
+    expect(validated.tables['Assets']).toContainEqual(
+      expect.arrayContaining(['lantern-map', 'map', 'pixel-art']),
+    );
+  });
+
+  it('accepts numeric episode cells without coercing labels and rejects malformed historical values', () => {
+    const headers = FAMILY_QUEST_SHEET_HEADERS['Adventures'] as string[];
+    const base = [
+      'ember-tale-01',
+      '007',
+      'Title',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      'recorded',
+      1,
+      '2025-11-05',
+      '',
+    ];
+    expect(
+      validateFamilyQuestTable('Adventures', [headers, base]),
+    ).toHaveLength(1);
+    expect(
+      validateFamilyQuestTable('Adventures', [
+        headers,
+        [...base.slice(0, 1), 7, ...base.slice(2)],
+      ]),
+    ).toHaveLength(1);
+    expect(() =>
+      validateFamilyQuestTable('Adventures', [
+        headers,
+        [...base.slice(0, 1), '7x', ...base.slice(2)],
+      ]),
+    ).toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Adventures', [
+        headers,
+        [...base.slice(0, 1), -1, ...base.slice(2)],
+      ]),
+    ).toThrow();
+
+    const questHeaders = FAMILY_QUEST_SHEET_HEADERS['Quests'] as string[];
+    const quest = [
+      'lantern-hollow',
+      'Title',
+      '',
+      'Description',
+      '',
+      'open',
+      '',
+      '',
+      '',
+      1,
+      '2025-11-03',
+      '',
+      '',
+    ];
+    expect(
+      validateFamilyQuestTable('Quests', [questHeaders, quest]),
+    ).toHaveLength(1);
+    expect(() =>
+      validateFamilyQuestTable('Quests', [
+        questHeaders,
+        [...quest.slice(0, 10), '2025-02-30', '', ''],
+      ]),
+    ).toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Quests', [
+        questHeaders,
+        [...quest.slice(0, 0), 'Bad ID', ...quest.slice(1)],
+      ]),
+    ).toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Quests', [
+        questHeaders,
+        [...quest.slice(0, 0), 'quest-one', ...quest.slice(1)],
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Members', [
+        FAMILY_QUEST_SHEET_HEADERS['Members'] as string[],
+        ['robin', '', 'Robin', 'admin', 'active', T0],
+      ]),
+    ).toThrow();
+
+    const progressHeaders = FAMILY_QUEST_SHEET_HEADERS[
+      'QuestProgress'
+    ] as string[];
+    const progress = [
+      'lantern-event-1',
+      'lantern-hollow',
+      'imported-completion',
+      'member-sage',
+      '2025-11-01',
+      'open',
+      'completed',
+      '',
+      '',
+      1,
+      '',
+      '',
+    ];
+    expect(
+      validateFamilyQuestTable('QuestProgress', [progressHeaders, progress]),
+    ).toHaveLength(1);
+    expect(() =>
+      validateFamilyQuestTable('QuestProgress', [
+        progressHeaders,
+        [...progress.slice(0, 2), 'imported', ...progress.slice(3)],
+      ]),
+    ).toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Assets', [
+        FAMILY_QUEST_SHEET_HEADERS['Assets'] as string[],
+        [
+          'lantern-crest',
+          'character',
+          'luna',
+          'screen',
+          'crest',
+          'any',
+          'any',
+          '',
+          1,
+          '',
+          0,
+          false,
+          '',
+          '',
+          '',
+          '',
+          '',
+        ],
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      validateFamilyQuestTable('Prompts', [
+        FAMILY_QUEST_SHEET_HEADERS['Prompts'] as string[],
+        ['lantern-scene', 'Scene', 'pixel-art', 'Prompt', ''],
+      ]),
+    ).not.toThrow();
+  });
+
+  it('accepts historical quests with blank descriptions and valid objectives', () => {
+    const headers = FAMILY_QUEST_SHEET_HEADERS['Quests'] as string[];
+    const row = [
+      'picnic-2',
+      'Picnic in Clover Meadow',
+      'Pack a basket and share memories.',
+      '',
+      '',
+      'in-progress',
+      '',
+      '',
+      '',
+      1,
+      '2025-11-03',
+      '',
+      '',
+    ];
+    expect(validateFamilyQuestTable('Quests', [headers, row])).toHaveLength(1);
   });
 });

@@ -41,8 +41,22 @@ function parseStableId<T extends string>(field: string, value: unknown): T {
   return value as T;
 }
 
+function parsePrefixedStableId<T extends string>(
+  field: string,
+  value: unknown,
+  prefix: string,
+): T {
+  const id = parseStableId<T>(field, value) as string;
+  if (!id.startsWith(prefix)) {
+    throw new DomainValidationError(`${field} must start with '${prefix}'.`, {
+      field,
+    });
+  }
+  return id as T;
+}
+
 export const parseMemberId = (value: unknown): MemberId =>
-  parseStableId('memberId', value);
+  parsePrefixedStableId('memberId', value, 'member-');
 export const parseCharacterId = (value: unknown): CharacterId =>
   parseStableId('characterId', value);
 export const parseQuestId = (value: unknown): QuestId =>
@@ -50,13 +64,13 @@ export const parseQuestId = (value: unknown): QuestId =>
 export const parseProgressEventId = (value: unknown): ProgressEventId =>
   parseStableId('progressEventId', value);
 export const parseInvitationId = (value: unknown): InvitationId =>
-  parseStableId('invitationId', value);
+  parsePrefixedStableId('invitationId', value, 'invitation-');
 export const parseRevisionId = (value: unknown): RevisionId =>
-  parseStableId('revisionId', value);
+  parsePrefixedStableId('revisionId', value, 'revision-');
 export const parseAssetId = (value: unknown): AssetId =>
   parseStableId('assetId', value);
 export const parseRequestId = (value: unknown): RequestId =>
-  parseStableId('requestId', value);
+  parsePrefixedStableId('requestId', value, 'request-');
 
 function stableIdSuffix(seed: string): string {
   let first = 0xdeadbeef ^ seed.length;

@@ -4,7 +4,7 @@
   "contractName": "family-quest",
   "layoutName": "family-quest",
   "status": "current",
-  "description": "Single current canonical Family Quest spreadsheet contract. ChatGPT is the sole maintainer of canonical Sheets/Drive content; the application reads canonical tabs and writes only approved request rows to Requests. No baseline or legacy runtime layouts are part of this contract.",
+  "description": "Single current canonical Family Quest spreadsheet contract, including compatibility with existing historical production values. ChatGPT is the sole maintainer of canonical Sheets/Drive content; the application reads canonical tabs and writes only approved request rows to Requests. No baseline, legacy or alternative runtime layouts are part of this contract.",
   "authority": {
     "canonicalRepositoryPath": "ts-libs/family-quest-sheets/schema.json",
     "driveCopies": "assets/schema.json in each environment, read-only for backend",
@@ -14,7 +14,7 @@
   "columnOrder": "strict listed order; require exact named headers and reject duplicate, unknown or extra populated columns",
   "blankRows": "ignore wholly blank rows; pad omitted trailing blank cells; reject extra populated cells",
   "cellEncoding": "RAW Sheets writes; native boolean/integer or canonical textual equivalent normalized strictly; dates/timestamps validated without locale guessing; JSON parsed, validated and bounded; text never evaluated as formula",
-  "runtimeValidation": "Historical rows may omit optional provenance fields and requiredOnNewRow fields when that information is genuinely unknown; never fabricate values. Missing identity bindings deny authentication; unresolved historical references are preserved. Primary keys, headers, Meta version/digest and present values must validate. New app submissions must satisfy request validation and requiredOnNewRow guidance.",
+  "runtimeValidation": "Historical rows may omit optional provenance fields and requiredOnNewRow fields when that information is genuinely unknown; never fabricate values. Content IDs are bounded stable lowercase slugs and preserve existing production IDs without requiring an entity prefix; security identity IDs retain their required prefixes. Content date-only historical values preserve date precision without inventing time-of-day or actor. Missing identity bindings deny authentication; unresolved historical references are preserved. Primary keys, headers, Meta version/digest and present values must validate. New app submissions, security records and new event timestamps must satisfy strict validation and requiredOnNewRow guidance.",
   "sheets": {
     "Characters": {
       "primaryKey": "id",
@@ -24,7 +24,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^character-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -97,7 +97,8 @@
           "name": "updatedAt",
           "type": "datetime",
           "requiredOnNewRow": false,
-          "format": "RFC3339 UTC with milliseconds"
+          "format": "RFC3339 UTC with milliseconds; historical date-only YYYY-MM-DD preserved",
+          "historicalDateOnly": true
         },
         {
           "name": "sourceBlockId",
@@ -117,7 +118,8 @@
         }
       ],
       "invariants": [
-        "memberId is optional and may be unknown for historical rows; never infer account membership from names."
+        "memberId is optional and may be unknown for historical rows; never infer account membership from names.",
+        "updatedAt may preserve a historical date-only YYYY-MM-DD value; new writes use RFC3339 UTC timestamps."
       ]
     },
     "Abilities": {
@@ -128,7 +130,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^ability-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -182,7 +184,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^quest-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -249,7 +251,8 @@
           "name": "updatedAt",
           "type": "datetime",
           "requiredOnNewRow": true,
-          "format": "RFC3339 UTC with milliseconds"
+          "format": "RFC3339 UTC with milliseconds; historical date-only YYYY-MM-DD preserved",
+          "historicalDateOnly": true
         },
         {
           "name": "sourceBlockId",
@@ -267,7 +270,8 @@
         }
       ],
       "invariants": [
-        "Only content columns from the observed workbook are used. Historical missing provenance is preserved as blank, never fabricated."
+        "Only content columns from the observed workbook are used. Historical missing provenance is preserved as blank, never fabricated.",
+        "updatedAt may preserve a historical date-only YYYY-MM-DD value; new writes use RFC3339 UTC timestamps."
       ]
     },
     "QuestProgress": {
@@ -278,7 +282,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^progress-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -297,7 +301,8 @@
             "completed",
             "disputed",
             "dispute-resolved",
-            "reopened"
+            "reopened",
+            "imported-completion"
           ]
         },
         {
@@ -311,7 +316,8 @@
           "name": "occurredAt",
           "type": "datetime",
           "requiredOnNewRow": true,
-          "format": "RFC3339 UTC with milliseconds"
+          "format": "RFC3339 UTC with milliseconds; historical date-only YYYY-MM-DD preserved",
+          "historicalDateOnly": true
         },
         {
           "name": "previousStatus",
@@ -371,7 +377,9 @@
         }
       ],
       "invariants": [
-        "Append-only history. Historical rows without complete provenance remain readable as historical."
+        "Append-only history. Historical rows without complete provenance remain readable as historical.",
+        "imported-completion is historical provenance only; it is not an executable request action or new completion transition.",
+        "occurredAt may preserve a historical date-only YYYY-MM-DD value; new events use RFC3339 UTC timestamps."
       ]
     },
     "QuestMilestones": {
@@ -382,7 +390,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^milestone-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -438,14 +446,16 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^adventure-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
           "name": "episode",
-          "type": "integer",
           "requiredOnNewRow": false,
-          "minimum": 0
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "maxLength": 40,
+          "acceptIntegerCell": true
         },
         {
           "name": "title",
@@ -507,7 +517,8 @@
           "name": "updatedAt",
           "type": "datetime",
           "requiredOnNewRow": false,
-          "format": "RFC3339 UTC with milliseconds"
+          "format": "RFC3339 UTC with milliseconds; historical date-only YYYY-MM-DD preserved",
+          "historicalDateOnly": true
         },
         {
           "name": "sourceBlockId",
@@ -516,6 +527,10 @@
           "maxLength": 200,
           "references": "GuideBlocks.blockId"
         }
+      ],
+      "invariants": [
+        "episode is a zero-padded numeric label string; leading zeros are preserved and non-negative integer cells are accepted as decimal labels without coercion.",
+        "updatedAt may preserve a historical date-only YYYY-MM-DD value; new writes use RFC3339 UTC timestamps."
       ]
     },
     "Inventory": {
@@ -526,7 +541,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^item-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -577,7 +592,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^location-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -628,7 +643,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^villain-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -666,7 +681,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^prompt-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -682,7 +697,8 @@
           "enum": [
             "rpg",
             "cartoon",
-            "pixel"
+            "pixel",
+            "pixel-art"
           ]
         },
         {
@@ -698,6 +714,9 @@
           "maxLength": 200,
           "references": "GuideBlocks.blockId"
         }
+      ],
+      "invariants": [
+        "pixel-art is a preserved historical style value and presents as the canonical pixel style."
       ]
     },
     "Campaign": {
@@ -708,7 +727,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^campaign-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -1146,7 +1165,7 @@
           "name": "id",
           "type": "string",
           "requiredOnNewRow": true,
-          "pattern": "^asset-[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
           "maxLength": 80
         },
         {
@@ -1175,7 +1194,10 @@
             "avatar",
             "cover",
             "comic",
-            "background"
+            "background",
+            "crest",
+            "map",
+            "card"
           ]
         },
         {
@@ -1185,7 +1207,9 @@
           "enum": [
             "rpg",
             "cartoon",
-            "pixel"
+            "pixel",
+            "pixel-art",
+            "any"
           ]
         },
         {
@@ -1260,7 +1284,9 @@
         }
       ],
       "invariants": [
-        "Private only. Enabled assets require a private environment-local Drive file verified against configured assets folder, supported image type, matching fileName and verified SHA-256 when present. Historical rows without new metadata remain readable. App never writes this sheet."
+        "Private only. Enabled assets require a private environment-local Drive file verified against configured assets folder, supported image type, matching fileName and verified SHA-256 when present. Historical rows without new metadata remain readable. App never writes this sheet.",
+        "purpose crest, map and card are legitimate read-only purposes; UI presentation uses safe fallback where a purpose is not displayed.",
+        "style pixel-art is a presentation alias for pixel; style any is a deterministic fallback after exact/alias matches, never permission to serve arbitrary assets."
       ]
     },
     "GuideBlocks": {
@@ -1341,7 +1367,7 @@
     "ownership": "ChatGPT manually processes pending requests against current canonical state, verifies readback, records processorId/processedAt/resultReferences/errorSummary and never applies a request twice."
   },
   "reconciliation": {
-    "canonicalChangePolicy": "Preserve all existing rows, tabs, stable IDs, creative values and actual provenance. Append only the columns and Meta tab listed here; normalize unambiguous enum casing only after private backup and validation. Leave genuinely unknown historical values blank.",
+    "canonicalChangePolicy": "Preserve all existing rows, tabs, stable IDs, creative values, historical date-only precision, zero-padded episode labels, imported event vocabulary, asset styles/purposes and actual provenance. Append only the columns and Meta tab listed here; normalize unambiguous enum casing only after private backup and validation. Leave genuinely unknown historical values blank.",
     "stagingFirst": true,
     "backupRequired": true,
     "activateVia": "Update both environment-local Drive schema.json mirrors, then Meta last after readback validation."

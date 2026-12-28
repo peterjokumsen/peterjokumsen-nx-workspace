@@ -2,6 +2,7 @@ import {
   DomainValidationError,
   parseIsoDate,
   parseIsoDateTime,
+  parseRecordedTimestamp,
 } from '@peterjokumsen/family-quest/domain';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { resolve } from 'node:path';
 import type { GoogleSheetsTransport, SheetCellValue } from './transport';
 
 export const FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST =
-  '69cb9edba5f519527f436b933ed17eb7fd18fc477c162814b1acff7c58b003e9';
+  '43ad6d61d07cd7c501c337f4eb7ddc734612dd34085be35cd028e681afb05925';
 
 export const FAMILY_QUEST_SCHEMA_VERSION = 3;
 export const FAMILY_QUEST_LAYOUT_NAME = 'family-quest';
@@ -32,6 +33,8 @@ export interface FamilyQuestSchemaColumn {
   readonly minimum?: number;
   readonly jsonType?: string;
   readonly format?: string;
+  readonly historicalDateOnly?: boolean;
+  readonly acceptIntegerCell?: boolean;
   readonly blankMeansNull?: boolean;
   readonly references?: string;
   readonly referenceMode?: string;
@@ -227,6 +230,15 @@ function assertStringCell(
   column: FamilyQuestSchemaColumn,
   value: SheetCellValue,
 ): void {
+  if (column.acceptIntegerCell === true && typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new DomainValidationError(
+        `${field} must be a non-negative integer or numeric label text.`,
+        { field },
+      );
+    }
+    return;
+  }
   if (typeof value !== 'string') {
     throw new DomainValidationError(`${field} must be text.`, { field });
   }
@@ -353,7 +365,11 @@ function assertCellType(
       parseIsoDate(value, field);
       return;
     case 'datetime':
-      parseIsoDateTime(value, field);
+      if (column.historicalDateOnly === true) {
+        parseRecordedTimestamp(value, field);
+      } else {
+        parseIsoDateTime(value, field);
+      }
       return;
     case 'json':
       assertJsonCell(field, column, value);

@@ -162,6 +162,63 @@ describe('canonical model validation', () => {
     ).toMatchObject({ status: 'pending', resultReferences: null });
   });
 
+  it('accepts historical quests without descriptions and falls back to objectives', () => {
+    expect(
+      assertValidQuest({
+        id: 'historic-quest',
+        title: 'Historic Quest',
+        objective: 'Preserved objective.',
+        status: 'open',
+        revision: 1,
+        updatedAt: '2025-11-03',
+      }),
+    ).toEqual({
+      id: 'historic-quest',
+      title: 'Historic Quest',
+      objective: 'Preserved objective.',
+      status: 'open',
+      revision: 1,
+      updatedAt: '2025-11-03',
+    });
+    expect(
+      assertValidQuest({
+        id: 'historic-quest',
+        title: 'Historic Quest',
+        description: '   ',
+        objective: 'Preserved objective.',
+        status: 'open',
+        revision: 1,
+        updatedAt: '2025-11-03',
+      }),
+    ).not.toHaveProperty('description');
+    expect(
+      assertValidQuest({
+        id: 'current-quest',
+        title: 'Current Quest',
+        description: 'Current description.',
+        status: 'open',
+        revision: 1,
+        updatedAt: '2025-11-03',
+      }),
+    ).toMatchObject({ description: 'Current description.' });
+  });
+
+  it('keeps new quest creation requests strict about descriptions', () => {
+    for (const payload of [
+      { title: 'New Quest' },
+      { title: 'New Quest', description: '   ' },
+      { title: 'New Quest', description: null },
+    ]) {
+      expect(() =>
+        validateRequestSubmission(SYNTHETIC_PREVIEW_ACTOR, {
+          idempotencyKey: 'new-quest-strict',
+          type: 'quest.create',
+          payload,
+        }),
+      ).toThrow(DomainValidationError);
+    }
+  });
+
   it('rejects malformed model fields', () => {
     expect(() =>
       assertValidMember({
@@ -425,5 +482,136 @@ describe('target validation helpers', () => {
   it('exposes stable target helpers', () => {
     expect(parseQuestId('quest-one')).toBe('quest-one');
     expect(parseRevisionId('revision-1')).toBe('revision-1');
+  });
+});
+
+describe('production compatibility values', () => {
+  it('accepts unprefixed historical content IDs while preserving security ID contracts', () => {
+    expect(parseQuestId('lantern-hollow')).toBe('lantern-hollow');
+    expect(parseQuestId('lantern-hollow')).not.toMatch(/^quest-/);
+    expect(
+      assertValidCharacter({
+        id: 'luna',
+        memberId: null,
+        name: 'Luna',
+        title: 'Lantern Keeper',
+        updatedAt: '2025-11-02',
+      }),
+    ).toMatchObject({ id: 'luna', updatedAt: '2025-11-02' });
+    expect(
+      assertValidQuest({
+        id: 'picnic-2',
+        title: 'Picnic',
+        description: 'Pack a basket.',
+        status: 'open',
+        revision: 1,
+        updatedAt: '2025-11-03',
+      }),
+    ).toMatchObject({ id: 'picnic-2', updatedAt: '2025-11-03' });
+    expect(() =>
+      assertValidCharacter({
+        id: 'character-luna',
+        memberId: 'robin',
+        name: 'Luna',
+      }),
+    ).toThrow(DomainValidationError);
+    expect(() => parseQuestId('Bad ID')).toThrow(DomainValidationError);
+  });
+
+  it('accepts historical date-only and imported-completion provenance but keeps strict new timestamps', () => {
+    expect(
+      assertValidProgressEvent({
+        id: 'lantern-event-1',
+        questId: 'lantern-hollow',
+        type: 'imported-completion',
+        actorMemberId: 'member-sage',
+        occurredAt: '2025-11-01',
+        previousStatus: 'open',
+        newStatus: 'completed',
+      }),
+    ).toMatchObject({
+      id: 'lantern-event-1',
+      type: 'imported-completion',
+      occurredAt: '2025-11-01',
+    });
+    expect(() => parseIsoDate('2025-02-30')).toThrow(DomainValidationError);
+    expect(() =>
+      assertValidMember({
+        ...SYNTHETIC_MEMBERS[0],
+        updatedAt: '2025-11-01',
+      }),
+    ).toThrow(DomainValidationError);
+    expect(() =>
+      assertValidFamilyQuestRequest({
+        id: 'request-12345678',
+        type: 'quest.start',
+        payload: {},
+        requesterId: 'member-robin',
+        requestedAt: '2026-01-10',
+        status: 'pending',
+        idempotencyKey: 'key-1',
+      }),
+    ).toThrow(DomainValidationError);
+  });
+
+  it('accepts production asset purposes and styles and avoids unknown-value coercion', () => {
+    expect(
+      assertValidAssetMetadata({
+        id: 'lantern-map',
+        purpose: 'map',
+        style: 'pixel-art',
+        theme: 'any',
+        version: 1,
+        sortOrder: 0,
+        enabled: false,
+      }),
+    ).toMatchObject({ id: 'lantern-map', purpose: 'map', style: 'pixel-art' });
+    for (const purpose of ['crest', 'map', 'card'] as const) {
+      expect(
+        assertValidAssetMetadata({
+          id: `asset-${purpose}`,
+          purpose,
+          style: 'any',
+          theme: 'light',
+          version: 1,
+          sortOrder: 0,
+          enabled: false,
+        }).purpose,
+      ).toBe(purpose);
+    }
+    expect(() =>
+      assertValidAssetMetadata({
+        id: 'asset-bad',
+        purpose: 'poster',
+        style: 'watercolor',
+        theme: 'any',
+        version: 1,
+        sortOrder: 0,
+        enabled: false,
+      }),
+    ).toThrow(DomainValidationError);
+  });
+
+  it('allows request submissions targeting existing unprefixed quest and character IDs', () => {
+    const actor = SYNTHETIC_PREVIEW_ACTOR;
+    expect(
+      validateRequestSubmission(actor, {
+        idempotencyKey: 'prod-start-1',
+        type: 'quest.start',
+        targetEntityId: 'lantern-hollow',
+        payload: {},
+      }),
+    ).toMatchObject({ targetEntityId: 'lantern-hollow' });
+    expect(
+      validateRequestSubmission(actor, {
+        idempotencyKey: 'prod-edit-character-1',
+        type: 'content.edit',
+        targetEntityId: 'luna',
+        payload: {
+          entityType: 'character',
+          changes: { title: 'Story Keeper' },
+        },
+      }),
+    ).toMatchObject({ targetEntityId: 'luna' });
   });
 });
