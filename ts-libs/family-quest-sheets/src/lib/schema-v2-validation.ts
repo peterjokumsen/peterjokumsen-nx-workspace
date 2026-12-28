@@ -418,26 +418,13 @@ export interface FamilyQuestSchemaDetectionReport {
   readonly meta: FamilyQuestMetaDetection;
 }
 
-function inspectMetaValues(
-  metaRows: readonly (readonly string[])[] | undefined,
-): FamilyQuestMetaDetection {
-  const issues: string[] = [];
-  if (metaRows === undefined) {
-    return {
-      schemaVersion: null,
-      layoutName: null,
-      schemaDigest: null,
-      initializedAt: null,
-      issues: ['missing'],
-    };
-  }
-  const header = metaRows[0];
-  if (header === undefined) {
-    issues.push('missing-header');
-  }
+function collectMetaValues(
+  rows: readonly (readonly string[])[],
+  issues: string[],
+): Map<string, string> {
   const values = new Map<string, string>();
   const duplicateKeys = new Set<string>();
-  for (const row of metaRows.slice(1)) {
+  for (const row of rows.slice(1)) {
     if (row.every((cell) => cell === '')) {
       continue;
     }
@@ -456,15 +443,45 @@ function inspectMetaValues(
   for (const key of duplicateKeys) {
     issues.push(`duplicate-key:${key}`);
   }
-  const rawVersion = values.get('schemaVersion');
-  let schemaVersion: number | null = null;
+  return values;
+}
+
+function parseMetaSchemaVersion(
+  rawVersion: string | undefined,
+  issues: string[],
+): number | null {
   if (rawVersion === undefined) {
     issues.push('missing-schemaVersion');
-  } else if (!/^(?:0|[1-9][0-9]*)$/.test(rawVersion)) {
-    issues.push('invalid-schemaVersion');
-  } else {
-    schemaVersion = Number.parseInt(rawVersion, 10);
+    return null;
   }
+  if (!/^(?:0|[1-9]\d*)$/.test(rawVersion)) {
+    issues.push('invalid-schemaVersion');
+    return null;
+  }
+  return Number.parseInt(rawVersion, 10);
+}
+
+function inspectMetaValues(
+  metaRows: readonly (readonly string[])[] | undefined,
+): FamilyQuestMetaDetection {
+  const issues: string[] = [];
+  if (metaRows === undefined) {
+    return {
+      schemaVersion: null,
+      layoutName: null,
+      schemaDigest: null,
+      initializedAt: null,
+      issues: ['missing'],
+    };
+  }
+  if (metaRows[0] === undefined) {
+    issues.push('missing-header');
+  }
+  const values = collectMetaValues(metaRows, issues);
+  const schemaVersion = parseMetaSchemaVersion(
+    values.get('schemaVersion'),
+    issues,
+  );
   const layoutName = values.get('layoutName') ?? null;
   const schemaDigest = values.get('schemaDigest') ?? null;
   const initializedAt = values.get('initializedAt') ?? null;
@@ -495,41 +512,49 @@ interface LayoutDefinition {
   readonly sheets: Readonly<Record<string, readonly string[]>>;
 }
 
+function targetMetaIssues(meta: FamilyQuestMetaDetection): string[] {
+  const issues = new Set(meta.issues);
+  if (!issues.has('missing-schemaVersion') && meta.schemaVersion !== 2) {
+    issues.add('schema-version-mismatch');
+  }
+  if (meta.initializedAt === null) {
+    issues.add('missing-initializedAt');
+  }
+  if (meta.schemaDigest === null) {
+    issues.add('missing-schemaDigest');
+  } else if (meta.schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST) {
+    issues.add('digest-mismatch');
+  }
+  if (meta.layoutName === null) {
+    issues.add('missing-layoutName');
+  } else if (meta.layoutName !== TARGET_LAYOUT_NAME) {
+    issues.add('layout-name-mismatch');
+  }
+  return [...issues];
+}
+
+function repositoryV1MetaIssues(meta: FamilyQuestMetaDetection): string[] {
+  const issues = new Set(meta.issues);
+  if (
+    meta.schemaVersion !== null &&
+    meta.schemaVersion !== 0 &&
+    meta.schemaVersion !== 1
+  ) {
+    issues.add('schema-version-mismatch');
+  }
+  return [...issues];
+}
+
 function finalizeMetaDetection(
   meta: FamilyQuestMetaDetection,
   layout: FamilyQuestSchemaLayout,
   hadMeta: boolean,
 ): FamilyQuestMetaDetection {
   if (layout === 'target-v2') {
-    const issues = new Set(meta.issues);
-    if (!issues.has('missing-schemaVersion') && meta.schemaVersion !== 2) {
-      issues.add('schema-version-mismatch');
-    }
-    if (meta.initializedAt === null) {
-      issues.add('missing-initializedAt');
-    }
-    if (meta.schemaDigest === null) {
-      issues.add('missing-schemaDigest');
-    } else if (meta.schemaDigest !== FAMILY_QUEST_CANONICAL_SCHEMA_DIGEST) {
-      issues.add('digest-mismatch');
-    }
-    if (meta.layoutName === null) {
-      issues.add('missing-layoutName');
-    } else if (meta.layoutName !== TARGET_LAYOUT_NAME) {
-      issues.add('layout-name-mismatch');
-    }
-    return { ...meta, issues: [...issues] };
+    return { ...meta, issues: targetMetaIssues(meta) };
   }
   if (layout === 'repository-v1') {
-    const issues = new Set(meta.issues);
-    if (
-      meta.schemaVersion !== null &&
-      meta.schemaVersion !== 0 &&
-      meta.schemaVersion !== 1
-    ) {
-      issues.add('schema-version-mismatch');
-    }
-    return { ...meta, issues: [...issues] };
+    return { ...meta, issues: repositoryV1MetaIssues(meta) };
   }
   if (layout === 'legacy-live-17-tab' && hadMeta) {
     return {
@@ -581,28 +606,17 @@ function scoreLayout(
   return { score, headerIssues };
 }
 
-export async function detectFamilyQuestSchemaLayout(
+interface DetectionInputs {
+  readonly observed: string[];
+  readonly headers: Record<string, readonly string[] | undefined>;
+  readonly metaRows: readonly (readonly string[])[] | undefined;
+}
+
+async function readDetectionInputs(
   transport: GoogleSheetsTransport,
   spreadsheetId: string,
-): Promise<FamilyQuestSchemaDetectionReport> {
-  const metadata = await transport.getSpreadsheet(spreadsheetId);
-  const observed = metadata.sheets.map((sheet) => sheet.properties.title);
-  if (observed.length === 0) {
-    return {
-      layout: 'empty',
-      schemaVersion: null,
-      layoutName: null,
-      tabs: { observed: [], missing: [], unexpected: [] },
-      headerIssues: [],
-      meta: {
-        schemaVersion: null,
-        layoutName: null,
-        schemaDigest: null,
-        initializedAt: null,
-        issues: [],
-      },
-    };
-  }
+  observed: string[],
+): Promise<DetectionInputs> {
   const headerRanges = await transport.batchGetValues(
     spreadsheetId,
     observed.map((name) => `${name}!A1:ZZ1`),
@@ -620,29 +634,17 @@ export async function detectFamilyQuestSchemaLayout(
     ]);
     metaRows = metaRanges[0]?.values;
   }
-  const meta = inspectMetaValues(metaRows);
-  const observedSet = new Set(observed);
-  const allHeadersEmpty = observed.every((name) => {
-    const header = headers[name];
-    return header === undefined || header.every((cell) => cell === '');
-  });
-  if (allHeadersEmpty && metaRows === undefined) {
-    return {
-      layout: 'empty',
-      schemaVersion: meta.schemaVersion,
-      layoutName: meta.layoutName,
-      tabs: { observed, missing: [], unexpected: [] },
-      headerIssues: [],
-      meta,
-    };
-  }
+  return { observed, headers, metaRows };
+}
 
-  const definitions = layoutDefinitions();
-  let matched: LayoutDefinition | undefined;
+function findMatchedLayout(
+  definitions: readonly LayoutDefinition[],
+  headers: Readonly<Record<string, readonly string[] | undefined>>,
+  observedSet: ReadonlySet<string>,
+): LayoutDefinition | undefined {
   for (const definition of definitions) {
     const expectedNames = Object.keys(definition.sheets);
-    const allPresent = expectedNames.every((name) => observedSet.has(name));
-    if (!allPresent) {
+    if (!expectedNames.every((name) => observedSet.has(name))) {
       continue;
     }
     const allHeadersMatch = expectedNames.every(
@@ -654,42 +656,52 @@ export async function detectFamilyQuestSchemaLayout(
         ) === null,
     );
     if (allHeadersMatch) {
-      matched = definition;
-      break;
+      return definition;
     }
   }
+  return undefined;
+}
 
-  if (matched !== undefined) {
-    const expectedNames = Object.keys(matched.sheets);
-    const expectedSet = new Set(expectedNames);
-    const headerIssues = expectedNames
-      .map((name) =>
-        inspectFamilyQuestHeader(
-          name,
-          matched.sheets[name] as readonly string[],
-          headers[name],
-        ),
-      )
-      .filter((issue): issue is FamilyQuestHeaderIssue => issue !== null);
-    const finalizedMeta = finalizeMetaDetection(
+function buildMatchedReport(
+  matched: LayoutDefinition,
+  inputs: DetectionInputs,
+  meta: FamilyQuestMetaDetection,
+): FamilyQuestSchemaDetectionReport {
+  const expectedNames = Object.keys(matched.sheets);
+  const expectedSet = new Set(expectedNames);
+  const headerIssues = expectedNames
+    .map((name) =>
+      inspectFamilyQuestHeader(
+        name,
+        matched.sheets[name] as readonly string[],
+        inputs.headers[name],
+      ),
+    )
+    .filter((issue): issue is FamilyQuestHeaderIssue => issue !== null);
+  return {
+    layout: matched.layout,
+    schemaVersion: meta.schemaVersion,
+    layoutName: meta.layoutName,
+    tabs: {
+      observed: inputs.observed,
+      missing: [],
+      unexpected: inputs.observed.filter((name) => !expectedSet.has(name)),
+    },
+    headerIssues,
+    meta: finalizeMetaDetection(
       meta,
       matched.layout,
-      metaRows !== undefined,
-    );
-    return {
-      layout: matched.layout,
-      schemaVersion: meta.schemaVersion,
-      layoutName: meta.layoutName,
-      tabs: {
-        observed,
-        missing: [],
-        unexpected: observed.filter((name) => !expectedSet.has(name)),
-      },
-      headerIssues,
-      meta: finalizedMeta,
-    };
-  }
+      inputs.metaRows !== undefined,
+    ),
+  };
+}
 
+function buildUnknownReport(
+  definitions: readonly LayoutDefinition[],
+  inputs: DetectionInputs,
+  observedSet: ReadonlySet<string>,
+  meta: FamilyQuestMetaDetection,
+): FamilyQuestSchemaDetectionReport {
   let best:
     | {
         readonly definition: LayoutDefinition;
@@ -698,7 +710,7 @@ export async function detectFamilyQuestSchemaLayout(
       }
     | undefined;
   for (const definition of definitions) {
-    const result = scoreLayout(definition, headers, observedSet);
+    const result = scoreLayout(definition, inputs.headers, observedSet);
     if (best === undefined || result.score < best.score) {
       best = { definition, ...result };
     }
@@ -711,11 +723,62 @@ export async function detectFamilyQuestSchemaLayout(
     schemaVersion: meta.schemaVersion,
     layoutName: meta.layoutName,
     tabs: {
-      observed,
+      observed: inputs.observed,
       missing: expectedNames.filter((name) => !observedSet.has(name)),
-      unexpected: observed.filter((name) => !expectedSet.has(name)),
+      unexpected: inputs.observed.filter((name) => !expectedSet.has(name)),
     },
     headerIssues: best?.headerIssues ?? [],
-    meta: finalizeMetaDetection(meta, 'unknown', metaRows !== undefined),
+    meta: finalizeMetaDetection(meta, 'unknown', inputs.metaRows !== undefined),
   };
+}
+
+function emptyDetectionReport(): FamilyQuestSchemaDetectionReport {
+  return {
+    layout: 'empty',
+    schemaVersion: null,
+    layoutName: null,
+    tabs: { observed: [], missing: [], unexpected: [] },
+    headerIssues: [],
+    meta: {
+      schemaVersion: null,
+      layoutName: null,
+      schemaDigest: null,
+      initializedAt: null,
+      issues: [],
+    },
+  };
+}
+
+export async function detectFamilyQuestSchemaLayout(
+  transport: GoogleSheetsTransport,
+  spreadsheetId: string,
+): Promise<FamilyQuestSchemaDetectionReport> {
+  const metadata = await transport.getSpreadsheet(spreadsheetId);
+  const observed = metadata.sheets.map((sheet) => sheet.properties.title);
+  if (observed.length === 0) {
+    return emptyDetectionReport();
+  }
+  const inputs = await readDetectionInputs(transport, spreadsheetId, observed);
+  const meta = inspectMetaValues(inputs.metaRows);
+  const observedSet = new Set(observed);
+  const allHeadersEmpty = observed.every((name) => {
+    const header = inputs.headers[name];
+    return header === undefined || header.every((cell) => cell === '');
+  });
+  if (allHeadersEmpty && inputs.metaRows === undefined) {
+    return {
+      layout: 'empty',
+      schemaVersion: meta.schemaVersion,
+      layoutName: meta.layoutName,
+      tabs: { observed, missing: [], unexpected: [] },
+      headerIssues: [],
+      meta,
+    };
+  }
+  const definitions = layoutDefinitions();
+  const matched = findMatchedLayout(definitions, inputs.headers, observedSet);
+  if (matched !== undefined) {
+    return buildMatchedReport(matched, inputs, meta);
+  }
+  return buildUnknownReport(definitions, inputs, observedSet, meta);
 }
