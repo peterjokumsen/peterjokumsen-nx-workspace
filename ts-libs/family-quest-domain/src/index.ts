@@ -10,3 +10,4 @@ export * from './lib/models';
 export * from './lib/repository';
 export * from './lib/request-validation';
 export * from './lib/validation';
+export * from './lib/views';

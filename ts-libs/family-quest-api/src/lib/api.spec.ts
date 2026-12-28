@@ -23,6 +23,14 @@ type PrincipalSpec = {
   readonly roles?: readonly string[];
 };
 
+type RequestBody = {
+  readonly idempotencyKey: string;
+  readonly type: string;
+  readonly payload: Record<string, unknown>;
+  readonly targetEntityId?: string;
+  readonly targetVersion?: number;
+};
+
 function principalHeader(principal: PrincipalSpec): string {
   return encodeSwaClientPrincipal({
     identityProvider: principal.provider,
@@ -811,61 +819,68 @@ describe('Family Quest API composition root', () => {
     const environment = createSyntheticFamilyQuestEnvironment();
     const { api } = setup({}, environment.repository);
     const before = await api.handle(request('GET', '/api/quests', rowan));
+    const body = (
+      idempotencyKey: string,
+      type: string,
+      payload: Record<string, unknown>,
+      targetEntityId?: string,
+      targetVersion?: number,
+    ): RequestBody => ({
+      idempotencyKey,
+      type,
+      payload,
+      ...(targetEntityId === undefined ? {} : { targetEntityId }),
+      ...(targetVersion === undefined ? {} : { targetVersion }),
+    });
     const bodies = [
-      {
-        idempotencyKey: 'api-create-1',
-        type: 'quest.create',
-        payload: { title: 'API Quest', description: 'Created via API.' },
-      },
-      {
-        idempotencyKey: 'api-edit-1',
-        type: 'content.edit',
-        targetEntityId: 'quest-lantern-hollow',
-        targetVersion: 1,
-        payload: {
+      body('api-create-1', 'quest.create', {
+        title: 'API Quest',
+        description: 'Created via API.',
+      }),
+      body(
+        'api-edit-1',
+        'content.edit',
+        {
           entityType: 'quest',
           changes: { title: 'API Updated Lantern' },
         },
-      },
-      {
-        idempotencyKey: 'api-start-1',
-        type: 'quest.start',
-        targetEntityId: 'quest-lantern-hollow',
-        payload: {},
-      },
-      {
-        idempotencyKey: 'api-complete-1',
-        type: 'quest.complete',
-        targetEntityId: 'quest-picnic-meadow',
-        payload: { note: 'API done' },
-      },
-      {
-        idempotencyKey: 'api-dispute-1',
-        type: 'quest.dispute',
-        targetEntityId: 'quest-library-map',
-        payload: { reason: 'API dispute' },
-      },
-      {
-        idempotencyKey: 'api-resolve-1',
-        type: 'quest.resolve-dispute',
-        targetEntityId: 'quest-library-map',
-        payload: { reason: 'API resolve', outcome: 'reopened' },
-      },
-      {
-        idempotencyKey: 'api-revert-1',
-        type: 'content.revert',
-        targetEntityId: 'quest-library-map',
-        payload: {
+        'quest-lantern-hollow',
+        1,
+      ),
+      body('api-start-1', 'quest.start', {}, 'quest-lantern-hollow'),
+      body(
+        'api-complete-1',
+        'quest.complete',
+        { note: 'API done' },
+        'quest-picnic-meadow',
+      ),
+      body(
+        'api-dispute-1',
+        'quest.dispute',
+        { reason: 'API dispute' },
+        'quest-library-map',
+      ),
+      body(
+        'api-resolve-1',
+        'quest.resolve-dispute',
+        { reason: 'API resolve', outcome: 'reopened' },
+        'quest-library-map',
+      ),
+      body(
+        'api-revert-1',
+        'content.revert',
+        {
           entityType: 'quest',
           revisionId: 'revision-quest-library-map-1',
         },
-      },
-      {
-        idempotencyKey: 'api-profile-1',
-        type: 'profile.edit',
-        targetEntityId: 'member-robin',
-        payload: { displayName: 'API Robin', title: 'API Guide' },
-      },
+        'quest-library-map',
+      ),
+      body(
+        'api-profile-1',
+        'profile.edit',
+        { displayName: 'API Robin', title: 'API Guide' },
+        'member-robin',
+      ),
     ];
     const createdIds: string[] = [];
     for (const body of bodies) {
