@@ -13,6 +13,7 @@ const BINDING_FIELDS = [
   'operation',
   'environmentName',
   'deployEnvironment',
+  'artifactName',
   'runId',
   'runAttempt',
   'headSha',

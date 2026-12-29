@@ -244,11 +244,10 @@ test('push routes authorize only affected shared production apps with exact bind
     assert.equal(result.validated, true);
     assert.equal(result.eligible, true);
     assert.deepEqual(result.authorizedRoutes, ['blog:production']);
-    assert.deepEqual(
-      result.matrixShared.map((item) => item.app),
-      ['blog'],
-    );
-    assert.deepEqual(result.matrixIsolated, []);
+    assert.equal(Object.hasOwn(result, 'matrix'), false);
+    assert.equal(Object.hasOwn(result, 'matrixShared'), false);
+    assert.equal(Object.hasOwn(result, 'matrixIsolated'), false);
+    assert.equal(Object.hasOwn(result, 'matrixIsolatedDisplay'), false);
     const blog = result.bindingsByOperation.production.blog;
     assert.equal(blog.environmentName, 'blog-production');
     assert.equal(blog.deployEnvironment, 'production');
@@ -704,6 +703,7 @@ test('PR route bindings preserve both PR head SHA and exact CI artifact SHA', ()
       'deployEnvironment',
       'swaName',
       'resourceGroup',
+      'artifactName',
       'runId',
       'runAttempt',
       'headSha',

@@ -126,6 +126,14 @@ test('revalidation rejects tampered bindings, stale SHA, superseded main and gat
   });
   assertFails({
     ...baseOptions,
+    binding: { ...production, artifactName: 'app-artifact-other' },
+  });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, runAttempt: 2 },
+  });
+  assertFails({
+    ...baseOptions,
     binding: { ...production, authorized: false },
   });
   assertFails(

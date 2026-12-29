@@ -22,6 +22,8 @@ jobs:
   prepare_deployment:
     if: |
       github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
@@ -89,6 +91,8 @@ jobs:
 
       - name: 'Preflight GitHub Environments 🔐'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/deployment/route-deployment.mjs preflight
 
       - name: 'Route project operations 🧭'
@@ -156,9 +160,9 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_blog }}
     secrets:
-      azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-      azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
   # Project group: Baseball Score.
   deploy_bb_score:
@@ -183,9 +187,9 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_bb_score }}
     secrets:
-      azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-      azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
   # Project group: Bullet Journal.
   deploy_bullet_journal:
@@ -210,9 +214,9 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_bullet_journal }}
     secrets:
-      azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-      azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-      azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
   # Project group: Family Quest. Protected production and isolated credential
   # profile are preserved; live PR previews/cleanup remain disabled.
@@ -237,6 +241,6 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_family_quest }}
     secrets:
-      family-quest-azure-client-id: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
-      family-quest-azure-tenant-id: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
-      family-quest-azure-subscription-id: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
+      FAMILY_QUEST_AZURE_CLIENT_ID: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
+      FAMILY_QUEST_AZURE_TENANT_ID: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
+      FAMILY_QUEST_AZURE_SUBSCRIPTION_ID: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}

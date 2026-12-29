@@ -57,10 +57,18 @@ test('Family Quest production deployment is isolated behind main and protected e
     productionJob,
     /fromJSON\(inputs\.binding\)\.production\.authorized == true/,
   );
-  assert.match(productionJob, /secrets\.family-quest-azure-client-id/);
-  assert.match(productionJob, /secrets\.family-quest-azure-tenant-id/);
-  assert.match(productionJob, /secrets\.family-quest-azure-subscription-id/);
-  assert.doesNotMatch(productionJob, /secrets\.AZURE_CLIENT_ID/);
+  assert.match(
+    productionJob,
+    /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_CLIENT_ID \|\| ''/,
+  );
+  assert.match(
+    productionJob,
+    /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_TENANT_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_TENANT_ID \|\| ''/,
+  );
+  assert.match(
+    productionJob,
+    /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_SUBSCRIPTION_ID \|\| ''/,
+  );
   assert.match(productionJob, /deploy-app-artifact/);
   assert.match(
     productionCaller,
@@ -68,7 +76,7 @@ test('Family Quest production deployment is isolated behind main and protected e
   );
   assert.match(
     productionCaller,
-    /family-quest-azure-client-id: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
+    /FAMILY_QUEST_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
   );
   assert.doesNotMatch(productionCaller, /secrets\.AZURE_CLIENT_ID/);
   assert.equal(familyQuest.preview.enabled, false);

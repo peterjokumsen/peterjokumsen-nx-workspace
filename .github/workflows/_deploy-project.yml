@@ -22,17 +22,17 @@ on:
         type: string
         required: true
     secrets:
-      azure-client-id:
+      AZURE_CLIENT_ID:
         required: false
-      azure-tenant-id:
+      AZURE_TENANT_ID:
         required: false
-      azure-subscription-id:
+      AZURE_SUBSCRIPTION_ID:
         required: false
-      family-quest-azure-client-id:
+      FAMILY_QUEST_AZURE_CLIENT_ID:
         required: false
-      family-quest-azure-tenant-id:
+      FAMILY_QUEST_AZURE_TENANT_ID:
         required: false
-      family-quest-azure-subscription-id:
+      FAMILY_QUEST_AZURE_SUBSCRIPTION_ID:
         required: false
 
 jobs:
@@ -41,10 +41,13 @@ jobs:
     if: |
       inputs.app != '' &&
       inputs.label != '' &&
+      (inputs.credential_profile == 'shared' || inputs.credential_profile == 'isolated') &&
       inputs.event == 'pull_request' &&
       fromJSON(inputs.binding).preview.authorized == true &&
+      fromJSON(inputs.binding).preview.operation == 'preview' &&
       fromJSON(inputs.binding).preview.environmentName != '' &&
       fromJSON(inputs.binding).preview.runId == format('{0}', github.event.workflow_run.id) &&
+      fromJSON(inputs.binding).preview.runAttempt == format('{0}', github.event.workflow_run.run_attempt) &&
       fromJSON(inputs.binding).preview.headSha == github.event.workflow_run.head_sha &&
       github.event_name == 'workflow_run' &&
       github.ref == 'refs/heads/main' &&
@@ -86,9 +89,9 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
-          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
         run: |
           set -euo pipefail
           for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -104,7 +107,7 @@ jobs:
       - name: 'Download originating artifact 📥'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: app-artifact-${{ inputs.app }}
+          name: ${{ fromJSON(inputs.binding).preview.artifactName }}
           run-id: ${{ fromJSON(inputs.binding).preview.runId }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/${{ inputs.app }}
@@ -132,9 +135,9 @@ jobs:
           infrastructure-changed: ${{ fromJSON(inputs.binding).preview.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
+          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
+          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
 
       - name: 'Comment preview URL ✍️'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
@@ -149,8 +152,10 @@ jobs:
     if: |
       inputs.app != '' &&
       inputs.label != '' &&
+      (inputs.credential_profile == 'shared' || inputs.credential_profile == 'isolated') &&
       (inputs.event == 'pull_request' || inputs.event == 'pull_request_closed') &&
       fromJSON(inputs.binding).cleanup.authorized == true &&
+      fromJSON(inputs.binding).cleanup.operation == 'cleanup' &&
       fromJSON(inputs.binding).cleanup.environmentName != '' &&
       format('{0}', github.event.pull_request.number) == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
       github.event_name == 'pull_request' &&
@@ -191,9 +196,9 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
-          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
         run: |
           set -euo pipefail
           for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -209,19 +214,22 @@ jobs:
           app: ${{ inputs.app }}
           pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
+          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
+          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
 
   production:
     name: '${{ inputs.label }} · Production deployment'
     if: |
       inputs.app != '' &&
       inputs.label != '' &&
+      (inputs.credential_profile == 'shared' || inputs.credential_profile == 'isolated') &&
       inputs.event == 'push' &&
       fromJSON(inputs.binding).production.authorized == true &&
+      fromJSON(inputs.binding).production.operation == 'production' &&
       fromJSON(inputs.binding).production.environmentName != '' &&
       fromJSON(inputs.binding).production.runId == format('{0}', github.event.workflow_run.id) &&
+      fromJSON(inputs.binding).production.runAttempt == format('{0}', github.event.workflow_run.run_attempt) &&
       fromJSON(inputs.binding).production.headSha == github.event.workflow_run.head_sha &&
       github.event_name == 'workflow_run' &&
       github.ref == 'refs/heads/main' &&
@@ -262,9 +270,9 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
-          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
         run: |
           set -euo pipefail
           for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -280,7 +288,7 @@ jobs:
       - name: 'Download originating artifact 📥'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: app-artifact-${{ inputs.app }}
+          name: ${{ fromJSON(inputs.binding).production.artifactName }}
           run-id: ${{ fromJSON(inputs.binding).production.runId }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/${{ inputs.app }}
@@ -306,6 +314,6 @@ jobs:
           infrastructure-changed: ${{ fromJSON(inputs.binding).production.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
+          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
+          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}

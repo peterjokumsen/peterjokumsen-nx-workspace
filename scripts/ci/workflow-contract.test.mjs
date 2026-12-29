@@ -237,11 +237,25 @@ test('CD calls one reusable project group per registry application without matri
     );
     assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps):/m);
     assert.doesNotMatch(caller, /^\s+secrets: inherit$/m);
+    if (profile === 'shared') {
+      assert.match(
+        caller,
+        /AZURE_CLIENT_ID: \$\{\{ secrets\.AZURE_CLIENT_ID \}\}/,
+      );
+      assert.match(
+        caller,
+        /AZURE_TENANT_ID: \$\{\{ secrets\.AZURE_TENANT_ID \}\}/,
+      );
+      assert.match(
+        caller,
+        /AZURE_SUBSCRIPTION_ID: \$\{\{ secrets\.AZURE_SUBSCRIPTION_ID \}\}/,
+      );
+    }
   }
   const familyQuestCaller = jobBlock(deploy, 'deploy_family_quest');
   assert.match(
     familyQuestCaller,
-    /family-quest-azure-client-id: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
+    /FAMILY_QUEST_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
   );
   assert.doesNotMatch(familyQuestCaller, /secrets\.AZURE_CLIENT_ID/);
   for (const jobId of [
@@ -257,6 +271,19 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   assert.match(deployProject, /on:\n  workflow_call:/);
   assert.doesNotMatch(deployProject, /^\s+secrets: inherit$/m);
   assert.doesNotMatch(deployProject, /matrix:/);
+  for (const secretName of [
+    'AZURE_CLIENT_ID',
+    'AZURE_TENANT_ID',
+    'AZURE_SUBSCRIPTION_ID',
+    'FAMILY_QUEST_AZURE_CLIENT_ID',
+    'FAMILY_QUEST_AZURE_TENANT_ID',
+    'FAMILY_QUEST_AZURE_SUBSCRIPTION_ID',
+  ]) {
+    assert.match(
+      deployProject,
+      new RegExp(`^      ${secretName}:\n        required: false$`, 'm'),
+    );
+  }
   const stages = [
     ['staging_or_pr', 'Staging / PR deployment', 'preview'],
     ['cleanup', 'PR cleanup', 'cleanup'],
@@ -292,7 +319,7 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     assert.match(block, /id-token: write/);
     assert.match(
       block,
-      /inputs\.credential_profile == 'isolated' && secrets\.family-quest-azure-client-id \|\| inputs\.credential_profile == 'shared' && secrets\.azure-client-id \|\| ''/,
+      /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_CLIENT_ID \|\| ''/,
     );
     const checkoutIndex = block.indexOf(
       "name: 'Checkout trusted workspace 📥'",
@@ -323,6 +350,10 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   assert.match(
     jobBlock(deployProject, 'staging_or_pr'),
     /fromJSON\(inputs\.binding\)\.preview\.headSha == github\.event\.workflow_run\.head_sha/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.runAttempt == format\('\{0\}', github\.event\.workflow_run\.run_attempt\)/,
   );
   assert.match(
     jobBlock(deployProject, 'staging_or_pr'),

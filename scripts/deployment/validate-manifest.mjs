@@ -126,16 +126,6 @@ export function buildDisplayMatrices({ config, intents, manifest }) {
         infraChanged: intent?.infraChanged ?? false,
       };
     });
-  if (matrixIsolatedDisplay.length === 0) {
-    matrixIsolatedDisplay.push({
-      app: '',
-      label: 'No affected isolated applications',
-      deployEnabled: false,
-      environmentName: '',
-      deployEnvironment: '',
-      infraChanged: false,
-    });
-  }
   return { matrixShared, matrixIsolated, matrixIsolatedDisplay };
 }
 

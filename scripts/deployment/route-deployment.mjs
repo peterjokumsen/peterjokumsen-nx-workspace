@@ -1,11 +1,7 @@
 #!/usr/bin/env node
 import { validateCiManifest } from '../ci/affected-manifest.mjs';
 import { parseModeArgs, readJsonFile, runCliMain } from '../ci/cli-args.mjs';
-import {
-  compatibilityMatrixValues,
-  coreOutputValues,
-  writeResultOutput,
-} from '../ci/github-output.mjs';
+import { coreOutputValues, writeResultOutput } from '../ci/github-output.mjs';
 import { isRecord } from '../ci/validation.mjs';
 import {
   ENVIRONMENT_OPERATIONS,
@@ -21,7 +17,6 @@ import {
 } from './config.mjs';
 import { validateGitHubEnvironments } from './environments.mjs';
 import {
-  buildDisplayMatrices,
   resolvePullRequestState,
   validatePushContext,
   validateWorkflowContext,
@@ -65,10 +60,6 @@ function fail(reason) {
     authorizedRoutes: [],
     bindingsByOperation: emptyBindings(),
     projectBindings: {},
-    matrix: [],
-    matrixShared: [],
-    matrixIsolated: [],
-    matrixIsolatedDisplay: [],
     summary: { registered: 0, authorized: 0, skipped: 0 },
   };
 }
@@ -343,6 +334,7 @@ function deniedProjectBinding(operation, route) {
     deployEnvironment: '',
     swaName: '',
     resourceGroup: '',
+    artifactName: '',
     runId: '',
     runAttempt: '',
     headSha: '',
@@ -367,6 +359,7 @@ function projectOperationBinding(route, operation) {
     deployEnvironment: route.deployEnvironment,
     swaName: route.swaName ?? '',
     resourceGroup: route.resourceGroup ?? '',
+    artifactName: route.artifactName ?? '',
     runId: route.runId ?? '',
     runAttempt: route.runAttempt ?? '',
     headSha: route.headSha ?? '',
@@ -438,12 +431,6 @@ function successResult({ result, manifest, routes, config, intents }) {
     authorizedRoutes,
     bindingsByOperation,
     projectBindings,
-    matrix: intents,
-    ...buildDisplayMatrices({
-      config,
-      intents,
-      manifest,
-    }),
     summary: {
       registered: routes.length,
       authorized: authorizedRoutes.length,
@@ -724,7 +711,6 @@ function githubOutputValues(result) {
     bindings_cleanup: JSON.stringify(bindings.cleanup ?? {}),
     bindings_production: JSON.stringify(bindings.production ?? {}),
     ...projectOutputs,
-    ...compatibilityMatrixValues(result),
     summary: JSON.stringify(result.summary ?? {}),
   };
 }
