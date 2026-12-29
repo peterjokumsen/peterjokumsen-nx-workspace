@@ -32,18 +32,18 @@ interface ActiveAction {
   imports: [MatButtonModule, MatCardModule],
   template: `
     <section class="quests" aria-labelledby="quests-heading">
-      <header class="section-banner">
+      <header class="section-banner fq-section-banner">
         <img
-          class="banner-art"
+          class="banner-art fq-banner-art"
           src="/art/quest-scroll.svg"
           alt="Quest scroll and compass emblem"
           width="72"
           height="72"
           loading="lazy"
         />
-        <div class="banner-copy">
+        <div class="banner-copy fq-banner-copy">
           <h1 id="quests-heading">Quests</h1>
-          <p class="hint">
+          <p class="hint fq-hint">
             Canonical quests are read-only. Every change is submitted as a
             request for manual processing by ChatGPT; canonical content changes
             only after processing and a refresh.
@@ -52,12 +52,12 @@ interface ActiveAction {
       </header>
 
       @if (submitMessage()) {
-        <p class="state success" role="status" aria-live="polite">
+        <p class="fq-state success" role="status" aria-live="polite">
           {{ submitMessage() }}
         </p>
       }
       @if (submitError()) {
-        <p class="state error" role="alert">{{ submitError() }}</p>
+        <p class="fq-state error" role="alert">{{ submitError() }}</p>
       }
 
       <div class="toolbar">
@@ -72,7 +72,7 @@ interface ActiveAction {
       </div>
 
       <form
-        class="panel"
+        class="panel fq-panel"
         aria-label="Request a new quest"
         (submit)="submitNewQuest($event)"
       >
@@ -122,7 +122,7 @@ interface ActiveAction {
         <ul class="quest-list">
           @for (quest of quests(); track quest.id) {
             <li>
-              <mat-card appearance="outlined">
+              <mat-card appearance="outlined" class="fq-card">
                 <mat-card-content>
                   <div class="card-heading">
                     <h2>{{ quest.title }}</h2>
@@ -152,7 +152,7 @@ interface ActiveAction {
                     </p>
                   }
                   @if (failedRequest(quest.id); as failed) {
-                    <p class="state error" role="alert">
+                    <p class="fq-state error" role="alert">
                       Request failed:
                       {{ failed.errorSummary ?? 'unspecified error' }}
                     </p>
@@ -231,7 +231,7 @@ interface ActiveAction {
 
                   @if (activeAction()?.questId === quest.id) {
                     <form
-                      class="panel action-form"
+                      class="panel action-form fq-panel"
                       [attr.aria-label]="actionLabel(activeAction()!.kind)"
                       (submit)="submitAction($event, quest)"
                     >
@@ -411,7 +411,7 @@ interface ActiveAction {
                   <span class="meta">Target: {{ request.targetEntityId }}</span>
                 }
                 @if (request.errorSummary) {
-                  <span class="state error">{{ request.errorSummary }}</span>
+                  <span class="fq-state error">{{ request.errorSummary }}</span>
                 }
               </li>
             }
@@ -426,31 +426,6 @@ interface ActiveAction {
       gap: var(--fq-space-4, 1rem);
     }
 
-    .section-banner {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: var(--fq-space-3, 0.75rem);
-      padding: var(--fq-space-4, 1rem);
-      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
-        var(--mat-sys-outline-variant, #cac4d0);
-      border-radius: var(--fq-radius, 12px);
-      background: var(--fq-surface-card, var(--mat-sys-surface));
-      box-shadow: var(--fq-shadow-sm);
-    }
-
-    .banner-art {
-      width: 4.5rem;
-      height: 4.5rem;
-      flex-shrink: 0;
-      border-radius: var(--fq-radius, 12px);
-    }
-
-    .banner-copy {
-      flex: 1 1 14rem;
-      min-width: 0;
-    }
-
     h1,
     h2,
     p {
@@ -463,7 +438,6 @@ interface ActiveAction {
       letter-spacing: var(--fq-title-spacing, normal);
     }
 
-    .hint,
     .meta {
       color: var(--mat-sys-on-surface-variant, #49454f);
       margin-bottom: 0;
@@ -475,19 +449,6 @@ interface ActiveAction {
       display: flex;
       flex-wrap: wrap;
       gap: 0.5rem;
-    }
-
-    .panel {
-      display: grid;
-      min-width: 0;
-      max-width: 100%;
-      gap: 0.45rem;
-      padding: 0.9rem;
-      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
-        var(--mat-sys-outline-variant, #cac4d0);
-      border-radius: var(--fq-radius, 12px);
-      background: var(--fq-surface-card, var(--mat-sys-surface));
-      box-shadow: var(--fq-shadow-sm);
     }
 
     .panel input,
@@ -514,15 +475,6 @@ interface ActiveAction {
       margin: 0;
       padding: 0;
       list-style: none;
-    }
-
-    .quest-list mat-card,
-    .request-list mat-card,
-    .revision-list mat-card {
-      min-width: 0;
-      max-width: 100%;
-      border-radius: var(--fq-radius, 12px);
-      box-shadow: var(--fq-shadow-sm);
     }
 
     .revision-list li {
@@ -578,10 +530,6 @@ interface ActiveAction {
       background: var(--fq-status-progress-bg, #fef0d5);
       color: var(--fq-status-progress-ink, #6a3d00);
       font-weight: 700;
-    }
-
-    .state {
-      margin: 0;
     }
 
     .success {
