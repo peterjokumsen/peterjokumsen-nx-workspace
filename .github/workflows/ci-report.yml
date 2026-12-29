@@ -63,18 +63,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           api_path="repos/${REPOSITORY}/actions/workflows/ci-all.yml/runs?branch=main&event=push&status=success&per_page=1"
-          latest_run_id="$(gh api "$api_path" --jq '.workflow_runs[0].id // empty')"
-          if [[ -z "$latest_run_id" ]]; then
+          latest="$(gh api "$api_path" --jq '{id:(.workflow_runs[0].id // empty),attempt:(.workflow_runs[0].run_attempt // empty)}')"
+          latest_run_id="$(printf '%s' "$latest" | jq -r '.id')"
+          latest_run_attempt="$(printf '%s' "$latest" | jq -r '.attempt')"
+          if [[ -z "$latest_run_id" || -z "$latest_run_attempt" ]]; then
             echo "No successful trusted main CI run was found." >&2
             exit 1
           fi
-          if [[ "$latest_run_id" != "$SOURCE_RUN_ID" ]]; then
+          if [[ "$latest_run_id" != "$SOURCE_RUN_ID" || "$latest_run_attempt" != "$SOURCE_RUN_ATTEMPT" ]]; then
             echo "skip_publication=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Source run ${SOURCE_RUN_ID} is not the latest successful trusted main run (${latest_run_id}); skipping Pages publication."
+            echo "::notice::Source run ${SOURCE_RUN_ID} attempt ${SOURCE_RUN_ATTEMPT} is not the latest successful trusted main run (${latest_run_id} attempt ${latest_run_attempt}); skipping Pages publication."
             exit 0
           fi
           echo "skip_publication=false" >> "$GITHUB_OUTPUT"
