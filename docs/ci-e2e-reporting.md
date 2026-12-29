@@ -12,11 +12,11 @@ evidence collection without modifying `.github/workflows/ci-all.yml`.
    - `screenshots/<app>/<device>/<state>.png` — deterministic named `.png`
      screenshots using synthetic data only (no private family data, IDs or
      credentials). Keep the three path segments (`app/device/state`) because
-     `ci-reporting` `v0.4.0` manifests map screenshots and expected coverage by
+     `ci-reporting` `v0.4.1` manifests map screenshots and expected coverage by
      that key.
    - `traces/` — optional failure traces/diagnostics.
    - `expected-coverage.json` — optional expected screen/state manifest using
-     the `ci-reporting` `v0.4.0` array or `{ "expected": [...] }` shape with
+     the `ci-reporting` `v0.4.1` array or `{ "expected": [...] }` shape with
      `platform`, `app`, `device`, `state` (and optional `theme`/`outcome`).
 
 ## Central CI execution & artifact contract
@@ -50,7 +50,7 @@ node scripts/ci/e2e-evidence.mjs stage --project <project>
 pnpm run test:ci-contracts
 ```
 
-## CI reporting (`ci-reporting` `v0.4.0`)
+## CI reporting (`ci-reporting` `v0.4.1`)
 
 - `.github/workflows/ci-all.yml` emits `ci-report-config` via
   `scripts/ci/report-config.mjs` (even on check failures) using affected
@@ -64,22 +64,60 @@ pnpm run test:ci-contracts
   project, not only Family Quest. Missing artifacts or malformed coverage are
   recorded honestly in `visual-evidence-summary.json` rather than fabricated.
 - `.github/workflows/ci-report.yml` triggers on `workflow_run: [CI]` and calls
-  `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.0`
+  `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.1`
   with read-only permissions (`contents: read`, `actions: read`, `checks: read`)
   and 14-day artifact retention (`ci-report-report`, `ci-report-site`). The
   reusable report job does not check out consumer code or run CI again; the
-  caller then publishes the assembled site artifact to GitHub Pages.
+  caller then publishes the assembled site artifact to GitHub Pages only for
+  successful trusted same-repository `main` push source runs. PR/failed/
+  cancelled source runs never overwrite the published nightly site.
 - SonarCloud automatic analysis is configured on the repository as a GitHub
-  check rather than a workflow job; `ci-reporting` `v0.4.0` requires a workflow
+  check rather than a workflow job; `ci-reporting` `v0.4.1` requires a workflow
   job for `sonar` evidence, so it is not misattributed here and remains an
   independent required-review signal.
 - Cost remains R0: uses standard GitHub Actions artifacts with bounded 7–14 day
   retention and no paid services or Nx Cloud.
 
-### Enabling visual comparisons
+### Visual baselines, identifiers and provenance
 
-Visual baselines are selected from successful `main` runs of
-`ci-all.yml` that contain `e2e-visual-evidence` (artifact name) within the last
-30 runs. A new opt-in project needs no central workflow edit; once its `ci-e2e`
-evidence follows the screenshot/coverage layout above, it participates in both
-per-project Playwright test reporting and aggregated visual comparison.
+- Visual baselines are selected by `ci-reporting` from successful trusted
+  `main` runs of `ci-all.yml` that contain `e2e-visual-evidence` within the
+  last 30 runs. Both nightly (push) reports and PR reports compare against that
+  trusted `main` baseline; the current source run is excluded, so a PR never
+  supplies its own baseline.
+- The first successful `main` capture establishes the baseline automatically:
+  no prior artifact reports `awaiting-baseline`/`no-prior-baseline` honestly,
+  and the next successful `main` or PR report compares against the retained
+  capture. Missing, expired, download-failed, empty and query-failed artifacts
+  are reported as unavailable rather than fabricated.
+- Screenshot identifiers are stable keys
+  `screenshots/<app>/<device>/<state>.png`, mapped to manifest entries by
+  `app/device/state`. Encode theme, art style or state variants in `<state>`
+  (for example `home-light-rpg` vs `home-dark-pixel`) so a device can capture
+  multiple variants without collisions. `scripts/ci/visual-evidence.mjs`
+  preserves those identifiers across projects and rejects duplicate screenshot
+  identifiers from multiple project artifacts instead of overwriting them.
+- Each aggregated `e2e-visual-evidence` artifact records immutable source
+  provenance (`sha`, `runId`, `runAttempt`) in `visual-evidence-summary.json`;
+  `ci-all.yml` populates it from the exact CI run that captured the images.
+  Before aggregation, `visual-evidence.mjs stage` validates each project's
+  `evidence-summary.json` project identity, commit SHA, run ID and run attempt;
+  missing, malformed or mismatched evidence is reported in `projectEvidence`,
+  `provenanceMismatches` and related arrays instead of being copied.
+  GitHub Pages publication is serialized and guarded so only the latest
+  successful trusted `main` run publishes; out-of-order or delayed runs skip
+  publication.
+- `ci-reporting` `v0.4.1` records and validates baseline run provenance (run ID,
+  commit SHA and attempt) in the report manifest/dashboard. It scopes baseline
+  `gh run list` queries to the configured repository, validates the selected run
+  attempt and skips corrupt/incompatible baseline artifacts before falling back
+  to older successful captures.
+- Multi-project baseline selection remains an upstream capability tracked by
+  [`peterjokumsen/ci-reporting#118`](https://github.com/peterjokumsen/ci-reporting/issues/118):
+  the workspace aggregates all affected opt-in projects into one
+  `e2e-visual-evidence` artifact and keeps stable `app/device/state`
+  identifiers, but per-project baseline compatibility and independent
+  mixed-project selection are not given a consumer-specific workaround.
+- A new opt-in project needs no central workflow edit; once its `ci-e2e`
+  evidence follows the screenshot/coverage layout above, it participates in
+  both per-project Playwright test reporting and aggregated visual comparison.

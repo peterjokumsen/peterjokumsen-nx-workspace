@@ -545,12 +545,18 @@ jobs:
         shell: bash
         env:
           CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects || '[]' }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           node scripts/ci/visual-evidence.mjs stage \
             --projects "$CI_E2E_PROJECTS" \
             --artifacts-root "$RUNNER_TEMP/e2e-artifacts" \
-            --output "$RUNNER_TEMP/e2e-visual-evidence"
+            --output "$RUNNER_TEMP/e2e-visual-evidence" \
+            --sha "$SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT"
 
       - name: 'Upload aggregated visual evidence 📤'
         if: needs.prepare_affected.outputs.ci_e2e_projects != '[]'

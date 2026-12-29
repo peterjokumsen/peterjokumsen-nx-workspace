@@ -88,13 +88,15 @@ preferences and V3 request-only semantics using synthetic fixtures only.
 
 Screenshots are written under
 `dist/e2e-evidence/family-quest/screenshots/family-quest/<device>/<state>.png`
-and `expected-coverage.json` uses the `ci-reporting` `v0.4.0` `{ "expected":
+and `expected-coverage.json` uses the `ci-reporting` `v0.4.1` `{ "expected":
 [...] }` scenario shape. To add a screen or state, extend
 `e2e/visual-baseline.spec.ts` and capture through `captureScreenshot(page,
 device, state, theme)` so the screenshot and expected-coverage entry stay in
 sync; keep state names unique and encode theme/art style in the state name when
-capturing multiple variants. Never add fixed sleeps, private data or external
-assets.
+capturing multiple variants. The stable comparison key is
+`family-quest/<device>/<state>`; renaming an existing key is a deliberate
+baseline-change decision, not a refactor. Never add fixed sleeps, private data
+or external assets.
 
 Deferred E2E states: empty Home/Quests/Guild views, the disputed quest status,
 applied/completed request variants, loading/error/unavailable-asset screens and

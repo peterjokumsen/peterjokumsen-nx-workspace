@@ -66,6 +66,9 @@ test('builds data-driven report config for multiple affected and opt-in E2E proj
     'visual/expected-coverage.json',
   );
   assert.equal(config.visual?.job, CI_JOB_NAMES.projectChecks);
+  assert.deepEqual(config.visual?.workflows, ['ci-all.yml']);
+  assert.equal(config.visual?.branch, 'main');
+  assert.equal(config.visual?.maxRuns, 30);
   assert.equal(config.sonar, undefined);
   assert.deepEqual(config.extension.affectedProjects, [
     'family-quest',
@@ -86,6 +89,20 @@ test('builds valid report config when zero projects are affected', () => {
   assert.equal(config.visual, undefined);
   assert.equal(config.gate.job, CI_JOB_NAMES.projectChecks);
   assert.deepEqual(config.extension.affectedProjects, []);
+});
+
+test('omits visual configuration when no affected project opts in to E2E', () => {
+  const config = buildCiReportConfig({
+    affectedProjects: ['blog'],
+    ciE2eProjects: [],
+    coverageEntries: [{ project: 'blog', lcovPath: 'apps/blog/lcov.info' }],
+  });
+
+  assert.equal(config.visual, undefined);
+  assert.deepEqual(
+    config.artifacts.map((artifact) => artifact.name),
+    ['ci-coverage'],
+  );
 });
 
 test('discovers LCOV coverage entries from affected Jest projects generically', () => {
