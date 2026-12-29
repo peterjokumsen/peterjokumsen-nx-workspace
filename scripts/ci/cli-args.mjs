@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export function parseFlags(argv) {
@@ -14,6 +15,15 @@ export function parseFlags(argv) {
     options[key] = value;
   }
   return options;
+}
+
+export function parseModeArgs(argv) {
+  const [mode, ...rest] = argv;
+  return { mode, options: parseFlags(rest) };
+}
+
+export function readJsonFile(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
 }
 
 export function runCliMain(moduleUrl, handler) {

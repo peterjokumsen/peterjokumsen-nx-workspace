@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateCiManifest } from '../ci/affected-manifest.mjs';
-import { parseFlags, runCliMain } from '../ci/cli-args.mjs';
+import { parseModeArgs, runCliMain } from '../ci/cli-args.mjs';
 import { assertAllowedKeys, isRecord } from '../ci/validation.mjs';
 
 export const DEPLOYMENT_CONFIG_PATH = '.github/deployment/apps.json';
@@ -76,6 +76,13 @@ function validateRegisteredApplication(app, names) {
   validateApplicationCleanup(app);
 }
 
+export const ENVIRONMENT_OPERATIONS = [
+  'preview',
+  'staging',
+  'cleanup',
+  'production',
+];
+
 // jscpd:ignore-start
 function validateApplicationKeysAndIdentity(app, names) {
   assertAllowedKeys(
@@ -87,6 +94,7 @@ function validateApplicationKeysAndIdentity(app, names) {
       'enabled',
       'credentials',
       'environment',
+      'environments',
       'build',
       'artifact',
       'preview',
@@ -100,6 +108,7 @@ function validateApplicationKeysAndIdentity(app, names) {
       'subDomain',
       'enabled',
       'credentials',
+      'environments',
       'build',
       'artifact',
       'preview',
@@ -142,6 +151,7 @@ function validateApplicationKeysAndIdentity(app, names) {
       `${app.name}.environment.production is required.`,
     );
   }
+  validateApplicationEnvironments(app);
   assertAllowedKeys(app.build, ['pull_request', 'push'], `${app.name}.build`);
   for (const event of ['pull_request', 'push']) {
     assert(
@@ -171,6 +181,91 @@ function validateApplicationKeysAndIdentity(app, names) {
       `${app.name}.artifact.packager must be a script path.`,
     );
   }
+}
+
+function validateApplicationEnvironments(app) {
+  assert(
+    isRecord(app.environments),
+    `${app.name}.environments must be an object of allowlisted GitHub Environment names.`,
+  );
+  assertAllowedKeys(
+    app.environments,
+    ENVIRONMENT_OPERATIONS,
+    `${app.name}.environments`,
+    [],
+  );
+  for (const [operation, name] of Object.entries(app.environments)) {
+    assert(
+      typeof name === 'string' && name === `${app.name}-${operation}`,
+      `${app.name}.environments.${operation} must be the exact allowlisted '${app.name}-${operation}'.`,
+    );
+  }
+  const required = [
+    ['preview', app.preview?.enabled === true],
+    ['cleanup', app.cleanup?.enabled === true],
+    ['production', app.production?.enabled === true],
+    ['staging', app.staging?.enabled === true],
+  ];
+  for (const [operation, enabled] of required) {
+    if (enabled) {
+      assert(
+        typeof app.environments[operation] === 'string' &&
+          app.environments[operation].length > 0,
+        `${app.name}.environments.${operation} is required for enabled ${operation}.`,
+      );
+    }
+  }
+  if (Object.hasOwn(app, 'environment')) {
+    assert(
+      app.environments.production === app.environment.production,
+      `${app.name}.environments.production must match the protected environment ${app.environment.production}.`,
+    );
+  }
+}
+
+export function getEnvironmentName(app, operation) {
+  assert(
+    ENVIRONMENT_OPERATIONS.includes(operation),
+    `Unsupported environment operation: ${String(operation)}`,
+  );
+  const name = app.environments?.[operation];
+  assert(
+    typeof name === 'string' && name === `${app.name}-${operation}`,
+    `Missing or unauthorized GitHub Environment mapping for '${app.name}:${operation}'.`,
+  );
+  return name;
+}
+
+export function getAllowlistedEnvironments(config) {
+  const names = new Set();
+  for (const app of config.applications) {
+    for (const operation of ENVIRONMENT_OPERATIONS) {
+      if (Object.hasOwn(app.environments ?? {}, operation)) {
+        names.add(getEnvironmentName(app, operation));
+      }
+    }
+  }
+  return [...names].sort((left, right) => left.localeCompare(right));
+}
+
+export function getRequiredEnvironments(config) {
+  const names = new Set();
+  for (const app of config.applications) {
+    for (const operation of ENVIRONMENT_OPERATIONS) {
+      if (operation === 'staging' && app.staging?.enabled !== true) {
+        continue;
+      }
+      if (
+        (operation === 'preview' && app.preview.enabled !== true) ||
+        (operation === 'cleanup' && app.cleanup.enabled !== true) ||
+        (operation === 'production' && app.production.enabled !== true)
+      ) {
+        continue;
+      }
+      names.add(getEnvironmentName(app, operation));
+    }
+  }
+  return [...names].sort((left, right) => left.localeCompare(right));
 }
 
 function validateApplicationBuild(app) {
@@ -523,8 +618,7 @@ export function createCleanupIntents({ config }) {
 }
 
 function runCli(argv) {
-  const [mode, ...rest] = argv;
-  const options = parseFlags(rest);
+  const { mode, options } = parseModeArgs(argv);
   const config = loadDeploymentConfig(options.workspaceRoot ?? process.cwd());
   let result;
   switch (mode) {
