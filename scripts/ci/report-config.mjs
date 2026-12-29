@@ -49,11 +49,13 @@ function assertSafeRelativePath(value, label) {
 }
 
 function sanitizeIdentifier(value) {
-  const normalized = String(value)
+  let normalized = String(value)
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[^a-z0-9]+/, '')
-    .replace(/[-.]+$/, '');
+    .replace(/^[^a-z0-9]+/, '');
+  while (normalized.endsWith('-') || normalized.endsWith('.')) {
+    normalized = normalized.slice(0, -1);
+  }
   assert(normalized.length > 0, `Unable to derive identifier for "${value}".`);
   return normalized;
 }
