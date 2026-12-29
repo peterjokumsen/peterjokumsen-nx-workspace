@@ -105,3 +105,19 @@ export function prManifest(overrides = {}) {
     ...overrides,
   });
 }
+
+export function closeEvent(overrides = {}) {
+  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
+  return {
+    action: 'closed',
+    repository: { full_name: repository },
+    pull_request: {
+      number: 42,
+      state: 'closed',
+      merged: false,
+      base: { ref: 'main', repo: { full_name: repository } },
+      head: { repo: { full_name: repository } },
+    },
+    ...overrides,
+  };
+}

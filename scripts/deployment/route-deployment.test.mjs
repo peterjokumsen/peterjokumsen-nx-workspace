@@ -20,6 +20,7 @@ import {
 } from './route-deployment.mjs';
 import {
   baseSha,
+  closeEvent,
   headSha,
   openPrState,
   prContext,
@@ -32,22 +33,6 @@ import {
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptPath = `${workspaceRoot}/scripts/deployment/route-deployment.mjs`;
 const config = loadDeploymentConfig(workspaceRoot);
-
-function closeEvent(overrides = {}) {
-  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
-  return {
-    action: 'closed',
-    repository: { full_name: repository },
-    pull_request: {
-      number: 42,
-      state: 'closed',
-      merged: false,
-      base: { ref: 'main', repo: { full_name: repository } },
-      head: { repo: { full_name: repository } },
-    },
-    ...overrides,
-  };
-}
 
 function runCliAsync(args) {
   return new Promise((resolve) => {

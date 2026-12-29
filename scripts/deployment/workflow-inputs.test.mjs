@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseGithubOutput } from '../ci/github-output.mjs';
 import { runNodeCli } from '../ci/test-helpers.mjs';
 import {
+  closeEvent,
   headSha,
   openPrState,
   prContext,
@@ -31,21 +32,6 @@ const revalidateScript = join(
   workspaceRoot,
   'scripts/deployment/revalidate-route.mjs',
 );
-
-function closeEvent() {
-  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
-  return {
-    action: 'closed',
-    repository: { full_name: repository },
-    pull_request: {
-      number: 42,
-      state: 'closed',
-      merged: false,
-      base: { ref: 'main', repo: { full_name: repository } },
-      head: { repo: { full_name: repository } },
-    },
-  };
-}
 
 test('actual route CLI project bindings feed operation-specific CLI validators end to end', () => {
   const dir = mkdtempSync(join(tmpdir(), 'workflow-inputs-'));
