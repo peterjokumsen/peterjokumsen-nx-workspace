@@ -1,11 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { validateCiManifest } from '../ci/affected-manifest.mjs';
+import {
+  EXPECTED_REPOSITORY,
+  validateCiManifest,
+} from '../ci/affected-manifest.mjs';
 import { parseModeArgs, runCliMain } from '../ci/cli-args.mjs';
 import { assertAllowedKeys, isRecord } from '../ci/validation.mjs';
 
 export const DEPLOYMENT_CONFIG_PATH = '.github/deployment/apps.json';
 export const DEPLOYMENT_CONFIG_SCHEMA_VERSION = 1;
+export { EXPECTED_REPOSITORY };
 
 function assert(condition, message) {
   if (!condition) {
@@ -248,24 +252,53 @@ export function getAllowlistedEnvironments(config) {
   return [...names].sort((left, right) => left.localeCompare(right));
 }
 
-export function getRequiredEnvironments(config) {
-  const names = new Set();
+function isOperationConfigured(app, operation) {
+  if (operation === 'preview') {
+    return app.preview?.enabled === true;
+  }
+  if (operation === 'cleanup') {
+    return app.cleanup?.enabled === true;
+  }
+  if (operation === 'production') {
+    return app.production?.enabled === true;
+  }
+  return operation === 'staging' && app.staging?.enabled === true;
+}
+
+export function getEnvironmentRequirements(config) {
+  const requirements = [];
   for (const app of config.applications) {
     for (const operation of ENVIRONMENT_OPERATIONS) {
-      if (operation === 'staging' && app.staging?.enabled !== true) {
+      if (!isOperationConfigured(app, operation)) {
         continue;
       }
-      if (
-        (operation === 'preview' && app.preview.enabled !== true) ||
-        (operation === 'cleanup' && app.cleanup.enabled !== true) ||
-        (operation === 'production' && app.production.enabled !== true)
-      ) {
-        continue;
-      }
-      names.add(getEnvironmentName(app, operation));
+      requirements.push({
+        name: getEnvironmentName(app, operation),
+        app: app.name,
+        operation,
+        protection: getRequiredProtection(app, operation),
+      });
     }
   }
-  return [...names].sort((left, right) => left.localeCompare(right));
+  return requirements.sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+}
+
+function getRequiredProtection(app, operation) {
+  if (operation === 'cleanup') {
+    return 'automatic';
+  }
+  if (operation === 'production' && Object.hasOwn(app, 'environment')) {
+    return 'protected';
+  }
+  return 'configurable';
+}
+
+export function getRequiredEnvironments(config) {
+  return [
+    ...new Set(getEnvironmentRequirements(config).map(({ name }) => name)),
+  ].sort((left, right) => left.localeCompare(right));
 }
 
 function validateApplicationBuild(app) {

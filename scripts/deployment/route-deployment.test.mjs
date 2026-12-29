@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -57,17 +59,36 @@ function openPrState(overrides = {}) {
 }
 
 function closeEvent(overrides = {}) {
+  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
   return {
     action: 'closed',
-    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
+    repository: { full_name: repository },
     pull_request: {
       number: 42,
       state: 'closed',
       merged: false,
-      base: { ref: 'main' },
+      base: { ref: 'main', repo: { full_name: repository } },
+      head: { repo: { full_name: repository } },
     },
     ...overrides,
   };
+}
+
+function runCliAsync(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
+      cwd: workspaceRoot,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
 }
 
 function runCli(args) {
@@ -92,7 +113,7 @@ function validate(dir, mode = 'route', extraArgs = []) {
   return JSON.parse(runCli(args).stdout);
 }
 
-test('registry preflight declares explicit allowlisted and required environments', () => {
+test('registry preflight declares explicit allowlisted and required environments', async () => {
   const preflight = preflightEnvironmentRegistry(config);
   assert.equal(preflight.validated, true);
   assert.deepEqual(preflight.requiredEnvironments, [
@@ -123,22 +144,55 @@ test('registry preflight declares explicit allowlisted and required environments
     /^repo:peterjokumsen\/peterjokumsen-nx-workspace:environment:$/,
   );
 
-  const dir = makeTempDir('route-');
+  const environments = [...preflight.requiredEnvironments].map((name) => ({
+    name,
+    protection_rules:
+      name === 'family-quest-production'
+        ? [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }]
+        : [],
+    deployment_branch_policy: null,
+  }));
+  const server = createServer((request, response) => {
+    if (
+      request.url.startsWith('/repos/') &&
+      request.url.includes('/environments')
+    ) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({ total_count: environments.length, environments }),
+      );
+      return;
+    }
+    response.writeHead(404);
+    response.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
   try {
-    const githubOutput = join(dir, 'github-output.txt');
-    const parsed = runCli([
-      'preflight',
-      '--workspace-root',
-      workspaceRoot,
-      '--github-output',
-      githubOutput,
-    ]);
-    assert.equal(parsed.status, 0, parsed.stderr);
-    const output = parseGithubOutput(readFileSync(githubOutput, 'utf8'));
-    assert.equal(output.validated, 'true');
-    assert.deepEqual(JSON.parse(output.authorized_routes), []);
+    const dir = makeTempDir('route-');
+    try {
+      const githubOutput = join(dir, 'github-output.txt');
+      const parsed = await runCliAsync([
+        'preflight',
+        '--workspace-root',
+        workspaceRoot,
+        '--github-api-base',
+        `http://127.0.0.1:${port}`,
+        '--github-output',
+        githubOutput,
+      ]);
+      assert.equal(parsed.status, 0, parsed.stderr);
+      const output = parseGithubOutput(readFileSync(githubOutput, 'utf8'));
+      assert.equal(output.validated, 'true');
+      assert.deepEqual(JSON.parse(output.authorized_routes), []);
+      const body = JSON.parse(parsed.stdout);
+      assert.equal(body.environments.length, 10);
+    } finally {
+      cleanupTempDir(dir);
+    }
   } finally {
-    cleanupTempDir(dir);
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
@@ -184,7 +238,8 @@ test('push routes authorize only affected shared production apps with exact bind
     assert.equal(blog.deployEnvironment, 'production');
     assert.equal(blog.artifactName, 'app-artifact-blog');
     assert.equal(blog.runId, 99);
-    assert.equal(blog.sha, headSha);
+    assert.equal(blog.headSha, headSha);
+    assert.equal(blog.artifactSha, headSha);
     assert.equal(blog.concurrencyKey, 'production');
     assert.equal(blog.approvalMode, 'protected');
     assert.deepEqual(result.bindingsByOperation.preview, {});
@@ -255,8 +310,8 @@ test('open PR routes authorize only enabled previews and never production or cle
     assert.equal(blog.prNumber, 42);
     assert.equal(blog.concurrencyKey, 'pr-42');
     assert.equal(blog.approvalMode, 'automatic');
-    assert.equal(blog.sha, headSha);
-    assert.equal(blog.manifestSha, prManifest({ runId: 77 }).source.sha);
+    assert.equal(blog.headSha, headSha);
+    assert.equal(blog.artifactSha, prManifest({ runId: 77 }).source.sha);
     const fqPreview = result.routes.find(
       (route) => route.key === 'family-quest:preview',
     );
@@ -571,4 +626,160 @@ test('routing contract requires exact CI context and never trusts close events f
     }).validated,
     false,
   );
+});
+
+test('PR route bindings preserve both PR head SHA and exact CI artifact SHA', () => {
+  const dir = makeTempDir('route-');
+  try {
+    const manifest = prManifest({ runId: 77 });
+    assert.notEqual(manifest.source.sha, manifest.source.headSha);
+    writeScenario(dir, manifest, prContext(), openPrState());
+    const result = validate(dir);
+    const binding = result.bindingsByOperation.preview.blog;
+    assert.equal(binding.headSha, manifest.source.headSha);
+    assert.equal(binding.artifactSha, manifest.source.sha);
+    assert.equal(binding.runId, 77);
+    assert.equal(binding.runAttempt, 1);
+    assert.equal(result.artifactSha, manifest.source.sha);
+    assert.equal(result.headSha, manifest.source.headSha);
+    assert.deepEqual(result.projectBindings['bb-score'].preview, {
+      authorized: false,
+      operation: 'preview',
+      reason:
+        "Application 'bb-score' is not affected by the originating CI run.",
+      environmentName: '',
+      deployEnvironment: '',
+      runId: '',
+      runAttempt: '',
+      headSha: '',
+      artifactSha: '',
+      prNumber: '',
+      infrastructureChanged: false,
+      concurrencyKey: '',
+      credentialProfile: '',
+      approvalMode: '',
+    });
+    assert.equal(result.projectBindings.blog.preview.authorized, true);
+    assert.equal(
+      result.projectBindings.blog.preview.artifactSha,
+      manifest.source.sha,
+    );
+
+    writeScenario(
+      dir,
+      manifest,
+      {
+        workflow_run: {
+          ...prContext().workflow_run,
+          head_sha: manifest.source.sha,
+        },
+        repository: prContext().repository,
+      },
+      openPrState(),
+    );
+    const refused = validate(dir);
+    assert.equal(refused.validated, false);
+    assert.match(refused.reason, /head SHA does not match/i);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('privileged cleanup rejects fork pull requests and reopened PR state', () => {
+  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
+  const fork = closeEvent({
+    pull_request: {
+      ...closeEvent().pull_request,
+      head: { repo: { full_name: 'attacker/fork' } },
+    },
+  });
+  assert.equal(createCleanupRoutes({ config, event: fork }).validated, false);
+  assert.match(
+    createCleanupRoutes({ config, event: fork }).reason,
+    /trusted repository/,
+  );
+
+  const missingRepository = closeEvent({
+    pull_request: {
+      ...closeEvent().pull_request,
+      base: { ref: 'main' },
+    },
+  });
+  assert.equal(
+    createCleanupRoutes({ config, event: missingRepository }).validated,
+    false,
+  );
+
+  const validEvent = closeEvent();
+  assert.equal(
+    createCleanupRoutes({ config, event: validEvent }).validated,
+    true,
+  );
+  const closedLive = {
+    number: 42,
+    state: 'closed',
+    base: { ref: 'main', repo: { full_name: repository } },
+    head: { repo: { full_name: repository } },
+  };
+  assert.equal(
+    createCleanupRoutes({
+      config,
+      event: validEvent,
+      livePrState: closedLive,
+    }).validated,
+    true,
+  );
+  assert.match(
+    createCleanupRoutes({
+      config,
+      event: validEvent,
+      livePrState: { ...closedLive, state: 'open' },
+    }).reason,
+    /not closed/,
+  );
+  assert.match(
+    createCleanupRoutes({
+      config,
+      event: validEvent,
+      livePrState: { ...closedLive, number: 43 },
+    }).reason,
+    /number does not match/,
+  );
+  assert.match(
+    createCleanupRoutes({
+      config,
+      event: validEvent,
+      livePrState: {
+        ...closedLive,
+        head: { repo: { full_name: 'attacker/fork' } },
+      },
+    }).reason,
+    /trusted repository/,
+  );
+});
+
+test('preview and cleanup bindings share the same per-app per-PR concurrency key', () => {
+  const dir = makeTempDir('route-');
+  try {
+    writeScenario(dir, prManifest({ runId: 77 }), prContext(), openPrState());
+    const preview = validate(dir).bindingsByOperation.preview.blog;
+    const cleanup = createCleanupRoutes({
+      config,
+      event: closeEvent(),
+    }).bindingsByOperation.cleanup.blog;
+    assert.equal(preview.concurrencyKey, 'pr-42');
+    assert.equal(cleanup.concurrencyKey, preview.concurrencyKey);
+
+    const otherPr = closeEvent({
+      pull_request: { ...closeEvent().pull_request, number: 43 },
+    });
+    const otherCleanup = createCleanupRoutes({
+      config,
+      event: otherPr,
+    }).bindingsByOperation.cleanup.blog;
+    assert.notEqual(otherCleanup.concurrencyKey, cleanup.concurrencyKey);
+    assert.equal(otherCleanup.concurrencyKey, 'pr-43');
+  } finally {
+    cleanupTempDir(dir);
+  }
 });

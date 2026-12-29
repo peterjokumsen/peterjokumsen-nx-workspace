@@ -39,18 +39,35 @@ environments remain near-R0):
 
 Do not rely on GitHub implicitly creating an environment when a job first
 references it; implicitly created environments have no protection rules. Verify
-each environment exists with the intended rules by running the credential-free
-preflight:
+each environment exists and has the required protection configuration with the
+preflight command:
 
 ```bash
 node scripts/deployment/route-deployment.mjs preflight
 ```
 
-The command lists `requiredEnvironments`, `reservedEnvironments` and the OIDC
-subject prefix per application. `createDeploymentRoutes` and
-`createCleanupRoutes` fail closed if a mapping is missing, unknown or does not
-match the exact `<project>-<operation>` allowlist, and denied jobs never
-resolve an environment, request approval or access secrets.
+The command reads the public GitHub Environments API
+(`/repos/peterjokumsen/peterjokumsen-nx-workspace/environments`) and fails
+closed when:
+
+- a required environment is missing (so CD fails before any credential-bearing
+  job can implicitly create an unprotected environment);
+- a cleanup environment has required reviewers or a wait timer, because
+  cleanup must stay automatic and must not be stranded by an approval policy;
+- the protected `family-quest-production` environment has lost its required
+  reviewer protection;
+- a custom deployment branch policy excludes `main`; or
+- the GitHub API returns an error (including authorization or rate-limit
+  failures — these are never reported as verified configuration).
+
+Preview, staging and production environments may use default automatic
+execution or owner-configured approvals; owner protection changes belong in
+Settings > Environments and never require workflow edits. The command also
+lists `requiredEnvironments`, `reservedEnvironments` and the OIDC subject
+prefix per application. `createDeploymentRoutes` and `createCleanupRoutes` fail
+closed if a mapping is missing, unknown or does not match the exact
+`<project>-<operation>` allowlist, and denied jobs never resolve an
+environment, request approval or access secrets.
 
 ## Credentials and Azure OIDC
 
