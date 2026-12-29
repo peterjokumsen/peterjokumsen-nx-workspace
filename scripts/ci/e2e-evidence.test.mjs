@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   evaluateGateResults,
+  inspectExpectedCoverage,
   stageProjectE2eEvidence,
 } from './e2e-evidence.mjs';
 
@@ -22,7 +23,9 @@ test('stages multiple opted-in projects with Playwright JSON, screenshots and tr
 
   for (const project of ['family-quest', 'synthetic-demo']) {
     const dir = join(root, 'dist', 'e2e-evidence', project);
-    mkdirSync(join(dir, 'screenshots'), { recursive: true });
+    mkdirSync(join(dir, 'screenshots', project, 'mobile-chrome'), {
+      recursive: true,
+    });
     mkdirSync(join(dir, 'traces'), { recursive: true });
     writeFileSync(
       join(dir, 'playwright-results.json'),
@@ -31,7 +34,24 @@ test('stages multiple opted-in projects with Playwright JSON, screenshots and tr
         stats: { expected: 2, unexpected: 0, skipped: 0 },
       }),
     );
-    writeFileSync(join(dir, 'screenshots', 'home-mobile.png'), 'png');
+    writeFileSync(
+      join(dir, 'screenshots', project, 'mobile-chrome', 'home-light.png'),
+      'png',
+    );
+    writeFileSync(
+      join(dir, 'expected-coverage.json'),
+      JSON.stringify({
+        expected: [
+          {
+            platform: 'web',
+            app: project,
+            device: 'mobile-chrome',
+            state: 'home-light',
+            theme: 'light',
+          },
+        ],
+      }),
+    );
     writeFileSync(join(dir, 'traces', 'trace.zip'), 'zip');
 
     const summary = stageProjectE2eEvidence({
@@ -47,8 +67,49 @@ test('stages multiple opted-in projects with Playwright JSON, screenshots and tr
     assert.equal(summary.playwright.passed, 2);
     assert.equal(summary.screenshotCount, 1);
     assert.equal(summary.traceCount, 1);
+    assert.equal(summary.expectedCoverage.status, 'present');
+    assert.equal(summary.expectedCoverage.scenarios, 1);
+    assert.equal(summary.expectedCoveragePresent, true);
+    assert.deepEqual(summary.screenshots, [
+      `screenshots/${project}/mobile-chrome/home-light.png`,
+    ]);
     assert.ok(existsSync(join(dir, 'evidence-summary.json')));
   }
+});
+
+test('reports absent and malformed expected coverage honestly', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'e2e-ev-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  assert.deepEqual(inspectExpectedCoverage(join(root, 'missing.json')), {
+    status: 'absent',
+    scenarios: 0,
+  });
+  const malformed = join(root, 'expected-coverage.json');
+  writeFileSync(malformed, JSON.stringify({ expected: [{ app: '' }] }));
+  assert.deepEqual(inspectExpectedCoverage(malformed), {
+    status: 'malformed',
+    scenarios: 0,
+  });
+  const valid = join(root, 'valid-coverage.json');
+  writeFileSync(
+    valid,
+    JSON.stringify([
+      {
+        platform: 'web',
+        app: 'synthetic-demo',
+        device: 'desktop-chrome',
+        state: 'home',
+      },
+    ]),
+  );
+  assert.deepEqual(inspectExpectedCoverage(valid), {
+    status: 'present',
+    scenarios: 1,
+  });
+  const symlink = join(root, 'link-coverage.json');
+  symlinkSync(valid, symlink);
+  assert.throws(() => inspectExpectedCoverage(symlink), /unsafe/i);
 });
 
 test('reports absent and malformed Playwright JSON honestly without masking failure outcome', (t) => {

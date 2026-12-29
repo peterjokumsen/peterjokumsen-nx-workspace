@@ -80,6 +80,45 @@ export function inspectPlaywrightJson(filePath) {
   };
 }
 
+function isExpectedScenario(value) {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    typeof value.platform === 'string' &&
+    value.platform.trim().length > 0 &&
+    typeof value.app === 'string' &&
+    value.app.trim().length > 0 &&
+    typeof value.device === 'string' &&
+    value.device.trim().length > 0 &&
+    typeof value.state === 'string' &&
+    value.state.trim().length > 0
+  );
+}
+
+export function inspectExpectedCoverage(filePath) {
+  if (!existsSync(filePath)) {
+    return { status: 'absent', scenarios: 0 };
+  }
+  const stat = lstatSync(filePath);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`Unsafe expected coverage path: ${filePath}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+  } catch {
+    return { status: 'malformed', scenarios: 0 };
+  }
+  const scenarios = Array.isArray(parsed) ? parsed : parsed?.expected;
+  if (
+    !Array.isArray(scenarios) ||
+    !scenarios.every((scenario) => isExpectedScenario(scenario))
+  ) {
+    return { status: 'malformed', scenarios: 0 };
+  }
+  return { status: 'present', scenarios: scenarios.length };
+}
+
 export function stageProjectE2eEvidence({
   workspaceRoot = process.cwd(),
   project,
@@ -102,7 +141,7 @@ export function stageProjectE2eEvidence({
   const playwright = inspectPlaywrightJson(
     join(evidenceDir, 'playwright-results.json'),
   );
-  const expectedCoverageExists = existsSync(
+  const expectedCoverage = inspectExpectedCoverage(
     join(evidenceDir, 'expected-coverage.json'),
   );
 
@@ -117,7 +156,8 @@ export function stageProjectE2eEvidence({
     screenshots: screenshots.map((file) => file.relPath).sort(),
     screenshotCount: screenshots.length,
     traceCount: traces.length,
-    expectedCoveragePresent: expectedCoverageExists,
+    expectedCoveragePresent: expectedCoverage.status === 'present',
+    expectedCoverage,
   };
 
   writeFileSync(

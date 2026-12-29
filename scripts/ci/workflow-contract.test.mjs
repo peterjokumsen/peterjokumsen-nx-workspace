@@ -76,7 +76,14 @@ test('affected discovery is fail-closed, calculated once and CI opt-in E2E is ta
     e2eAffected,
     /pnpm exec nx run "\$\{\{ matrix\.project \}\}:ci-e2e"/,
   );
+  assert.match(e2eAffected, /name: e2e-evidence-\$\{\{ matrix\.project \}\}/);
+  assert.match(e2eAffected, /if: always\(\) && !cancelled\(\)/);
+  assert.match(e2eAffected, /if-no-files-found: warn/);
+  assert.match(e2eAffected, /retention-days: 7/);
+  assert.match(e2eAffected, /scripts\/ci\/e2e-evidence\.mjs stage/);
+  assert.match(e2eAffected, /Propagate E2E outcome/);
   assert.match(gate, /needs: \[prepare_affected, unit_checks, e2e_affected\]/);
+  assert.match(gate, /scripts\/ci\/e2e-evidence\.mjs gate/);
   assert.doesNotMatch(ci, /family-quest/);
   assert.doesNotMatch(ci, /bb-score/);
   assert.doesNotMatch(ci, /bullet-journal/);
