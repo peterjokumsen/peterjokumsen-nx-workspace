@@ -36,9 +36,10 @@ pnpm exec nx affected -t lint test build --base=origin/main
 # project tests
 pnpm exec nx run-many -t test --projects=family-quest,family-quest-data-access,family-quest-feature-shell,family-quest-feature-quests
 
-# mobile smoke E2E (uses system Chrome; CI uses static server)
+# mobile smoke & visual baseline E2E (uses system Chrome; CI uses static server)
 pnpm exec nx run family-quest:e2e
-CI=true pnpm exec nx run family-quest:e2e
+CI=true pnpm exec nx run family-quest:ci-e2e
+node scripts/ci/e2e-evidence.mjs stage --project family-quest
 
 # deployment gate/artifact dry-run checks and local dev tooling tests
 pnpm run test:family-quest-deploy
