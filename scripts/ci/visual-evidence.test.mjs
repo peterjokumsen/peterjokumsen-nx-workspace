@@ -368,8 +368,8 @@ test('reports missing project provenance honestly', (t) => {
     projects: ['family-quest'],
     outputDir,
     sha,
-    runId: 2,
-    runAttempt: 2,
+    runId: '2',
+    runAttempt: '2',
   });
 
   assert.equal(summary.screenshotCount, 0);

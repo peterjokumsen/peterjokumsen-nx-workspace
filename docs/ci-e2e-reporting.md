@@ -117,7 +117,7 @@ pnpm run test:ci-contracts
   the workspace aggregates all affected opt-in projects into one
   `e2e-visual-evidence` artifact and keeps stable `app/device/state`
   identifiers, but per-project baseline compatibility and independent
-  mixed-project selection are not consumer-workarounded here.
+  mixed-project selection are not given a consumer-specific workaround.
 - A new opt-in project needs no central workflow edit; once its `ci-e2e`
   evidence follows the screenshot/coverage layout above, it participates in
   both per-project Playwright test reporting and aggregated visual comparison.

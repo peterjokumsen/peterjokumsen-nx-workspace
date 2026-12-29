@@ -209,6 +209,37 @@ function resolveProjectArtifactDir(artifactsRoot, project, projectCount) {
   return null;
 }
 
+function collectProjectEvidence({ project, artifactDir, aggregateProvenance }) {
+  const evidenceSummary = readProjectEvidenceSummary(artifactDir);
+  const projectProvenance = validateProjectEvidenceProvenance({
+    project,
+    evidenceSummary,
+    aggregateProvenance,
+  });
+  if (
+    projectProvenance.status !== 'present' &&
+    projectProvenance.status !== 'not_checked'
+  ) {
+    return {
+      skip: true,
+      screenshotFiles: [],
+      coverage: { status: 'absent', scenarios: [] },
+      scenarios: [],
+      projectProvenance,
+    };
+  }
+  const coverage = readExpectedCoverage(
+    join(artifactDir, 'expected-coverage.json'),
+  );
+  return {
+    skip: false,
+    screenshotsDir: join(artifactDir, 'screenshots'),
+    coverage,
+    scenarios: coverage.scenarios,
+    projectProvenance,
+  };
+}
+
 export function stageAggregatedVisualEvidence({
   artifactsRoot,
   projects = [],
@@ -272,29 +303,25 @@ export function stageAggregatedVisualEvidence({
       });
       continue;
     }
-    const evidenceSummary = readProjectEvidenceSummary(artifactDir);
-    const projectProvenance = validateProjectEvidenceProvenance({
+    const collected = collectProjectEvidence({
       project,
-      evidenceSummary,
+      artifactDir,
       aggregateProvenance: provenance,
     });
-    if (
-      projectProvenance.status !== 'present' &&
-      projectProvenance.status !== 'not_checked'
-    ) {
-      if (projectProvenance.status === 'missing') {
+    if (collected.skip) {
+      if (collected.projectProvenance.status === 'missing') {
         missingProvenanceProjects.push(project);
-      } else if (projectProvenance.status === 'malformed') {
+      } else if (collected.projectProvenance.status === 'malformed') {
         malformedProvenanceProjects.push(project);
-      } else if (projectProvenance.status === 'mismatched') {
+      } else if (collected.projectProvenance.status === 'mismatched') {
         mismatchedProvenanceProjects.push(project);
       }
       incompatibleProvenanceProjects.push(project);
       provenanceMismatches.push({
         project,
-        reason: projectProvenance.reason,
+        reason: collected.projectProvenance.reason,
         expected: provenance,
-        actual: projectProvenance.actual,
+        actual: collected.projectProvenance.actual,
       });
       projectSummaries.push({
         project,
@@ -302,22 +329,23 @@ export function stageAggregatedVisualEvidence({
         screenshots: 0,
         expectedScenarios: 0,
         expectedCoverageStatus: 'absent',
-        provenanceStatus: projectProvenance.status,
-        provenance: projectProvenance.actual,
-        provenanceReason: projectProvenance.reason,
+        provenanceStatus: collected.projectProvenance.status,
+        provenance: collected.projectProvenance.actual,
+        provenanceReason: collected.projectProvenance.reason,
       });
       continue;
     }
-    const screenshotsDir = join(artifactDir, 'screenshots');
-    const screenshotFiles = walkRegularFiles(screenshotsDir).filter((file) => {
-      if (isNestedScreenshot(file.relPath)) {
-        return true;
-      }
-      if (file.relPath.toLowerCase().endsWith('.png')) {
-        ignoredScreenshots += 1;
-      }
-      return false;
-    });
+    const screenshotFiles = walkRegularFiles(collected.screenshotsDir).filter(
+      (file) => {
+        if (isNestedScreenshot(file.relPath)) {
+          return true;
+        }
+        if (file.relPath.toLowerCase().endsWith('.png')) {
+          ignoredScreenshots += 1;
+        }
+        return false;
+      },
+    );
     for (const file of screenshotFiles.sort((left, right) =>
       left.relPath.localeCompare(right.relPath),
     )) {
@@ -332,15 +360,11 @@ export function stageAggregatedVisualEvidence({
       copyFileSync(file.fullPath, target);
       screenshotCount += 1;
     }
-
-    const coverage = readExpectedCoverage(
-      join(artifactDir, 'expected-coverage.json'),
-    );
-    if (coverage.status === 'malformed') {
+    if (collected.coverage.status === 'malformed') {
       malformedCoverageProjects.push(project);
     }
     let projectScenarios = 0;
-    for (const scenario of coverage.scenarios) {
+    for (const scenario of collected.scenarios) {
       const key = scenarioKey(scenario);
       if (seenScenarios.has(key)) {
         continue;
@@ -354,9 +378,9 @@ export function stageAggregatedVisualEvidence({
       artifact: 'present',
       screenshots: screenshotFiles.length,
       expectedScenarios: projectScenarios,
-      expectedCoverageStatus: coverage.status,
-      provenanceStatus: projectProvenance.status,
-      provenance: projectProvenance.actual,
+      expectedCoverageStatus: collected.coverage.status,
+      provenanceStatus: collected.projectProvenance.status,
+      provenance: collected.projectProvenance.actual,
       provenanceReason: null,
     });
   }
