@@ -21,12 +21,25 @@ import {
   imports: [MatButtonModule, MatCardModule],
   template: `
     <section class="guild" aria-labelledby="guild-heading">
-      <p class="eyebrow">Your company</p>
-      <h1 id="guild-heading">Guild</h1>
-      <p class="hint">
-        Canonical guild profiles are read-only. Profile changes are submitted as
-        requests for manual processing by ChatGPT and update after a refresh.
-      </p>
+      <header class="section-banner">
+        <img
+          class="banner-art"
+          src="/art/guild-banner.svg"
+          alt="Guild shield and stars emblem"
+          width="72"
+          height="72"
+          loading="lazy"
+        />
+        <div class="banner-copy">
+          <p class="eyebrow">Your company</p>
+          <h1 id="guild-heading">Guild</h1>
+          <p class="hint">
+            Canonical guild profiles are read-only. Profile changes are
+            submitted as requests for manual processing by ChatGPT and update
+            after a refresh.
+          </p>
+        </div>
+      </header>
 
       <div class="toolbar">
         <button
@@ -186,7 +199,32 @@ import {
   styles: `
     .guild {
       display: grid;
-      gap: 1rem;
+      gap: var(--fq-space-4, 1rem);
+    }
+
+    .section-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--fq-space-3, 0.75rem);
+      padding: var(--fq-space-4, 1rem);
+      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+        var(--mat-sys-outline-variant);
+      border-radius: var(--fq-radius, 12px);
+      background: var(--fq-surface-card, var(--mat-sys-surface));
+      box-shadow: var(--fq-shadow-sm);
+    }
+
+    .banner-art {
+      width: 4.5rem;
+      height: 4.5rem;
+      flex-shrink: 0;
+      border-radius: var(--fq-radius, 12px);
+    }
+
+    .banner-copy {
+      flex: 1 1 14rem;
+      min-width: 0;
     }
 
     .eyebrow {
@@ -250,10 +288,12 @@ import {
     }
 
     mat-card {
+      height: 100%;
       min-width: 0;
       max-width: 100%;
       border-radius: var(--fq-radius, 12px);
       border-color: var(--mat-sys-outline-variant);
+      box-shadow: var(--fq-shadow-sm);
     }
 
     .profile-form {
@@ -287,8 +327,12 @@ import {
     }
 
     .pending {
-      color: var(--mat-sys-tertiary, #7d5260);
-      font-weight: 600;
+      display: inline-block;
+      padding: 0.35rem 0.65rem;
+      border-radius: var(--fq-radius, 8px);
+      background: var(--fq-status-progress-bg, #fef0d5);
+      color: var(--fq-status-progress-ink, #6a3d00);
+      font-weight: 700;
     }
 
     .success {
