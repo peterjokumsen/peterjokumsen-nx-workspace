@@ -1,0 +1,116 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Dev: Start",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "serve", "${input:app}"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Family Quest staging check",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["family-quest:check:staging"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Family Quest staging (read-only)",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["family-quest:dev:staging"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Test",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "test:affected"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "Validate: Lint",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "lint:affected"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Build",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "build:affected"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "Validate: Prepare commit",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "prep-commit"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Prepare push",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "prep-push"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Repository",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "lint:repo"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: CI contracts",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["run", "test:ci-contracts"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "app",
+      "type": "pickString",
+      "description": "Application to serve (local mock for Family Quest)",
+      "options": ["family-quest", "bb-score", "blog", "bullet-journal"],
+      "default": "family-quest"
+    }
+  ]
+}

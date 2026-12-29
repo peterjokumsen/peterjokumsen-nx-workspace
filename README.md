@@ -233,3 +233,21 @@ pnpm run swa:bu-jo
 ```
 
 <a href="https://nx.dev" target="_blank" rel="noreferrer"><img alt="Nx logo" src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a> ✨ **This workspace has been generated using [Nx, Smart Monorepos · Fast CI.](https://nx.dev)** ✨
+
+## VS Code
+
+Open the repository/worktree root with `code .` after `pnpm install --frozen-lockfile`.
+Install recommended extensions and select the workspace TypeScript version.
+
+- Run **Tasks: Run Task → Dev: Start** and select an application (including
+  credential-free Family Quest). Once ready, use **Debug: Angular application**
+  in Run and Debug; stop the server task when finished.
+- For Family Quest staging only, follow [local staging setup](apps/family-quest/README.md),
+  run the staging check, then explicitly start the staging task. It is read-only
+  and uses existing loopback configuration; never put credentials in editor files.
+- Use **Validate: Prepare commit** and **Validate: Prepare push** as documented
+  in AGENTS.md (fetch origin/main before the push task); the former can format
+  files. The other validation tasks call the existing affected/repository scripts.
+- Each worktree needs its own install. Servers share fixed local ports; stop
+  the other worktree's server before starting another, or use an explicitly
+  configured non-conflicting development port. No task runs on folder open.
