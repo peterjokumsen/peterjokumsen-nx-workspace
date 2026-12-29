@@ -269,7 +269,7 @@ test('cross-run downloads have explicit read permissions and runtime-compatible 
   );
 });
 
-test('CI report workflow pins ci-reporting v0.4.0 and publishes the site to GitHub Pages', () => {
+test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitHub Pages', () => {
   const reportWorkflow = readFileSync(
     join(workspaceRoot, '.github/workflows/ci-report.yml'),
     'utf8',
@@ -277,9 +277,9 @@ test('CI report workflow pins ci-reporting v0.4.0 and publishes the site to GitH
   assert.match(reportWorkflow, /workflows: \[CI\]/);
   assert.match(
     reportWorkflow,
-    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.4\.0/,
+    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.4\.1/,
   );
-  assert.match(reportWorkflow, /ci_report_version: v0\.4\.0/);
+  assert.match(reportWorkflow, /ci_report_version: v0\.4\.1/);
   assert.match(reportWorkflow, /report_config_artifact_name: ci-report-config/);
   assert.match(reportWorkflow, /trusted_branch: main/);
   assert.match(reportWorkflow, /contents: read/);

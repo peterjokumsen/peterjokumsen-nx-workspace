@@ -12,11 +12,11 @@ evidence collection without modifying `.github/workflows/ci-all.yml`.
    - `screenshots/<app>/<device>/<state>.png` — deterministic named `.png`
      screenshots using synthetic data only (no private family data, IDs or
      credentials). Keep the three path segments (`app/device/state`) because
-     `ci-reporting` `v0.4.0` manifests map screenshots and expected coverage by
+     `ci-reporting` `v0.4.1` manifests map screenshots and expected coverage by
      that key.
    - `traces/` — optional failure traces/diagnostics.
    - `expected-coverage.json` — optional expected screen/state manifest using
-     the `ci-reporting` `v0.4.0` array or `{ "expected": [...] }` shape with
+     the `ci-reporting` `v0.4.1` array or `{ "expected": [...] }` shape with
      `platform`, `app`, `device`, `state` (and optional `theme`/`outcome`).
 
 ## Central CI execution & artifact contract
@@ -50,7 +50,7 @@ node scripts/ci/e2e-evidence.mjs stage --project <project>
 pnpm run test:ci-contracts
 ```
 
-## CI reporting (`ci-reporting` `v0.4.0`)
+## CI reporting (`ci-reporting` `v0.4.1`)
 
 - `.github/workflows/ci-all.yml` emits `ci-report-config` via
   `scripts/ci/report-config.mjs` (even on check failures) using affected
@@ -64,7 +64,7 @@ pnpm run test:ci-contracts
   project, not only Family Quest. Missing artifacts or malformed coverage are
   recorded honestly in `visual-evidence-summary.json` rather than fabricated.
 - `.github/workflows/ci-report.yml` triggers on `workflow_run: [CI]` and calls
-  `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.0`
+  `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.1`
   with read-only permissions (`contents: read`, `actions: read`, `checks: read`)
   and 14-day artifact retention (`ci-report-report`, `ci-report-site`). The
   reusable report job does not check out consumer code or run CI again; the
@@ -72,7 +72,7 @@ pnpm run test:ci-contracts
   successful trusted same-repository `main` push source runs. PR/failed/
   cancelled source runs never overwrite the published nightly site.
 - SonarCloud automatic analysis is configured on the repository as a GitHub
-  check rather than a workflow job; `ci-reporting` `v0.4.0` requires a workflow
+  check rather than a workflow job; `ci-reporting` `v0.4.1` requires a workflow
   job for `sonar` evidence, so it is not misattributed here and remains an
   independent required-review signal.
 - Cost remains R0: uses standard GitHub Actions artifacts with bounded 7–14 day
@@ -100,16 +100,13 @@ pnpm run test:ci-contracts
 - Each aggregated `e2e-visual-evidence` artifact records immutable source
   provenance (`sha`, `runId`, `runAttempt`) in `visual-evidence-summary.json`;
   `ci-all.yml` populates it from the exact CI run that captured the images.
-  `ci-reporting` records baseline run provenance (run ID, commit SHA and, once
-  upstream #96 is released, attempt) in the report manifest/dashboard.
-- The pinned `ci-reporting` `v0.4.0` selector cannot resolve its repository in
-  a checkout-less reusable job because its `gh run list` call omits `--repo`;
-  corrupt/incompatible baseline artifacts are also not yet skipped upstream.
-  Root cause, acceptance criteria and the proposed fix are tracked in
-  [`peterjokumsen/ci-reporting#96`](https://github.com/peterjokumsen/ci-reporting/issues/96)
-  (PR [#97](https://github.com/peterjokumsen/ci-reporting/pull/97)). The
-  workspace intentionally keeps the published `v0.4.0` pin without a
-  consumer-specific workaround and will upgrade only to a released fix.
+  `ci-reporting` `v0.4.1` records baseline run provenance (run ID, commit SHA
+  and attempt) in the report manifest/dashboard.
+- `ci-reporting` `v0.4.1` scopes baseline `gh run list` queries to the
+  configured repository (so checkout-less reusable jobs work), validates the
+  selected run attempt, and skips corrupt/incompatible baseline artifacts
+  before falling back to older successful captures. The workspace pins only
+  published release tags; no consumer-specific baseline workaround is needed.
 - A new opt-in project needs no central workflow edit; once its `ci-e2e`
   evidence follows the screenshot/coverage layout above, it participates in
   both per-project Playwright test reporting and aggregated visual comparison.

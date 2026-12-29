@@ -88,7 +88,7 @@ preferences and V3 request-only semantics using synthetic fixtures only.
 
 Screenshots are written under
 `dist/e2e-evidence/family-quest/screenshots/family-quest/<device>/<state>.png`
-and `expected-coverage.json` uses the `ci-reporting` `v0.4.0` `{ "expected":
+and `expected-coverage.json` uses the `ci-reporting` `v0.4.1` `{ "expected":
 [...] }` scenario shape. To add a screen or state, extend
 `e2e/visual-baseline.spec.ts` and capture through `captureScreenshot(page,
 device, state, theme)` so the screenshot and expected-coverage entry stay in

@@ -38,7 +38,7 @@ use responsive grids that collapse cleanly below `48rem`.
 The deterministic baseline (`apps/family-quest/e2e/visual-baseline.spec.ts`)
 captures mobile, tablet, desktop and narrow viewports across light/dark/system
 themes and all artwork styles. Screenshots and expected coverage follow the
-generic `ci-reporting` `v0.4.0` contract documented in
+generic `ci-reporting` `v0.4.1` contract documented in
 [`docs/ci-e2e-reporting.md`](../ci-e2e-reporting.md); baseline-vs-after
 comparisons run through the reusable reporting workflow after merge to `main`.
 No new UI framework, external font, paid image service or private imagery is

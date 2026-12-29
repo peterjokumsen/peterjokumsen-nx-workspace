@@ -389,7 +389,7 @@ test.describe('Family Quest deterministic visual baseline', () => {
       }),
     ).toBeVisible();
 
-    // Expected coverage for ci-reporting v0.4.0 uses the documented scenario shape.
+    // Expected coverage for ci-reporting v0.4.1 uses the documented scenario shape.
     const keys = expectedCoverage.map(
       (entry) =>
         `${entry.platform}/${entry.app}/${entry.device}/${entry.state}`,
