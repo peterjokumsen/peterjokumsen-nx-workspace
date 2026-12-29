@@ -33,6 +33,8 @@
     "Pixabay",
     "Playwrite",
     "Qodana",
+    "VIEWPORTS",
+    "WCAG",
     "sonarcloud",
     "Strikethrough",
     "Ultracache",
@@ -62,6 +64,8 @@
     "initialise",
     "journies",
     "labelledby",
+    "linecap",
+    "linejoin",
     "lintstagedrc",
     "markdownlint",
     "markdownlintignore",
@@ -109,7 +113,8 @@
     "idempotent",
     "backup",
     "backups",
-    "unclaimable"
+    "unclaimable",
+    "viewports"
   ],
   "version": "0.2"
 }
