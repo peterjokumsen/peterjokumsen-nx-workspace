@@ -147,6 +147,20 @@ describe('FamilyQuestQuestsComponent', () => {
     expect(element.textContent).toContain('In progress');
     expect(element.textContent).toContain('Completed');
     expect(element.textContent).toContain('Disputed');
+    expect(element.querySelector('.status[data-status="open"]')).toBeTruthy();
+    expect(
+      element.querySelector('.status[data-status="in-progress"]'),
+    ).toBeTruthy();
+    expect(
+      element.querySelector('.status[data-status="completed"]'),
+    ).toBeTruthy();
+    expect(
+      element.querySelector('.status[data-status="disputed"]'),
+    ).toBeTruthy();
+    expect(
+      element.querySelector('.status[data-status="pending"]'),
+    ).toBeTruthy();
+    expect(element.querySelector('.status[data-status="failed"]')).toBeTruthy();
     expect(element.textContent).toContain('Pending request: quest.start');
     expect(element.textContent).toContain('Request failed: Stale target');
     expect(element.textContent).toContain('Request inbox');
