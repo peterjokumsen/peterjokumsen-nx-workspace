@@ -28,9 +28,11 @@ never authorize deployment. PR-close cleanup is triggered independently inside
 CD via `pull_request_target` and never depends on CI completion or affected
 detection. Cleanup validates same-repository ownership and live closed PR state,
 checks out only literal `main` with credentials disabled, and never executes PR
-code. Preview deployment and cleanup use separate non-cancelling per-app/per-PR
-concurrency groups; preview jobs revalidate after deployment and remove previews
-that close during a deployment.
+code. Preview deployment and cleanup share non-cancelling per-app/per-PR
+concurrency to serialize running mutations; typed lifecycle decisions
+(`scripts/deployment/preview-lifecycle.mjs`) use trusted live PR state and
+deployment provenance, reconcile after deployment including failed steps, and
+fail closed without deletion on unknown/outage state.
 
 CD calls one reusable project group per registry application with static job
 names (Blog, Baseball Score, Bullet Journal, Family Quest). Each project group

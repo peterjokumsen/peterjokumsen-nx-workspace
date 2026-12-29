@@ -42,14 +42,19 @@ warning that does not fail the deployment itself.
   treats verified missing Azure resources/previews and already-deleted previews
   as idempotent success while failing closed on authorization or provider
   errors. Preview deployments and cleanup for the same app/PR share one
-  non-cancelling per-app/per-PR concurrency group to serialize running
-  mutations. Delayed deployments revalidate PR state before deploying and
-  again after deploying, removing the exact PR preview and failing closed if
-  the PR closed during deployment. Previews and cleanup use their own
-  environment-bound identities against the same existing app SWA resource;
-  because the SWA deployment token is resource-wide, this is not an
-  Azure-enforced preview-to-production boundary. Family Quest cleanup remains
-  disabled.
+  shared non-cancelling per-app/per-PR concurrency group to serialize running
+  preview mutations; deterministic lifecycle decisions
+  (`scripts/deployment/preview-lifecycle.mjs`) use trusted live PR state and
+  deployment provenance instead of relying on queue FIFO/pending preservation.
+  Deployment authorization and reconciliation clean confirmed closed previews
+  even when a delayed deployment displaced pending cleanup, suppress stale URL
+  comments for superseded/failed/closed deployments, and fail closed with
+  recovery diagnostics on GitHub/Azure outages or invalid state. Partial
+  deployment failures reconcile because provenance is written before Azure
+  mutation. Previews and cleanup use their environment-bound identities against
+  the same existing app SWA resource; the SWA deployment token is resource-wide,
+  so this is not an Azure-enforced preview-to-production boundary. Family Quest
+  cleanup remains disabled.
 
 ## Verification
 

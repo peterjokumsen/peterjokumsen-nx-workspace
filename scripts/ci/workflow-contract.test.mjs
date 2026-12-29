@@ -350,16 +350,10 @@ test('reusable project workflow exposes three conditional stage jobs with truste
         `environment: \\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.environmentName \\}\\}`,
       ),
     );
-    const suffix =
-      operation === 'preview'
-        ? '-deploy'
-        : operation === 'cleanup'
-          ? '-cleanup'
-          : '';
     assert.match(
       block,
       new RegExp(
-        `group: cd-\\$\\{\\{ inputs\\.app \\}\\}-\\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.concurrencyKey \\}\\}${suffix}\n      cancel-in-progress: false`,
+        `group: cd-\\$\\{\\{ inputs\\.app \\}\\}-\\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.concurrencyKey \\}\\}\n      cancel-in-progress: false`,
       ),
     );
     assert.match(block, /id-token: write/);
@@ -409,20 +403,25 @@ test('reusable project workflow exposes three conditional stage jobs with truste
       block,
       /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
     );
-    assert.match(block, /Revalidate .*before credentials/);
+    assert.match(block, /(Revalidate route|Authorize .* lifecycle)/);
   }
-  assert.match(
-    jobBlock(deployProject, 'staging_or_pr'),
-    /Revalidate route before deployment/,
-  );
   const previewJobBlock = jobBlock(deployProject, 'staging_or_pr');
-  assert.match(previewJobBlock, /Revalidate route after deployment/);
-  assert.match(previewJobBlock, /Remove preview closed during deployment/);
-  assert.match(previewJobBlock, /cleanup-executor\.mjs execute/);
+  assert.match(previewJobBlock, /Authorize preview lifecycle/);
+  assert.match(previewJobBlock, /preview-lifecycle/);
   assert.match(
     previewJobBlock,
-    /Comment preview URL[\s\S]*if: steps\.post_deploy_revalidate\.outcome == 'success'/,
+    /Revalidate preview lifecycle before deployment/,
   );
+  assert.match(previewJobBlock, /Reconcile preview lifecycle after deployment/);
+  assert.match(previewJobBlock, /continue-on-error: true/);
+  assert.match(previewJobBlock, /Revalidate cleanup lifecycle before deletion/);
+  assert.match(previewJobBlock, /steps\.reconcile\.outputs\.decision/);
+  assert.match(
+    previewJobBlock,
+    /if: steps\.deploy\.outcome == 'success' && steps\.reconcile\.outputs\.decision == 'keep_active'/,
+  );
+  assert.match(previewJobBlock, /Fail closed on preview lifecycle failure/);
+  assert.match(previewJobBlock, /Report preview lifecycle outcome/);
   assert.match(
     jobBlock(deployProject, 'production'),
     /github\.event\.workflow_run\.head_branch == 'main'/,
@@ -487,10 +486,21 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     cleanupJob,
     /github\.workflow_ref == format\('\{0\}\/\.github\/workflows\/deploy\.yml@refs\/heads\/main', github\.repository\)/,
   );
-  assert.equal(
-    (cleanupJob.match(/Revalidate cleanup route/g) ?? []).length,
-    2,
-    'Cleanup must revalidate before credentials and again before execution.',
+  assert.match(cleanupJob, /Authorize cleanup lifecycle/);
+  assert.match(cleanupJob, /Revalidate cleanup lifecycle before execution/);
+  assert.match(cleanupJob, /preview-lifecycle/);
+  assert.match(cleanupJob, /Fail closed on cleanup lifecycle failure/);
+  assert.match(
+    cleanupJob,
+    /steps\.recheck\.outputs\.decision == 'cleanup_closed'/,
+  );
+  assert.match(
+    previewJobBlock,
+    /group: cd-\$\{\{ inputs\.app \}\}-\$\{\{ fromJSON\(inputs\.binding\)\.preview\.concurrencyKey \}\}/,
+  );
+  assert.match(
+    cleanupJob,
+    /group: cd-\$\{\{ inputs\.app \}\}-\$\{\{ fromJSON\(inputs\.binding\)\.cleanup\.concurrencyKey \}\}/,
   );
 });
 

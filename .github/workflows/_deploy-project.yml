@@ -1,8 +1,8 @@
 name: Deploy registered project
 # Reusable project group: one static caller invocation per registered project
 # exposes conditional staging/PR deployment, PR cleanup and production jobs.
-# Credential-bearing jobs declare the allowlisted GitHub Environment and read
-# environment-scoped credentials resolved directly inside each environment-bound job.
+# Credential-bearing jobs declare the allowlisted GitHub Environment and resolve
+# environment-scoped secrets directly via matrix secret-name inputs.
 on:
   workflow_call:
     inputs:
@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ fromJSON(inputs.binding).preview.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).preview.concurrencyKey }}-deploy
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).preview.concurrencyKey }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -103,11 +103,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: 'Revalidate route before credentials 🔎'
-        uses: ./.github/actions/revalidate-project-route
+      - name: 'Authorize preview lifecycle 🔎'
+        id: authorize
+        uses: ./.github/actions/preview-lifecycle
         with:
+          mode: authorize-deploy
           app: ${{ inputs.app }}
-          operation: preview
           binding: ${{ toJSON(fromJSON(inputs.binding).preview) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
@@ -115,6 +116,8 @@ jobs:
           pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
 
       - name: 'Verify environment-scoped credentials 🔐'
+        id: credentials
+        if: steps.authorize.outputs.decision == 'deploy' || steps.authorize.outputs.decision == 'cleanup_closed'
         shell: bash
         env:
           AZURE_CLIENT_ID: ${{ inputs.preview_azure_client_id_secret != '' && secrets[inputs.preview_azure_client_id_secret] || '' }}
@@ -123,9 +126,11 @@ jobs:
         run: node scripts/deployment/credentials.mjs
 
       - name: 'Install trusted dependencies 📦'
+        if: steps.authorize.outputs.decision == 'deploy'
         uses: ./.github/actions/install-deps
 
       - name: 'Download originating artifact 📥'
+        if: steps.authorize.outputs.decision == 'deploy'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ fromJSON(inputs.binding).preview.artifactName }}
@@ -133,11 +138,13 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/${{ inputs.app }}
 
-      - name: 'Revalidate route before deployment 🔎'
-        uses: ./.github/actions/revalidate-project-route
+      - name: 'Revalidate preview lifecycle before deployment 🔎'
+        id: recheck
+        if: steps.authorize.outputs.decision == 'deploy'
+        uses: ./.github/actions/preview-lifecycle
         with:
+          mode: authorize-deploy
           app: ${{ inputs.app }}
-          operation: preview
           binding: ${{ toJSON(fromJSON(inputs.binding).preview) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
@@ -146,6 +153,8 @@ jobs:
 
       - name: 'Deploy ${{ inputs.app }} 🚀'
         id: deploy
+        if: steps.recheck.outputs.decision == 'deploy'
+        continue-on-error: true
         uses: ./.github/actions/deploy-app-artifact
         with:
           app: ${{ inputs.app }}
@@ -158,50 +167,113 @@ jobs:
           azure-client-id: ${{ secrets[inputs.preview_azure_client_id_secret] }}
           azure-tenant-id: ${{ secrets[inputs.preview_azure_tenant_id_secret] }}
           azure-subscription-id: ${{ secrets[inputs.preview_azure_subscription_id_secret] }}
-
-      - name: 'Revalidate route after deployment 🔎'
-        id: post_deploy_revalidate
-        continue-on-error: true
-        uses: ./.github/actions/revalidate-project-route
-        with:
-          app: ${{ inputs.app }}
-          operation: preview
-          binding: ${{ inputs.binding }}
-          context-file: ${{ github.event_path }}
-          workspace-root: .
+          provenance-file: ${{ runner.temp }}/preview-provenance.json
+          head-sha: ${{ fromJSON(inputs.binding).preview.headSha }}
+          pull-request-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
           run-id: ${{ fromJSON(inputs.binding).preview.runId }}
+
+      - name: 'Reconcile preview lifecycle after deployment 🧭'
+        id: reconcile
+        if: always() && !cancelled() && steps.authorize.outputs.outcome != 'fail' && steps.recheck.outputs.outcome != 'fail'
+        uses: ./.github/actions/preview-lifecycle
+        with:
+          mode: reconcile
+          app: ${{ inputs.app }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).preview) }}
+          workspace-root: .
+          pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
+          provenance-file: ${{ runner.temp }}/preview-provenance.json
+          deploy-outcome: ${{ steps.deploy.outcome || 'skipped' }}
+          authorization-decision: ${{ steps.recheck.outputs.decision || steps.authorize.outputs.decision }}
+
+      - name: 'Revalidate cleanup lifecycle before deletion 🔎'
+        id: cleanup_recheck
+        if: steps.authorize.outputs.decision == 'cleanup_closed' || steps.recheck.outputs.decision == 'cleanup_closed' || steps.reconcile.outputs.decision == 'cleanup_closed'
+        uses: ./.github/actions/preview-lifecycle
+        with:
+          mode: cleanup-recheck
+          app: ${{ inputs.app }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).preview) }}
+          workspace-root: .
           pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
 
-      - name: 'Remove preview closed during deployment 🧹'
-        if: steps.post_deploy_revalidate.outcome != 'success'
-        shell: bash
-        env:
-          APP: ${{ inputs.app }}
-          PR_NUMBER: ${{ fromJSON(inputs.binding).preview.prNumber }}
-          WORKSPACE_ROOT: .
-        run: |
-          set -euo pipefail
-          node scripts/deployment/cleanup-executor.mjs execute \
-            --app "$APP" \
-            --pr "$PR_NUMBER" \
-            --workspace-root "$WORKSPACE_ROOT" \
-            --github-output "$GITHUB_OUTPUT"
-
-      - name: 'Fail closed after preview closed during deployment ❌'
-        if: steps.post_deploy_revalidate.outcome != 'success'
-        shell: bash
-        run: |
-          echo "::error::Preview for '${{ inputs.app }}' was no longer authorized after deployment; preview removed."
-          exit 1
+      - name: 'Close preview for closed PR 🧹'
+        id: cleanup
+        if: steps.cleanup_recheck.outputs.decision == 'cleanup_closed'
+        uses: ./.github/actions/cleanup-preview
+        with:
+          app: ${{ inputs.app }}
+          pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
+          workspace-root: .
+          azure-client-id: ${{ secrets[inputs.preview_azure_client_id_secret] }}
+          azure-tenant-id: ${{ secrets[inputs.preview_azure_tenant_id_secret] }}
+          azure-subscription-id: ${{ secrets[inputs.preview_azure_subscription_id_secret] }}
 
       - name: 'Comment preview URL ✍️'
-        if: steps.post_deploy_revalidate.outcome == 'success'
+        if: steps.deploy.outcome == 'success' && steps.reconcile.outputs.decision == 'keep_active'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
           number: ${{ fromJSON(inputs.binding).preview.prNumber }}
           header: preview_${{ inputs.app }}
           message: |
             **${{ inputs.app }} preview:** ${{ steps.deploy.outputs.deployed_url }}
+
+      - name: 'Report preview lifecycle outcome 📋'
+        if: always()
+        shell: bash
+        env:
+          AUTH_DECISION: ${{ steps.authorize.outputs.decision }}
+          AUTH_REASON: ${{ steps.authorize.outputs.reason }}
+          RECHECK_DECISION: ${{ steps.recheck.outputs.decision }}
+          RECONCILE_DECISION: ${{ steps.reconcile.outputs.decision }}
+          RECONCILE_REASON: ${{ steps.reconcile.outputs.reason }}
+          RECONCILE_RECOVERY: ${{ steps.reconcile.outputs.recovery }}
+          CLEANUP_RECHECK_DECISION: ${{ steps.cleanup_recheck.outputs.decision }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### ${{ inputs.app }} preview lifecycle"
+            echo ""
+            echo "- Authorize: ${AUTH_DECISION:-not-run} — ${AUTH_REASON:-n/a}"
+            echo "- Pre-deploy recheck: ${RECHECK_DECISION:-not-run}"
+            echo "- Deploy outcome: ${DEPLOY_OUTCOME}"
+            echo "- Reconcile: ${RECONCILE_DECISION:-not-run} — ${RECONCILE_REASON:-n/a}"
+            echo "- Cleanup recheck: ${CLEANUP_RECHECK_DECISION:-not-run}"
+            if [ -n "${RECONCILE_RECOVERY:-}" ]; then
+              echo "- Recovery: ${RECONCILE_RECOVERY}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 'Fail closed on preview lifecycle failure ❌'
+        if: always()
+        shell: bash
+        env:
+          AUTH_OUTCOME: ${{ steps.authorize.outputs.outcome }}
+          RECHECK_OUTCOME: ${{ steps.recheck.outputs.outcome }}
+          RECONCILE_OUTCOME: ${{ steps.reconcile.outputs.outcome }}
+          RECONCILE_DECISION: ${{ steps.reconcile.outputs.decision }}
+          CLEANUP_RECHECK_OUTCOME: ${{ steps.cleanup_recheck.outputs.outcome }}
+          AUTH_REASON: ${{ steps.authorize.outputs.reason }}
+          RECONCILE_REASON: ${{ steps.reconcile.outputs.reason }}
+          RECONCILE_RECOVERY: ${{ steps.reconcile.outputs.recovery }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'skipped' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          if [ "$AUTH_OUTCOME" = "fail" ] || [ "$RECHECK_OUTCOME" = "fail" ] || [ "$RECONCILE_OUTCOME" = "fail" ] || [ "$CLEANUP_RECHECK_OUTCOME" = "fail" ]; then
+            failed=1
+          fi
+          if [ "$DEPLOY_OUTCOME" = "failure" ]; then
+            failed=1
+          fi
+          if [ "$DEPLOY_OUTCOME" != "skipped" ] && [ "$RECONCILE_DECISION" = "cleanup_closed" ]; then
+            failed=1
+          fi
+          if [ "$failed" = "1" ]; then
+            echo "::error::Preview lifecycle closed failed: ${AUTH_REASON:-$RECONCILE_REASON}. ${RECONCILE_RECOVERY:-Inspect lifecycle summary and workflow logs.}"
+            exit 1
+          fi
 
   cleanup:
     name: '${{ inputs.label }} · PR cleanup'
@@ -231,7 +303,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ fromJSON(inputs.binding).cleanup.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).cleanup.concurrencyKey }}-cleanup
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).cleanup.concurrencyKey }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -246,17 +318,19 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: 'Revalidate cleanup route before credentials 🔎'
-        uses: ./.github/actions/revalidate-project-route
+      - name: 'Authorize cleanup lifecycle 🔎'
+        id: authorize
+        uses: ./.github/actions/preview-lifecycle
         with:
+          mode: cleanup-plan
           app: ${{ inputs.app }}
-          operation: cleanup
           binding: ${{ toJSON(fromJSON(inputs.binding).cleanup) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
 
       - name: 'Verify environment-scoped credentials 🔐'
+        if: steps.authorize.outputs.decision == 'cleanup_closed'
         shell: bash
         env:
           AZURE_CLIENT_ID: ${{ inputs.cleanup_azure_client_id_secret != '' && secrets[inputs.cleanup_azure_client_id_secret] || '' }}
@@ -264,17 +338,21 @@ jobs:
           AZURE_SUBSCRIPTION_ID: ${{ inputs.cleanup_azure_subscription_id_secret != '' && secrets[inputs.cleanup_azure_subscription_id_secret] || '' }}
         run: node scripts/deployment/credentials.mjs
 
-      - name: 'Revalidate cleanup route before execution 🔎'
-        uses: ./.github/actions/revalidate-project-route
+      - name: 'Revalidate cleanup lifecycle before execution 🔎'
+        id: recheck
+        if: steps.authorize.outputs.decision == 'cleanup_closed'
+        uses: ./.github/actions/preview-lifecycle
         with:
+          mode: cleanup-plan
           app: ${{ inputs.app }}
-          operation: cleanup
-          binding: ${{ inputs.binding }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).cleanup) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
 
       - name: 'Close preview for ${{ inputs.app }} 🚪'
+        id: cleanup
+        if: steps.recheck.outputs.decision == 'cleanup_closed'
         uses: ./.github/actions/cleanup-preview
         with:
           app: ${{ inputs.app }}
@@ -283,6 +361,43 @@ jobs:
           azure-client-id: ${{ secrets[inputs.cleanup_azure_client_id_secret] }}
           azure-tenant-id: ${{ secrets[inputs.cleanup_azure_tenant_id_secret] }}
           azure-subscription-id: ${{ secrets[inputs.cleanup_azure_subscription_id_secret] }}
+
+      - name: 'Report cleanup lifecycle outcome 📋'
+        if: always()
+        shell: bash
+        env:
+          AUTH_DECISION: ${{ steps.authorize.outputs.decision }}
+          AUTH_REASON: ${{ steps.authorize.outputs.reason }}
+          RECHECK_DECISION: ${{ steps.recheck.outputs.decision }}
+          RECHECK_REASON: ${{ steps.recheck.outputs.reason }}
+          RECHECK_RECOVERY: ${{ steps.recheck.outputs.recovery }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### ${{ inputs.app }} cleanup lifecycle"
+            echo ""
+            echo "- Authorize: ${AUTH_DECISION:-not-run} — ${AUTH_REASON:-n/a}"
+            echo "- Pre-delete recheck: ${RECHECK_DECISION:-not-run} — ${RECHECK_REASON:-n/a}"
+            if [ -n "${RECHECK_RECOVERY:-}" ]; then
+              echo "- Recovery: ${RECHECK_RECOVERY}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 'Fail closed on cleanup lifecycle failure ❌'
+        if: always()
+        shell: bash
+        env:
+          AUTH_OUTCOME: ${{ steps.authorize.outputs.outcome }}
+          RECHECK_OUTCOME: ${{ steps.recheck.outputs.outcome }}
+          AUTH_REASON: ${{ steps.authorize.outputs.reason }}
+          RECHECK_REASON: ${{ steps.recheck.outputs.reason }}
+          RECHECK_RECOVERY: ${{ steps.recheck.outputs.recovery }}
+        run: |
+          set -euo pipefail
+          if [ "$AUTH_OUTCOME" = "fail" ] || [ "$RECHECK_OUTCOME" = "fail" ]; then
+            echo "::error::Cleanup lifecycle failed: ${AUTH_REASON:-$RECHECK_REASON}. ${RECHECK_RECOVERY:-Retry cleanup after resolving the failure.}"
+            exit 1
+          fi
 
   production:
     name: '${{ inputs.label }} · Production deployment'

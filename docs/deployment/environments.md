@@ -156,11 +156,29 @@ closed if a mapping is missing, unknown or does not match the exact
 environment, request approval or access secrets. PR-close cleanup is triggered
 by `pull_request_target` closed events, validates same-repository ownership and
 live closed PR state, and executes only trusted scripts checked out from literal
-`main` (never PR code). Preview deployment and cleanup use separate
-per-app/per-PR non-cancelling concurrency groups (`-deploy` and `-cleanup`), so
-a pending cleanup cannot be displaced by a delayed deployment; cleanup
-revalidates again before execution and preview jobs revalidate after deployment
-and remove the preview if the PR closed while the deployment was in progress.
+`main` (never PR code). Preview deployment and cleanup share a per-app/per-PR
+non-cancelling concurrency group to serialize running Azure mutations; the
+lifecycle does not depend on GitHub's concurrency queue preserving pending jobs.
+`scripts/deployment/preview-lifecycle.mjs` makes explicit typed decisions from
+trusted live PR state and deployment provenance:
+
+- Confirmed closed PRs authorize cleanup; cleanup jobs revalidate before
+  credentials and again before mutation, and deployment jobs perform the same
+  closed-state cleanup if a delayed deployment displaced pending cleanup.
+- Open PRs with superseded commits skip deployment/commenting without deleting
+  the open preview; reopened PRs refuse stale cleanup and allow a later active
+  deployment.
+- GitHub outages, malformed state, mismatched bindings and unverified provenance
+  fail closed with no destructive action and actionable recovery diagnostics.
+- Preview deployments write provenance before Azure mutation and reconcile even
+  when the deployment step fails. Confirmed closed PRs trigger idempotent
+  cleanup; partial failures on open PRs suppress stale URL comments, preserve
+  the preview, and require deployment rerun or later close cleanup.
+- Residual races: GitHub live state can change after the final pre-mutation
+  recheck; serialized operations ensure an intervening deployment runs after
+  deletion, and a future close/deployment rerun recovers deterministic state.
+  If reconciliation cannot verify GitHub/Azure state it fails closed without
+  deletion; rerun the cleanup or the workflow after the provider recovers.
 
 ## Credentials and Azure OIDC
 

@@ -17,7 +17,7 @@ inputs:
     description: 'Exact validated commit SHA'
     required: true
   pull-request-number:
-    description: 'Canonical pull request number for preview deployment targets'
+    description: 'Canonical pull request number for preview targets and provenance'
     required: false
     default: ''
   workspace-root:
@@ -33,6 +33,18 @@ inputs:
   azure-subscription-id:
     description: 'Azure subscription ID'
     required: true
+  provenance-file:
+    description: 'Optional deployment provenance file path for preview reconciliation'
+    required: false
+    default: ''
+  head-sha:
+    description: 'PR head SHA for preview provenance'
+    required: false
+    default: ''
+  run-id:
+    description: 'Originating CI run id for preview provenance'
+    required: false
+    default: ''
 outputs:
   deployed_url:
     description: 'Verified HTTPS deployment URL'
@@ -57,6 +69,31 @@ runs:
           args+=(--pr "$PR_NUMBER")
         fi
         node scripts/deployment/config.mjs provisioning-plan "${args[@]}" > "$plan"
+
+    - name: 'Initialize preview provenance 📝'
+      if: inputs.provenance-file != '' && inputs.event == 'pull_request'
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        PROVENANCE_FILE: ${{ inputs.provenance-file }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        SHA: ${{ inputs.sha }}
+        PR_NUMBER: ${{ inputs.pull-request-number }}
+        RUN_ID: ${{ inputs.run-id }}
+        PLAN: ${{ runner.temp }}/provision-plan.json
+      run: |
+        set -euo pipefail
+        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
+        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$PLAN")
+        node scripts/deployment/deployment-provenance.mjs init \
+          --path "$PROVENANCE_FILE" \
+          --app "$APP" \
+          --pr-number "$PR_NUMBER" \
+          --head-sha "$HEAD_SHA" \
+          --sha "$SHA" \
+          --run-id "$RUN_ID" \
+          --swa-name "$swa_name" \
+          --resource-group "$resource_group"
 
     - name: 'AZ CLI login 🔑'
       uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
@@ -103,6 +140,15 @@ runs:
         echo "::add-mask::$api_key"
         echo "api_key=$api_key" >> "$GITHUB_OUTPUT"
 
+    - name: 'Mark preview mutation start 🧭'
+      if: inputs.provenance-file != '' && inputs.event == 'pull_request'
+      shell: bash
+      env:
+        PROVENANCE_FILE: ${{ inputs.provenance-file }}
+      run: |
+        set -euo pipefail
+        node scripts/deployment/deployment-provenance.mjs mutating --path "$PROVENANCE_FILE"
+
     - name: 'Deploy to SWA with bounded retries 🚀'
       shell: bash
       env:
@@ -111,13 +157,23 @@ runs:
         ARTIFACT_DIR: ${{ inputs.artifact-dir }}
         DEPLOY_ENV: ${{ inputs.deploy-environment }}
         API_KEY: ${{ steps.swa_token.outputs.api_key }}
+        PROVENANCE_FILE: ${{ inputs.provenance-file }}
       run: |
         set -euo pipefail
-        node scripts/deployment/retry.mjs --attempts 3 --delay-ms 10000 -- \
+        if node scripts/deployment/retry.mjs --attempts 3 --delay-ms 10000 -- \
           pnpm exec swa deploy "$ARTIFACT_DIR" \
             --deployment-token "$API_KEY" \
             --env "$DEPLOY_ENV" \
-            --swa-config-location "$ARTIFACT_DIR"
+            --swa-config-location "$ARTIFACT_DIR"; then
+          if [ -n "$PROVENANCE_FILE" ] && [ "$EVENT" = "pull_request" ]; then
+            node scripts/deployment/deployment-provenance.mjs completed --path "$PROVENANCE_FILE"
+          fi
+        else
+          if [ -n "$PROVENANCE_FILE" ] && [ "$EVENT" = "pull_request" ]; then
+            node scripts/deployment/deployment-provenance.mjs failed --path "$PROVENANCE_FILE"
+          fi
+          exit 1
+        fi
 
     - name: 'Get deployment URL & wait 🌐'
       id: readiness
