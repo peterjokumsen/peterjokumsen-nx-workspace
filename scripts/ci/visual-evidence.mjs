@@ -172,7 +172,16 @@ function validateProjectEvidenceProvenance({
   };
 }
 
-function missingArtifactProjectSummary(project, provenance) {
+function missingArtifactProjectResult(project, provenance, arrays) {
+  arrays.missingProjects.push(project);
+  arrays.missingProvenanceProjects.push(project);
+  arrays.incompatibleProvenanceProjects.push(project);
+  arrays.provenanceMismatches.push({
+    project,
+    reason: 'artifact is missing',
+    expected: provenance,
+    actual: null,
+  });
   return {
     project,
     artifact: 'missing',
@@ -313,6 +322,14 @@ export function stageAggregatedVisualEvidence({
   const mergedScenarios = [];
   const seenScenarios = new Set();
   const screenshotSources = new Map();
+  const arrays = {
+    missingProjects,
+    missingProvenanceProjects,
+    malformedProvenanceProjects,
+    mismatchedProvenanceProjects,
+    incompatibleProvenanceProjects,
+    provenanceMismatches,
+  };
   let screenshotCount = 0;
   let ignoredScreenshots = 0;
 
@@ -323,16 +340,9 @@ export function stageAggregatedVisualEvidence({
       projectList.length,
     );
     if (artifactDir === null) {
-      missingProjects.push(project);
-      missingProvenanceProjects.push(project);
-      incompatibleProvenanceProjects.push(project);
-      provenanceMismatches.push({
-        project,
-        reason: 'artifact is missing',
-        expected: provenance,
-        actual: null,
-      });
-      projectSummaries.push(missingArtifactProjectSummary(project, provenance));
+      projectSummaries.push(
+        missingArtifactProjectResult(project, provenance, arrays),
+      );
       continue;
     }
     const collected = collectProjectEvidence({
@@ -341,13 +351,6 @@ export function stageAggregatedVisualEvidence({
       aggregateProvenance: provenance,
     });
     if (collected.skip) {
-      const arrays = {
-        missingProvenanceProjects,
-        malformedProvenanceProjects,
-        mismatchedProvenanceProjects,
-        incompatibleProvenanceProjects,
-        provenanceMismatches,
-      };
       projectSummaries.push(
         incompatibleProjectSummary(project, collected, provenance, arrays),
       );
