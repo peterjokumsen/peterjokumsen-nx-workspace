@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { DisplayPreferencesService } from '../preferences/display-preferences.service';
 import { FamilyQuestShellComponent } from './family-quest-shell.component';
 
 describe('FamilyQuestShellComponent', () => {
@@ -39,6 +40,34 @@ describe('FamilyQuestShellComponent', () => {
     expect(element.querySelector('.skip-link')?.getAttribute('href')).toBe(
       '#main-content',
     );
+    expect(
+      element.querySelector('aside.sidebar')?.getAttribute('aria-label'),
+    ).toBe('Workspace navigation');
+    expect(
+      element.querySelector('.mobile-header .style-chip')?.textContent,
+    ).toBe('rpg');
+    const icons = [...element.querySelectorAll('nav .nav-icon')];
+    expect(icons).toHaveLength(4);
+    expect(
+      icons.every((icon) => icon.getAttribute('aria-hidden') === 'true'),
+    ).toBe(true);
     expect(element.querySelector('router-outlet')).toBeTruthy();
+  });
+
+  it('applies display preferences to the shell and document root', () => {
+    const fixture = TestBed.createComponent(FamilyQuestShellComponent);
+    const preferences = TestBed.inject(DisplayPreferencesService);
+    fixture.detectChanges();
+    preferences.setTheme('dark');
+    preferences.setArtStyle('pixel');
+    fixture.detectChanges();
+
+    const shell = fixture.nativeElement.querySelector('.shell') as HTMLElement;
+    expect(shell.getAttribute('data-theme')).toBe('dark');
+    expect(shell.getAttribute('data-art-style')).toBe('pixel');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(document.documentElement.getAttribute('data-art-style')).toBe(
+      'pixel',
+    );
   });
 });

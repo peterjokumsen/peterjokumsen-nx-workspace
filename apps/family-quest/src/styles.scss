@@ -120,6 +120,69 @@ body {
   outline-offset: 3px;
 }
 
+.fq-eyebrow {
+  margin: 0;
+  color: var(--mat-sys-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.fq-hint {
+  margin-bottom: 0;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.fq-section-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fq-space-3, 0.75rem);
+  padding: var(--fq-space-4, 1rem);
+  border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+    var(--mat-sys-outline-variant);
+  border-radius: var(--fq-radius, 12px);
+  background: var(--fq-surface-card, var(--mat-sys-surface));
+  box-shadow: var(--fq-shadow-sm);
+}
+
+.fq-banner-art {
+  width: 4.5rem;
+  height: 4.5rem;
+  flex-shrink: 0;
+  border-radius: var(--fq-radius, 12px);
+}
+
+.fq-banner-copy {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.fq-panel {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.45rem;
+  padding: 0.9rem;
+  border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+    var(--mat-sys-outline-variant);
+  border-radius: var(--fq-radius, 12px);
+  background: var(--fq-surface-card, var(--mat-sys-surface));
+  box-shadow: var(--fq-shadow-sm);
+}
+
+.fq-card {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--fq-radius, 12px);
+  box-shadow: var(--fq-shadow-sm);
+}
+
+.fq-state {
+  margin: 0;
+}
+
 button,
 a,
 input,
