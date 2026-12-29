@@ -70,6 +70,39 @@ See
 [`docs/family-quest/operations-runbook.md`](../../docs/family-quest/operations-runbook.md)
 for setup/start/stop, troubleshooting and offline-vs-live limits.
 
+## Deterministic visual baseline (#337)
+
+```bash
+# run mobile/desktop/tablet/narrow visual coverage locally
+CI=true pnpm exec nx run family-quest:ci-e2e
+# validate and summarize staged evidence
+node scripts/ci/e2e-evidence.mjs stage --project family-quest
+```
+
+The baseline spec exercises `/home`, `/quests`, `/guild`, `/settings` across
+mobile (`390x844`), tablet (`768x1024`), desktop (`1280x800`) and narrow
+(`320x720`) viewports, light/dark/system themes and RPG/cartoon/pixel artwork
+styles. It also covers SPA reload/back/forward, skip-link focus, unknown-route
+fallback, quest request states, guild editor/pending/failed states, settings
+preferences and V3 request-only semantics using synthetic fixtures only.
+
+Screenshots are written under
+`dist/e2e-evidence/family-quest/screenshots/family-quest/<device>/<state>.png`
+and `expected-coverage.json` uses the `ci-reporting` `v0.4.0` `{ "expected":
+[...] }` scenario shape. To add a screen or state, extend
+`e2e/visual-baseline.spec.ts` and capture through `captureScreenshot(page,
+device, state, theme)` so the screenshot and expected-coverage entry stay in
+sync; keep state names unique and encode theme/art style in the state name when
+capturing multiple variants. Never add fixed sleeps, private data or external
+assets.
+
+Deferred E2E states: empty Home/Quests/Guild views, the disputed quest status,
+applied/completed request variants, loading/error/unavailable-asset screens and
+unknown routes beyond the `/unknown-route` fallback are covered by component
+unit tests today because the deterministic synthetic preview fixture does not
+yet expose them. Add synthetic fixtures before capturing them here rather than
+inventing UI or private data.
+
 ## Structure
 
 - `apps/family-quest` — standalone Angular application shell, lazy routes,
