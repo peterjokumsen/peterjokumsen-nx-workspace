@@ -17,14 +17,13 @@ const guardScript = publish
   .match(/run: \|\n((?: {10}.*\n)+)/)?.[1]
   ?.replace(/^ {10}/gm, '');
 
-assert.ok(guardScript, 'publication guard script must be extractable');
-
 function runGuard({
   latestRunId,
   latestRunAttempt,
   sourceRunId,
   sourceRunAttempt,
 }) {
+  assert.ok(guardScript, 'publication guard script must be extractable');
   const root = mkdtempSync(join(tmpdir(), 'pages-guard-'));
   const bin = join(root, 'bin');
   const output = join(root, 'github-output.txt');
