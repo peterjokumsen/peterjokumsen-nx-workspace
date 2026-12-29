@@ -307,6 +307,12 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     assert.match(
       block,
       new RegExp(
+        `fromJSON\\(inputs\\.binding\\)\\.${operation}\\.credentialProfile == inputs\\.credential_profile`,
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
         `environment: \\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.environmentName \\}\\}`,
       ),
     );

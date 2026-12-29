@@ -45,6 +45,7 @@ jobs:
       inputs.event == 'pull_request' &&
       fromJSON(inputs.binding).preview.authorized == true &&
       fromJSON(inputs.binding).preview.operation == 'preview' &&
+      fromJSON(inputs.binding).preview.credentialProfile == inputs.credential_profile &&
       fromJSON(inputs.binding).preview.environmentName != '' &&
       fromJSON(inputs.binding).preview.runId == format('{0}', github.event.workflow_run.id) &&
       fromJSON(inputs.binding).preview.runAttempt == format('{0}', github.event.workflow_run.run_attempt) &&
@@ -156,6 +157,7 @@ jobs:
       (inputs.event == 'pull_request' || inputs.event == 'pull_request_closed') &&
       fromJSON(inputs.binding).cleanup.authorized == true &&
       fromJSON(inputs.binding).cleanup.operation == 'cleanup' &&
+      fromJSON(inputs.binding).cleanup.credentialProfile == inputs.credential_profile &&
       fromJSON(inputs.binding).cleanup.environmentName != '' &&
       format('{0}', github.event.pull_request.number) == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
       github.event_name == 'pull_request' &&
@@ -227,6 +229,7 @@ jobs:
       inputs.event == 'push' &&
       fromJSON(inputs.binding).production.authorized == true &&
       fromJSON(inputs.binding).production.operation == 'production' &&
+      fromJSON(inputs.binding).production.credentialProfile == inputs.credential_profile &&
       fromJSON(inputs.binding).production.environmentName != '' &&
       fromJSON(inputs.binding).production.runId == format('{0}', github.event.workflow_run.id) &&
       fromJSON(inputs.binding).production.runAttempt == format('{0}', github.event.workflow_run.run_attempt) &&

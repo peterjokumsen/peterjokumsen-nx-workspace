@@ -136,6 +136,10 @@ test('revalidation rejects tampered bindings, stale SHA, superseded main and gat
     ...baseOptions,
     binding: { ...production, authorized: false },
   });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, credentialProfile: 'isolated' },
+  });
   assertFails(
     {
       ...baseOptions,
