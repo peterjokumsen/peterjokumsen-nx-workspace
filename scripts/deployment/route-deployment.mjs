@@ -247,26 +247,36 @@ function buildAppOperationRoute({
   }
 }
 
+function previewDenialReason(app) {
+  if (!app.preview.enabled) {
+    return `Live pull request previews are disabled for '${app.name}'.`;
+  }
+  if (app.credentials !== 'shared') {
+    return `Isolated preview credentials are not authorized for '${app.name}'.`;
+  }
+  return null;
+}
+
+function productionDenialReason(app, authorization) {
+  if (!app.production.enabled) {
+    return `Production deployment is disabled for '${app.name}'.`;
+  }
+  const variable = app.production.authorizationVariable;
+  if (variable && authorization[variable] !== 'true') {
+    return `Production authorization variable '${variable}' is not enabled.`;
+  }
+  return null;
+}
+
 function operationDenialReason({ app, operation, authorization }) {
   if (operation === 'preview') {
-    if (!app.preview.enabled) {
-      return `Live pull request previews are disabled for '${app.name}'.`;
-    }
-    if (app.credentials !== 'shared') {
-      return `Isolated preview credentials are not authorized for '${app.name}'.`;
-    }
+    return previewDenialReason(app);
   }
   if (operation === 'staging' && app.staging?.enabled !== true) {
     return `Live staging deployment is not authorized for '${app.name}'.`;
   }
   if (operation === 'production') {
-    if (!app.production.enabled) {
-      return `Production deployment is disabled for '${app.name}'.`;
-    }
-    const variable = app.production.authorizationVariable;
-    if (variable && authorization[variable] !== 'true') {
-      return `Production authorization variable '${variable}' is not enabled.`;
-    }
+    return productionDenialReason(app, authorization);
   }
   try {
     getEnvironmentName(app, operation);

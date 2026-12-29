@@ -1,15 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  EXPECTED_REPOSITORY,
-  validateCiManifest,
-} from '../ci/affected-manifest.mjs';
+import { validateCiManifest } from '../ci/affected-manifest.mjs';
 import { parseModeArgs, runCliMain } from '../ci/cli-args.mjs';
 import { assertAllowedKeys, isRecord } from '../ci/validation.mjs';
 
 export const DEPLOYMENT_CONFIG_PATH = '.github/deployment/apps.json';
 export const DEPLOYMENT_CONFIG_SCHEMA_VERSION = 1;
-export { EXPECTED_REPOSITORY };
+export { EXPECTED_REPOSITORY } from '../ci/affected-manifest.mjs';
 
 function assert(condition, message) {
   if (!condition) {

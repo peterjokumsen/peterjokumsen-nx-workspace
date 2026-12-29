@@ -81,7 +81,7 @@ function matchesBranchPattern(pattern, branch = 'main') {
   }
   const escaped = pattern
     .split('*')
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`))
     .join('.*');
   return new RegExp(`^${escaped}$`).test(branch);
 }
@@ -144,7 +144,7 @@ export async function validateGitHubEnvironments({
   token,
 }) {
   if (typeof fetchImpl !== 'function') {
-    throw new Error(
+    throw new TypeError(
       'A fetch implementation is required to validate environments.',
     );
   }
