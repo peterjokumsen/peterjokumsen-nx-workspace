@@ -91,6 +91,12 @@ describe('FamilyQuestGuildComponent', () => {
 
     let element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('h2')?.textContent).toContain('Robin');
+    expect(element.querySelector('.avatar-badge')?.getAttribute('src')).toBe(
+      '/art/guild-banner.svg',
+    );
+    expect(
+      element.querySelector('.status[data-status="active"]')?.textContent,
+    ).toContain('active');
     expect(element.textContent).toContain('Character: Luna (Lantern Keeper)');
     expect(element.textContent).toContain(
       'Character updated: 2025-11-02 (date only)',

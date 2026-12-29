@@ -21,12 +21,25 @@ import {
   imports: [MatButtonModule, MatCardModule],
   template: `
     <section class="guild" aria-labelledby="guild-heading">
-      <p class="eyebrow">Your company</p>
-      <h1 id="guild-heading">Guild</h1>
-      <p class="hint">
-        Canonical guild profiles are read-only. Profile changes are submitted as
-        requests for manual processing by ChatGPT and update after a refresh.
-      </p>
+      <header class="section-banner fq-section-banner">
+        <img
+          class="banner-art fq-banner-art"
+          src="/art/guild-banner.svg"
+          alt="Guild shield and stars emblem"
+          width="72"
+          height="72"
+          loading="lazy"
+        />
+        <div class="banner-copy fq-banner-copy">
+          <p class="eyebrow fq-eyebrow">Your company</p>
+          <h1 id="guild-heading">Guild</h1>
+          <p class="hint fq-hint">
+            Canonical guild profiles are read-only. Profile changes are
+            submitted as requests for manual processing by ChatGPT and update
+            after a refresh.
+          </p>
+        </div>
+      </header>
 
       <div class="toolbar">
         <button
@@ -40,9 +53,9 @@ import {
       </div>
 
       @if (loading()) {
-        <p class="state" role="status">Loading guild profiles...</p>
+        <p class="fq-state" role="status">Loading guild profiles...</p>
       } @else if (error()) {
-        <p class="state error" role="alert">
+        <p class="fq-state error" role="alert">
           Unable to load guild profiles right now.
         </p>
         <button mat-stroked-button type="button" (click)="retry()">
@@ -50,29 +63,47 @@ import {
         </button>
       } @else {
         @if (saveMessage()) {
-          <p class="state success" role="status" aria-live="polite">
+          <p class="fq-state success" role="status" aria-live="polite">
             {{ saveMessage() }}
           </p>
         }
         @if (saveError()) {
-          <p class="state error" role="alert">{{ saveError() }}</p>
+          <p class="fq-state error" role="alert">{{ saveError() }}</p>
         }
         @if (profiles().length === 0) {
-          <p class="state">No guild members yet.</p>
+          <p class="fq-state">No guild members yet.</p>
         } @else {
           <ul class="profile-list" aria-label="Guild members">
             @for (profile of profiles(); track profile.member.id) {
               <li>
-                <mat-card appearance="outlined">
+                <mat-card appearance="outlined" class="fq-card">
                   <mat-card-content>
                     <div class="profile-heading">
-                      <div>
-                        <h2>{{ profile.member.displayName }}</h2>
-                        <p class="profile-title">{{ profile.title }}</p>
+                      <div class="profile-identity">
+                        <img
+                          class="avatar-badge"
+                          src="/art/guild-banner.svg"
+                          alt=""
+                          width="40"
+                          height="40"
+                          aria-hidden="true"
+                          loading="lazy"
+                        />
+                        <div>
+                          <h2>{{ profile.member.displayName }}</h2>
+                          <p class="profile-title">{{ profile.title }}</p>
+                        </div>
                       </div>
                       <span class="role">{{ profile.member.role }}</span>
                     </div>
-                    <p class="meta">Status: {{ profile.member.status }}</p>
+                    <p class="meta">
+                      Status:
+                      <span
+                        class="status"
+                        [attr.data-status]="profile.member.status"
+                        >{{ profile.member.status }}</span
+                      >
+                    </p>
                     @if (profile.character) {
                       <p>
                         Character: {{ profile.character.name }} ({{
@@ -94,7 +125,7 @@ import {
                       </p>
                     }
                     @if (failedRequest(profile.member.id); as failed) {
-                      <p class="state error" role="alert">
+                      <p class="fq-state error" role="alert">
                         Request failed:
                         {{ failed.errorSummary ?? 'unspecified error' }}
                       </p>
@@ -186,16 +217,7 @@ import {
   styles: `
     .guild {
       display: grid;
-      gap: 1rem;
-    }
-
-    .eyebrow {
-      margin: 0;
-      color: var(--mat-sys-primary);
-      font-size: 0.875rem;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+      gap: var(--fq-space-4, 1rem);
     }
 
     h1,
@@ -210,7 +232,6 @@ import {
       letter-spacing: var(--fq-title-spacing, normal);
     }
 
-    .hint,
     .meta,
     .profile-title {
       color: var(--mat-sys-on-surface-variant);
@@ -239,20 +260,53 @@ import {
       gap: 0.75rem;
     }
 
-    .role {
+    .profile-identity {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      min-width: 0;
+    }
+
+    .profile-identity > div {
+      min-width: 0;
+    }
+
+    .avatar-badge {
+      width: 2.5rem;
+      height: 2.5rem;
+      flex-shrink: 0;
+      border-radius: 50%;
+      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+        var(--mat-sys-outline-variant);
+    }
+
+    .role,
+    .status {
+      display: inline-block;
       padding: 0.125rem 0.5rem;
       border-radius: 999px;
-      background: var(--mat-sys-secondary-container);
-      color: var(--mat-sys-on-secondary-container);
       font-size: 0.75rem;
       font-weight: 700;
       text-transform: uppercase;
     }
 
+    .role {
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
+    }
+
+    .status {
+      background: var(--fq-status-done-bg, #dff4e7);
+      color: var(--fq-status-done-ink, #13542d);
+    }
+
+    .status[data-status='revoked'] {
+      background: var(--fq-status-warn-bg, #fde8e8);
+      color: var(--fq-status-warn-ink, #8b1e1e);
+    }
+
     mat-card {
-      min-width: 0;
-      max-width: 100%;
-      border-radius: var(--fq-radius, 12px);
+      height: 100%;
       border-color: var(--mat-sys-outline-variant);
     }
 
@@ -282,13 +336,13 @@ import {
       min-height: 44px;
     }
 
-    .state {
-      margin: 0;
-    }
-
     .pending {
-      color: var(--mat-sys-tertiary, #7d5260);
-      font-weight: 600;
+      display: inline-block;
+      padding: 0.35rem 0.65rem;
+      border-radius: var(--fq-radius, 8px);
+      background: var(--fq-status-progress-bg, #fef0d5);
+      color: var(--fq-status-progress-ink, #6a3d00);
+      font-weight: 700;
     }
 
     .success {
