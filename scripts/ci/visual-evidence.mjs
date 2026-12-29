@@ -98,7 +98,7 @@ function readProjectEvidenceSummary(artifactDir) {
 
 function toPositiveInteger(value) {
   const text = String(value ?? '').trim();
-  return /^[1-9][0-9]*$/.test(text) ? Number(text) : null;
+  return /^[1-9]\d*$/.test(text) ? Number(text) : null;
 }
 
 function validateProjectEvidenceProvenance({
@@ -169,6 +169,46 @@ function validateProjectEvidenceProvenance({
     status: 'present',
     actual,
     reason: null,
+  };
+}
+
+function missingArtifactProjectSummary(project, provenance) {
+  return {
+    project,
+    artifact: 'missing',
+    screenshots: 0,
+    expectedScenarios: 0,
+    provenanceStatus: 'missing',
+    provenance: null,
+    provenanceReason: 'artifact is missing',
+  };
+}
+
+function incompatibleProjectSummary(project, collected, provenance, arrays) {
+  const status = collected.projectProvenance.status;
+  if (status === 'missing') {
+    arrays.missingProvenanceProjects.push(project);
+  } else if (status === 'malformed') {
+    arrays.malformedProvenanceProjects.push(project);
+  } else if (status === 'mismatched') {
+    arrays.mismatchedProvenanceProjects.push(project);
+  }
+  arrays.incompatibleProvenanceProjects.push(project);
+  arrays.provenanceMismatches.push({
+    project,
+    reason: collected.projectProvenance.reason,
+    expected: provenance,
+    actual: collected.projectProvenance.actual,
+  });
+  return {
+    project,
+    artifact: 'present',
+    screenshots: 0,
+    expectedScenarios: 0,
+    expectedCoverageStatus: 'absent',
+    provenanceStatus: status,
+    provenance: collected.projectProvenance.actual,
+    provenanceReason: collected.projectProvenance.reason,
   };
 }
 
@@ -292,15 +332,7 @@ export function stageAggregatedVisualEvidence({
         expected: provenance,
         actual: null,
       });
-      projectSummaries.push({
-        project,
-        artifact: 'missing',
-        screenshots: 0,
-        expectedScenarios: 0,
-        provenanceStatus: 'missing',
-        provenance: null,
-        provenanceReason: 'artifact is missing',
-      });
+      projectSummaries.push(missingArtifactProjectSummary(project, provenance));
       continue;
     }
     const collected = collectProjectEvidence({
@@ -309,30 +341,16 @@ export function stageAggregatedVisualEvidence({
       aggregateProvenance: provenance,
     });
     if (collected.skip) {
-      if (collected.projectProvenance.status === 'missing') {
-        missingProvenanceProjects.push(project);
-      } else if (collected.projectProvenance.status === 'malformed') {
-        malformedProvenanceProjects.push(project);
-      } else if (collected.projectProvenance.status === 'mismatched') {
-        mismatchedProvenanceProjects.push(project);
-      }
-      incompatibleProvenanceProjects.push(project);
-      provenanceMismatches.push({
-        project,
-        reason: collected.projectProvenance.reason,
-        expected: provenance,
-        actual: collected.projectProvenance.actual,
-      });
-      projectSummaries.push({
-        project,
-        artifact: 'present',
-        screenshots: 0,
-        expectedScenarios: 0,
-        expectedCoverageStatus: 'absent',
-        provenanceStatus: collected.projectProvenance.status,
-        provenance: collected.projectProvenance.actual,
-        provenanceReason: collected.projectProvenance.reason,
-      });
+      const arrays = {
+        missingProvenanceProjects,
+        malformedProvenanceProjects,
+        mismatchedProvenanceProjects,
+        incompatibleProvenanceProjects,
+        provenanceMismatches,
+      };
+      projectSummaries.push(
+        incompatibleProjectSummary(project, collected, provenance, arrays),
+      );
       continue;
     }
     const screenshotFiles = walkRegularFiles(collected.screenshotsDir).filter(

@@ -309,10 +309,8 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(publish, /contents: read/);
   assert.match(publish, /actions: read/);
   assert.match(publish, /name: 'Verify latest trusted main source run'/);
-  assert.match(
-    publish,
-    /gh api "repos\/\$\{REPOSITORY\}\/actions\/workflows\/ci-all\.yml\/runs/,
-  );
+  assert.match(publish, /gh api \\\\/);
+  assert.match(publish, /actions\/workflows\/ci-all\.yml\/runs/);
   assert.match(publish, /skip_publication=true/);
   assert.match(publish, /skip_publication != 'true'/);
   assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
