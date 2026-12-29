@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import {
+  FAMILY_QUEST_DATA_MODE,
   FAMILY_QUEST_REPOSITORY,
   type GuildProfile,
   type QuestRepository,
@@ -151,5 +152,27 @@ describe('FamilyQuestHomeComponent', () => {
     fixture.detectChanges();
     element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('2Active quests');
+  });
+
+  it('shows live request-only mode note when configured for http data mode', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [FamilyQuestHomeComponent],
+      providers: [
+        provideRouter([]),
+        { provide: FAMILY_QUEST_DATA_MODE, useValue: 'http' },
+        { provide: FAMILY_QUEST_REPOSITORY, useValue: repository },
+      ],
+    }).compileComponents();
+    repository.listQuests.mockResolvedValueOnce(quests);
+    repository.listGuildProfiles.mockResolvedValueOnce(profiles);
+    repository.listRequests.mockResolvedValueOnce(requests);
+    const fixture = TestBed.createComponent(FamilyQuestHomeComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).not.toContain('deterministic synthetic data');
+    expect(element.textContent).toContain('Connected via same-origin API');
   });
 });
