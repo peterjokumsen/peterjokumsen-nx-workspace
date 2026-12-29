@@ -229,7 +229,7 @@ import {
       margin: 0;
       padding: 0;
       list-style: none;
-      grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     }
 
     .profile-heading {
@@ -250,17 +250,24 @@ import {
     }
 
     mat-card {
+      min-width: 0;
+      max-width: 100%;
       border-radius: var(--fq-radius, 12px);
       border-color: var(--mat-sys-outline-variant);
     }
 
     .profile-form {
       display: grid;
+      min-width: 0;
+      max-width: 100%;
       gap: 0.4rem;
       margin-top: 0.75rem;
     }
 
     .profile-form input {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
       min-height: 44px;
       box-sizing: border-box;
       padding: 0.5rem 0.75rem;
