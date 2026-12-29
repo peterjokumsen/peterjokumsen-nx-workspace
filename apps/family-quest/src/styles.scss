@@ -1,12 +1,37 @@
 @use '@angular/material' as mat;
 
 :root {
-  --fq-radius: 18px;
+  --fq-radius: 16px;
   --fq-border-width: 1px;
   --fq-border-style: solid;
   --fq-font-display:
     ui-rounded, 'Trebuchet MS', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --fq-title-spacing: 0.01em;
+
+  --fq-space-1: 0.25rem;
+  --fq-space-2: 0.5rem;
+  --fq-space-3: 0.75rem;
+  --fq-space-4: 1rem;
+  --fq-space-5: 1.5rem;
+  --fq-space-6: 2rem;
+
+  --fq-surface-nav: #f7f2fb;
+  --fq-nav-ink: #2b2140;
+  --fq-nav-active-bg: #4f378b;
+  --fq-nav-active-ink: #ffffff;
+  --fq-surface-card: var(--mat-sys-surface-container-lowest, #ffffff);
+  --fq-surface-subtle: var(--mat-sys-surface-container-low, #f4eff7);
+  --fq-shadow-sm: 0 2px 8px rgb(26 18 46 / 8%);
+  --fq-shadow-md: 0 8px 24px rgb(26 18 46 / 12%);
+
+  --fq-status-open-bg: #e8eefc;
+  --fq-status-open-ink: #173a82;
+  --fq-status-progress-bg: #fef0d5;
+  --fq-status-progress-ink: #6a3d00;
+  --fq-status-done-bg: #dff4e7;
+  --fq-status-done-ink: #13542d;
+  --fq-status-warn-bg: #fde8e8;
+  --fq-status-warn-ink: #8b1e1e;
 }
 
 html {
@@ -20,15 +45,38 @@ html {
   );
 }
 
+html[data-theme='light'] {
+  color-scheme: light;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --fq-surface-nav: #1d1829;
+  --fq-nav-ink: #ece6f7;
+  --fq-nav-active-bg: #cfbcff;
+  --fq-nav-active-ink: #230f4c;
+  --fq-shadow-sm: 0 2px 8px rgb(0 0 0 / 35%);
+  --fq-shadow-md: 0 10px 28px rgb(0 0 0 / 45%);
+
+  --fq-status-open-bg: #1e2d4f;
+  --fq-status-open-ink: #cfe0ff;
+  --fq-status-progress-bg: #463109;
+  --fq-status-progress-ink: #ffe0a3;
+  --fq-status-done-bg: #143a24;
+  --fq-status-done-ink: #bcefd0;
+  --fq-status-warn-bg: #4d1919;
+  --fq-status-warn-ink: #ffc9c9;
+}
+
 html[data-art-style='rpg'] {
-  --fq-radius: 8px;
+  --fq-radius: 10px;
   --fq-border-width: 2px;
   --fq-font-display: Georgia, 'Times New Roman', serif;
   --fq-title-spacing: 0.02em;
 }
 
 html[data-art-style='cartoon'] {
-  --fq-radius: 24px;
+  --fq-radius: 22px;
   --fq-border-width: 3px;
   --fq-font-display:
     ui-rounded, 'Comic Sans MS', 'Trebuchet MS', system-ui, sans-serif;
@@ -36,15 +84,23 @@ html[data-art-style='cartoon'] {
 }
 
 html[data-art-style='pixel'] {
-  --fq-radius: 0;
-  --fq-border-width: 4px;
+  --fq-radius: 2px;
+  --fq-border-width: 3px;
   --fq-font-display: ui-monospace, 'Cascadia Mono', 'Courier New', monospace;
-  --fq-title-spacing: 0.05em;
+  --fq-title-spacing: 0.04em;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 html,
 body {
   height: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -56,6 +112,7 @@ body {
     sans-serif;
   background: var(--mat-sys-surface);
   color: var(--mat-sys-on-surface);
+  line-height: 1.5;
 }
 
 :focus-visible {
@@ -65,8 +122,11 @@ body {
 
 button,
 a,
-input {
+input,
+select,
+textarea {
   touch-action: manipulation;
+  max-width: 100%;
 }
 
 @media (prefers-reduced-motion: reduce) {
