@@ -364,6 +364,13 @@ test('reusable project workflow exposes three conditional stage jobs with truste
       ),
     );
     assert.match(block, /scripts\/deployment\/credentials\.mjs/);
+    assert.match(
+      block,
+      new RegExp(
+        `binding: \\$\\{\\{ toJSON\\(fromJSON\\(inputs\\.binding\\)\\.${operation}\\) \\}\\}`,
+      ),
+    );
+    assert.doesNotMatch(block, /binding: \$\{\{ inputs\.binding \}\}/);
     for (const other of ['preview', 'cleanup', 'production'].filter(
       (prefix) => prefix !== operation,
     )) {

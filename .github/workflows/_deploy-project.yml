@@ -104,7 +104,7 @@ jobs:
         with:
           app: ${{ inputs.app }}
           operation: preview
-          binding: ${{ inputs.binding }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).preview) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           run-id: ${{ fromJSON(inputs.binding).preview.runId }}
@@ -134,7 +134,7 @@ jobs:
         with:
           app: ${{ inputs.app }}
           operation: preview
-          binding: ${{ inputs.binding }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).preview) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           run-id: ${{ fromJSON(inputs.binding).preview.runId }}
@@ -206,7 +206,7 @@ jobs:
         with:
           app: ${{ inputs.app }}
           operation: cleanup
-          binding: ${{ inputs.binding }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).cleanup) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
@@ -274,7 +274,7 @@ jobs:
         with:
           app: ${{ inputs.app }}
           operation: production
-          binding: ${{ inputs.binding }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).production) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           run-id: ${{ fromJSON(inputs.binding).production.runId }}
@@ -303,7 +303,7 @@ jobs:
         with:
           app: ${{ inputs.app }}
           operation: production
-          binding: ${{ inputs.binding }}
+          binding: ${{ toJSON(fromJSON(inputs.binding).production) }}
           context-file: ${{ github.event_path }}
           workspace-root: .
           run-id: ${{ fromJSON(inputs.binding).production.runId }}
