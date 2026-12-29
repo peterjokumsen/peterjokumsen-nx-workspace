@@ -62,6 +62,26 @@ function isNestedScreenshot(relPath) {
   );
 }
 
+function resolveProjectArtifactDir(artifactsRoot, project, projectCount) {
+  const nested = join(artifactsRoot, `${ARTIFACT_PREFIX}${project}`);
+  if (existsSync(nested)) {
+    return nested;
+  }
+  if (projectCount === 1) {
+    const directLayoutMarkers = [
+      'expected-coverage.json',
+      'playwright-results.json',
+      'screenshots',
+    ];
+    if (
+      directLayoutMarkers.some((name) => existsSync(join(artifactsRoot, name)))
+    ) {
+      return artifactsRoot;
+    }
+  }
+  return null;
+}
+
 export function stageAggregatedVisualEvidence({
   artifactsRoot,
   projects = [],
@@ -89,8 +109,12 @@ export function stageAggregatedVisualEvidence({
   let ignoredScreenshots = 0;
 
   for (const project of projectList) {
-    const artifactDir = join(artifactsRoot, `${ARTIFACT_PREFIX}${project}`);
-    if (!existsSync(artifactDir)) {
+    const artifactDir = resolveProjectArtifactDir(
+      artifactsRoot,
+      project,
+      projectList.length,
+    );
+    if (artifactDir === null) {
       missingProjects.push(project);
       projectSummaries.push({
         project,

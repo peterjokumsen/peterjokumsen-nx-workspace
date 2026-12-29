@@ -104,6 +104,42 @@ test('aggregates per-project screenshots and expected coverage into one visual a
   assert.ok(existsSync(join(outputDir, 'visual-evidence-summary.json')));
 });
 
+test('supports a single downloaded artifact extracted directly into the root', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-direct-',
+  );
+  writeFile(
+    artifactsRoot,
+    'screenshots/family-quest/mobile-chrome/home-light.png',
+    'png-direct',
+  );
+  writeFile(
+    artifactsRoot,
+    'expected-coverage.json',
+    JSON.stringify(
+      expectedCoverage('family-quest', 'mobile-chrome', 'home-light'),
+    ),
+  );
+
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['family-quest'],
+    outputDir,
+  });
+
+  assert.equal(summary.screenshotCount, 1);
+  assert.equal(summary.expectedScenarioCount, 1);
+  assert.deepEqual(summary.missingProjects, []);
+  assert.equal(
+    readFileSync(
+      join(outputDir, 'family-quest', 'mobile-chrome', 'home-light.png'),
+      'utf8',
+    ),
+    'png-direct',
+  );
+});
+
 test('reports missing artifacts, malformed coverage and ignored screenshots honestly', (t) => {
   const { artifactsRoot, outputDir } = createVisualWorkspace(
     t,
