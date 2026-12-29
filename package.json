@@ -4,7 +4,6 @@
   "license": "MIT",
   "scripts": {
     "prepare": "node .husky/install.mjs",
-    "update-peer-dependencies": "node update-peer-dependencies.js",
     "lint:repo": "concurrently --names markdown,spell,copy-paste,shell,actions,yaml,secrets \"pnpm run lint:markdown\" \"pnpm run lint:spell\" \"pnpm run lint:copy-paste\" \"pnpm run lint:shell\" \"pnpm run lint:actions\" \"pnpm run lint:yaml\" \"pnpm run lint:secrets\"",
     "lint:markdown": "markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#dist\" \"#coverage\" \"#.nx\" \"#.angular\" \"#ts-libs/md-parser/test-mds\"",
     "lint:spell": "cspell lint --no-progress --show-context --show-suggestions --no-must-find-files -c .cspell.json .",

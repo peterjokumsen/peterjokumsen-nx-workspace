@@ -269,7 +269,7 @@ test('cross-run downloads have explicit read permissions and runtime-compatible 
   );
 });
 
-test('CI report workflow pins ci-reporting v0.4.0 with read-only permissions', () => {
+test('CI report workflow pins ci-reporting v0.4.0 and publishes the site to GitHub Pages', () => {
   const reportWorkflow = readFileSync(
     join(workspaceRoot, '.github/workflows/ci-report.yml'),
     'utf8',
@@ -284,7 +284,11 @@ test('CI report workflow pins ci-reporting v0.4.0 with read-only permissions', (
   assert.match(reportWorkflow, /contents: read/);
   assert.match(reportWorkflow, /actions: read/);
   assert.match(reportWorkflow, /checks: read/);
-  assert.doesNotMatch(reportWorkflow, /pages:\s*write|id-token:\s*write/);
+  assert.match(reportWorkflow, /pages: write/);
+  assert.match(reportWorkflow, /id-token: write/);
+  assert.match(reportWorkflow, /actions\/upload-pages-artifact@/);
+  assert.match(reportWorkflow, /actions\/deploy-pages@/);
+  assert.match(reportWorkflow, /name: github-pages/);
 });
 
 test('report config publishing is project-agnostic and aggregates visual evidence safely', () => {
