@@ -79,11 +79,21 @@ interface ArtStyleOption {
             [attr.data-preview-theme]="preferences.resolvedTheme()"
             [attr.data-preview-style]="preferences.artStyle()"
           >
-            <h2>Preview</h2>
-            <p>
-              Theme: {{ preferences.resolvedTheme() }} · Artwork style:
-              {{ preferences.artStyle() }}
-            </p>
+            <img
+              class="preview-art"
+              src="/art/hero-hearth.svg"
+              alt="Live artwork style preview"
+              width="72"
+              height="54"
+              loading="lazy"
+            />
+            <div>
+              <h2>Preview</h2>
+              <p>
+                Theme: {{ preferences.resolvedTheme() }} · Artwork style:
+                {{ preferences.artStyle() }}
+              </p>
+            </div>
           </div>
         </mat-card-content>
       </mat-card>
@@ -123,7 +133,10 @@ interface ArtStyleOption {
     }
 
     mat-card {
+      min-width: 0;
+      max-width: 100%;
       border-radius: var(--fq-radius, 12px);
+      box-shadow: var(--fq-shadow-sm);
     }
 
     fieldset {
@@ -144,8 +157,8 @@ interface ArtStyleOption {
 
     .radio-grid {
       display: grid;
-      gap: 0.5rem;
-      grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+      gap: 0.6rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
     }
 
     .option {
@@ -153,15 +166,24 @@ interface ArtStyleOption {
       align-items: start;
       gap: 0.5rem;
       min-height: 44px;
-      padding: 0.5rem;
-      border: 1px solid var(--mat-sys-outline-variant);
+      padding: 0.65rem 0.75rem;
+      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+        var(--mat-sys-outline-variant);
       border-radius: var(--fq-radius, 8px);
+      background: var(--fq-surface-card, var(--mat-sys-surface));
       cursor: pointer;
+    }
+
+    .option:has(input:checked) {
+      border-color: var(--mat-sys-primary);
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
     }
 
     .option input {
       width: 1.25rem;
       height: 1.25rem;
+      flex-shrink: 0;
       margin: 0.1rem 0 0;
     }
 
@@ -171,11 +193,22 @@ interface ArtStyleOption {
     }
 
     .preview {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.9rem;
       padding: 1rem;
       border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
         var(--mat-sys-outline-variant);
       border-radius: var(--fq-radius, 12px);
       background: var(--mat-sys-surface-container-high);
+    }
+
+    .preview-art {
+      width: 4.5rem;
+      height: auto;
+      flex-shrink: 0;
+      border-radius: var(--fq-radius, 8px);
     }
 
     .preview p {
