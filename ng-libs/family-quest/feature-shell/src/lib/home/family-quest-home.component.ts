@@ -25,7 +25,7 @@ import {
     <section class="home" aria-labelledby="home-heading">
       <div class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Family Quest</p>
+          <p class="fq-eyebrow">Family Quest</p>
           <h1 id="home-heading">Cozy adventures for the whole guild</h1>
           <p class="intro">
             Plan family quests, celebrate progress and keep every story together
@@ -56,9 +56,9 @@ import {
       </div>
 
       @if (loading()) {
-        <p class="state" role="status">Loading your guild overview...</p>
+        <p class="fq-state" role="status">Loading your guild overview...</p>
       } @else if (error()) {
-        <p class="state error" role="alert">
+        <p class="fq-state error" role="alert">
           Unable to load your guild overview right now.
         </p>
         <button mat-stroked-button type="button" (click)="retry()">
@@ -66,33 +66,33 @@ import {
         </button>
       } @else {
         @if (quests().length === 0) {
-          <p class="state empty-note" role="status">
+          <p class="fq-state empty-note" role="status">
             No quests on the board yet. Visit Quests to propose a new adventure.
           </p>
         }
         <div class="stats" aria-label="Guild summary">
-          <mat-card appearance="outlined" class="stat-card">
+          <mat-card appearance="outlined" class="stat-card fq-card">
             <mat-card-content>
               <p class="stat-value">{{ activeCount() }}</p>
               <h2>Active quests</h2>
               <p>Open and in-progress adventures.</p>
             </mat-card-content>
           </mat-card>
-          <mat-card appearance="outlined" class="stat-card">
+          <mat-card appearance="outlined" class="stat-card fq-card">
             <mat-card-content>
               <p class="stat-value">{{ completedCount() }}</p>
               <h2>Completed</h2>
               <p>Stories finished by the guild.</p>
             </mat-card-content>
           </mat-card>
-          <mat-card appearance="outlined" class="stat-card">
+          <mat-card appearance="outlined" class="stat-card fq-card">
             <mat-card-content>
               <p class="stat-value">{{ activeGuildCount() }}</p>
               <h2>Active members</h2>
               <p>Guild profiles ready to adventure.</p>
             </mat-card-content>
           </mat-card>
-          <mat-card appearance="outlined" class="stat-card">
+          <mat-card appearance="outlined" class="stat-card fq-card">
             <mat-card-content>
               <p class="stat-value">{{ pendingRequestCount() }}</p>
               <h2>Pending requests</h2>
@@ -145,15 +145,6 @@ import {
         var(--mat-sys-outline-variant);
     }
 
-    .eyebrow {
-      margin: 0;
-      color: var(--mat-sys-primary);
-      font-size: 0.8rem;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
     h1 {
       margin: 0;
       font-family: var(--fq-font-display, inherit);
@@ -188,9 +179,7 @@ import {
     }
 
     .stat-card {
-      border-radius: var(--fq-radius, 12px);
       border-color: var(--mat-sys-outline-variant);
-      box-shadow: var(--fq-shadow-sm);
     }
 
     .stats mat-card,
@@ -225,10 +214,6 @@ import {
     .actions a,
     button {
       min-height: 44px;
-    }
-
-    .state {
-      margin: 0;
     }
 
     .error {

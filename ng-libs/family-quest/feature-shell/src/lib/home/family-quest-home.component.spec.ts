@@ -131,6 +131,23 @@ describe('FamilyQuestHomeComponent', () => {
     expect(element.textContent).toContain('1Pending requests');
   });
 
+  it('renders the artwork safely and explains the empty quest state', async () => {
+    repository.listQuests.mockResolvedValue([]);
+    repository.listGuildProfiles.mockResolvedValue(profiles);
+    repository.listRequests.mockResolvedValue([]);
+    const fixture = TestBed.createComponent(FamilyQuestHomeComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const artwork = element.querySelector('.hero-art') as HTMLImageElement;
+    expect(artwork.getAttribute('src')).toBe('/art/hero-hearth.svg');
+    expect(artwork.getAttribute('alt')).toContain('Cozy lantern hearth');
+    expect(element.textContent).toContain('No quests on the board yet.');
+    expect(element.textContent).toContain('0Active quests');
+  });
+
   it('renders an error state and retries loading', async () => {
     repository.listQuests.mockRejectedValueOnce(new Error('offline'));
     repository.listGuildProfiles.mockResolvedValueOnce(profiles);
