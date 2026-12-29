@@ -46,7 +46,7 @@ async function listRepositoryEnvironments({ fetchImpl, apiBase, token }) {
     const url = `${apiBase}/repos/${EXPECTED_REPOSITORY}/environments?per_page=100&page=${page}`;
     const payload = await fetchJson({ fetchImpl, url, token });
     if (!Array.isArray(payload?.environments)) {
-      throw new Error(
+      throw new TypeError(
         'GitHub Environments API response is missing the environments list; refusing deployment.',
       );
     }
@@ -81,7 +81,7 @@ async function listRepositoryEnvironments({ fetchImpl, apiBase, token }) {
 function protectionRules(environment) {
   const rules = environment.protection_rules ?? [];
   if (!Array.isArray(rules)) {
-    throw new Error(
+    throw new TypeError(
       `GitHub Environment '${environment.name}' has malformed protection rules; refusing deployment.`,
     );
   }
@@ -98,7 +98,7 @@ function countReviewers(environment) {
     return 0;
   }
   if (!Array.isArray(rule.reviewers)) {
-    throw new Error(
+    throw new TypeError(
       `GitHub Environment '${environment.name}' has malformed required reviewer configuration; refusing deployment.`,
     );
   }
@@ -152,7 +152,7 @@ async function validateBranchPolicy({
   const url = `${apiBase}/repos/${EXPECTED_REPOSITORY}/environments/${encodeURIComponent(environment.name)}/deployment-branch-policies?per_page=100`;
   const payload = await fetchJson({ fetchImpl, url, token });
   if (!Array.isArray(payload?.branch_policies)) {
-    throw new Error(
+    throw new TypeError(
       `GitHub Environment '${environment.name}' returned a malformed branch policy list; refusing deployment.`,
     );
   }
