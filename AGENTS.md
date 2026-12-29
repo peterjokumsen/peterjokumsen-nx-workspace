@@ -163,6 +163,25 @@ its conversation history.
 - Keep application/infrastructure/CI configuration changes out of unrelated
   work unless the task explicitly requires them.
 
+## Engineering and Pre-Review Guidance
+
+- Apply simple, idiomatic design before introducing a new abstraction.
+  Where useful, keep domain decisions deterministic and isolate effects
+  behind existing typed services or ports. Prefer composition and explicit
+  state models over inheritance and combinations of ambiguous flags.
+- Preserve application boundaries, shared library ownership, Nx affected
+  inputs and outputs, and existing API, security and deployment contracts.
+  Keep external data and infrastructure effects idempotent where applicable;
+  handle conflicts, retries and incomplete evidence explicitly.
+- Reproduce defects with behavior-focused regression tests where practical.
+  Select unit, contract, integration and Playwright coverage based on the
+  changed scope; use deterministic synthetic fixtures and cover failure paths.
+- Before opening or updating a PR, self-review the complete diff for
+  correctness, security, concurrency, compatibility, accessibility,
+  performance, cost, coverage and documentation. Resolve actionable findings
+  within the existing validation and remediation rules. Do not add unrelated
+  E2E runs, suppressions, quality-gate changes or speculative abstractions.
+
 ## Commands
 
 Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
