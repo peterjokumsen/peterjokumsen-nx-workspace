@@ -91,7 +91,7 @@ test('CI workflow runs bounded affected-only CI opt-in E2E and deployment contra
   // Shared CI selects affected opt-in projects; Family Quest owns its target.
   assert.doesNotMatch(ci, /family-quest/);
   assert.match(ci, /nx show projects --with-target ci-e2e/);
-  assert.match(ci, /pnpm exec nx run "\$p:ci-e2e"/);
+  assert.match(ci, /pnpm exec nx run "\$\{\{ matrix\.project \}\}:ci-e2e"/);
   assert.doesNotMatch(ci, /2>\/dev\/null \|\| true/);
   assert.match(
     familyQuestProject.targets['ci-e2e'].options.command,

@@ -61,7 +61,9 @@ test('CI preserves required check identities and exactly seven repository lint c
 
 test('affected discovery is fail-closed, calculated once and CI opt-in E2E is target-driven', () => {
   const prepare = jobBlock(ci, 'prepare_affected');
-  const checks = jobBlock(ci, 'test_and_lint');
+  const unitChecks = jobBlock(ci, 'unit_checks');
+  const e2eAffected = jobBlock(ci, 'e2e_affected');
+  const gate = jobBlock(ci, 'test_and_lint');
   assert.equal((ci.match(/nx show projects --affected/g) ?? []).length, 1);
   assert.match(
     prepare,
@@ -69,12 +71,17 @@ test('affected discovery is fail-closed, calculated once and CI opt-in E2E is ta
   );
   assert.doesNotMatch(ci, /2>\/dev\/null \|\| true/);
   assert.match(prepare, /nx show projects --with-target ci-e2e/);
-  assert.match(checks, /pnpm exec nx run "\$p:ci-e2e"/);
+  assert.match(e2eAffected, /max-parallel: 3/);
+  assert.match(
+    e2eAffected,
+    /pnpm exec nx run "\$\{\{ matrix\.project \}\}:ci-e2e"/,
+  );
+  assert.match(gate, /needs: \[prepare_affected, unit_checks, e2e_affected\]/);
   assert.doesNotMatch(ci, /family-quest/);
   assert.doesNotMatch(ci, /bb-score/);
   assert.doesNotMatch(ci, /bullet-journal/);
-  assert.match(checks, /pnpm exec nx format:check/);
-  assert.match(checks, /--configuration=ci/);
+  assert.match(unitChecks, /pnpm exec nx format:check/);
+  assert.match(unitChecks, /--configuration=ci/);
 });
 
 test('only the family-quest project opts in to CI E2E', () => {
@@ -250,7 +257,7 @@ test('cross-run downloads have explicit read permissions and runtime-compatible 
     /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7/,
   );
   assert.match(
-    jobBlock(ci, 'test_and_lint'),
+    jobBlock(ci, 'unit_checks'),
     /codecov\/codecov-action@[a-f0-9]{40} # v7/,
   );
 });

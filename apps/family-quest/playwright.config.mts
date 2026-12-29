@@ -26,6 +26,17 @@ const baseURL = process.env['BASE_URL'] || getReadyUrl('http://localhost:4200');
  */
 export default defineConfig({
   ...nxE2EPreset(import.meta.dirname, { testDir: './e2e' }),
+  outputDir: '../../dist/e2e-evidence/family-quest/traces',
+  reporter: [
+    ['list'],
+    [
+      'json',
+      {
+        outputFile:
+          '../../dist/e2e-evidence/family-quest/playwright-results.json',
+      },
+    ],
+  ],
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     baseURL,

@@ -262,12 +262,12 @@ jobs:
           path: ${{ runner.temp }}/artifact
           if-no-files-found: error
           retention-days: 7
-  # lint and test affected
-  test_and_lint:
+  # lint, test and coverage for affected projects (or all on push)
+  unit_checks:
     needs: prepare_affected
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    name: 'Nx project checks 🧪'
+    name: 'Unit checks & coverage 🧪'
     env:
       NX_OUTPUT_STYLE: static
     steps:
@@ -292,7 +292,7 @@ jobs:
           set -euo pipefail
           projects=$(node -e 'for (const p of JSON.parse(process.env.AFFECTED_PROJECTS)) console.log(p)' | paste -sd, -)
           {
-            echo "### Nx project checks 🧪"
+            echo "### Unit checks & coverage 🧪"
             echo ""
             echo "- Affected projects: ${projects:-none}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -310,27 +310,14 @@ jobs:
         env:
           NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
 
-      - name: 'E2E affected (opt-in) 🎭'
-        if: github.event_name != 'push'
-        shell: bash
-        env:
-          CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects }}
-          NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Only projects explicitly opting in via a ci-e2e target run in CI.
-          node -e 'for (const p of JSON.parse(process.env.CI_E2E_PROJECTS)) console.log(p)' > "$RUNNER_TEMP/ci-e2e.txt"
-          mapfile -t e2e_projects < "$RUNNER_TEMP/ci-e2e.txt"
-          if [ "${#e2e_projects[@]}" -eq 0 ]; then
-            echo "No affected CI opt-in E2E projects." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo "- CI opt-in E2E projects: ${e2e_projects[*]}" >> "$GITHUB_STEP_SUMMARY"
-          for p in "${e2e_projects[@]}"; do
-            echo "::group::nx run $p:ci-e2e"
-            pnpm exec nx run "$p:ci-e2e"
-            echo "::endgroup::"
-          done
+      - name: 'Upload coverage artifact 📊'
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ci-coverage
+          path: coverage
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: 'Publish coverage 📊'
         if: github.event_name == 'push'
@@ -339,6 +326,97 @@ jobs:
           directory: coverage
           verbose: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  # Bounded project-level matrix for affected opt-in E2E targets
+  e2e_affected:
+    needs: prepare_affected
+    if: |
+      github.event.action != 'closed' &&
+      needs.prepare_affected.outputs.ci_e2e_projects != '[]'
+    runs-on: ubuntu-latest
+    name: 'E2E affected (${{ matrix.project }}) 🎭'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        project: ${{ fromJSON(needs.prepare_affected.outputs.ci_e2e_projects) }}
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Run ${{ matrix.project }} CI E2E 🎭'
+        id: run_e2e
+        continue-on-error: true
+        env:
+          NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+        run: pnpm exec nx run "${{ matrix.project }}:ci-e2e"
+
+      - name: 'Stage ${{ matrix.project }} E2E evidence 📦'
+        if: always() && !cancelled()
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.project }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          E2E_OUTCOME: ${{ steps.run_e2e.outcome }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/e2e-evidence.mjs stage \
+            --project "$PROJECT" \
+            --workspace-root "$GITHUB_WORKSPACE" \
+            --sha "$SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --e2e-outcome "$E2E_OUTCOME"
+
+      - name: 'Upload ${{ matrix.project }} E2E evidence 📤'
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-evidence-${{ matrix.project }}
+          path: dist/e2e-evidence/${{ matrix.project }}
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: 'Propagate E2E outcome ❌'
+        if: steps.run_e2e.outcome != 'success'
+        run: exit 1
+
+  # Aggregate unit/lint checks and bounded opt-in E2E under the required gate
+  test_and_lint:
+    needs: [prepare_affected, unit_checks, e2e_affected]
+    if: always() && !cancelled() && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    name: 'Nx project checks 🧪'
+    permissions:
+      contents: read
+    steps:
+      - name: 'Checkout 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 'Aggregate Nx project check gate 📊'
+        shell: bash
+        env:
+          UNIT_RESULT: ${{ needs.unit_checks.result }}
+          E2E_RESULT: ${{ needs.e2e_affected.result }}
+          CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/e2e-evidence.mjs gate \
+            --unit-result "$UNIT_RESULT" \
+            --e2e-result "$E2E_RESULT" \
+            --ci-e2e-projects "$CI_E2E_PROJECTS"
 
   # Publish only after every required check succeeded, tied to this exact run.
   publish_manifest:
