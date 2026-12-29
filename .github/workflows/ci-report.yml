@@ -1,4 +1,8 @@
 name: CI Report
+run-name: >-
+  Report: ${{ github.event.workflow_run.display_title }}
+  (CI #${{ github.event.workflow_run.run_number }})
+
 # Generates workspace CI and visual comparison reports via ci-reporting v0.4.0.
 on:
   workflow_run:
@@ -30,3 +34,32 @@ jobs:
       ci_report_version: v0.4.0
       artifact_retention_days: '14'
       trusted_branch: main
+
+  publish:
+    name: Publish CI report to GitHub Pages
+    needs: report
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download assembled site artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.report.outputs.site_artifact_name }}
+          path: _site
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
