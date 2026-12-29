@@ -36,7 +36,7 @@ function runGuard({
   );
   writeFileSync(output, '');
   try {
-    execFileSync('bash', ['-euo', 'pipefail', '-c', guardScript], {
+    execFileSync('bash', ['-c', guardScript], {
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
