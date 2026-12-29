@@ -19,14 +19,14 @@ interface ArtStyleOption {
   imports: [MatButtonModule, MatCardModule],
   template: `
     <section class="settings" aria-labelledby="settings-heading">
-      <p class="eyebrow">Make it yours</p>
+      <p class="fq-eyebrow">Make it yours</p>
       <h1 id="settings-heading">Settings</h1>
-      <p class="hint">
+      <p class="fq-hint">
         Display preferences are stored only on this device. No private family
         data is cached or sent to a service.
       </p>
 
-      <mat-card appearance="outlined">
+      <mat-card appearance="outlined" class="fq-card">
         <mat-card-content>
           <fieldset>
             <legend>Theme</legend>
@@ -105,15 +105,6 @@ interface ArtStyleOption {
       gap: 1rem;
     }
 
-    .eyebrow {
-      margin: 0;
-      color: var(--mat-sys-primary);
-      font-size: 0.875rem;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
     h1,
     h2,
     p {
@@ -126,17 +117,9 @@ interface ArtStyleOption {
       letter-spacing: var(--fq-title-spacing, normal);
     }
 
-    .hint,
     .field-hint,
     small {
       color: var(--mat-sys-on-surface-variant);
-    }
-
-    mat-card {
-      min-width: 0;
-      max-width: 100%;
-      border-radius: var(--fq-radius, 12px);
-      box-shadow: var(--fq-shadow-sm);
     }
 
     fieldset {

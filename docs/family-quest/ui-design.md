@@ -43,3 +43,25 @@ generic `ci-reporting` `v0.4.0` contract documented in
 comparisons run through the reusable reporting workflow after merge to `main`.
 No new UI framework, external font, paid image service or private imagery is
 introduced.
+
+## Screen decisions and deferred work (#339)
+
+- **Home:** hearth artwork sits beside the intro rather than dominating it;
+  summary cards show active/completed quests, active members and pending
+  requests, with an explicit empty-quest note and loading/error/retry states.
+- **Quests:** canonical quest cards keep status pills distinct from pending
+  request and failed request badges; create/start/complete/dispute/resolve/edit/
+  revert remain request-only workflows with no canonical mutation.
+- **Guild:** cards keep consistent heights with a synthetic crest badge,
+  visible role/status pills, non-overflowing profile editing and pending/failed
+  request feedback. Private avatars remain behind the authenticated asset
+  resolver (#253/#256).
+- **Settings:** theme and artwork style remain independent, labelled radio
+  groups with a live preview image using the same bundled artwork and persisted
+  local-only preferences.
+
+Deferred: live private asset resolution/fallback beyond bundled synthetic
+placeholders (#253/#256), additional synthetic fixture states (disputed quest,
+applied requests, unavailable asset) for E2E screenshots, and production UI
+verification against a deployed staging environment while deployment remains
+gated by #258.
