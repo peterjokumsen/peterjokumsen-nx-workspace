@@ -32,12 +32,24 @@ interface ActiveAction {
   imports: [MatButtonModule, MatCardModule],
   template: `
     <section class="quests" aria-labelledby="quests-heading">
-      <h1 id="quests-heading">Quests</h1>
-      <p class="hint">
-        Canonical quests are read-only. Every change is submitted as a request
-        for manual processing by ChatGPT; canonical content changes only after
-        processing and a refresh.
-      </p>
+      <header class="section-banner">
+        <img
+          class="banner-art"
+          src="/art/quest-scroll.svg"
+          alt="Quest scroll and compass emblem"
+          width="72"
+          height="72"
+          loading="lazy"
+        />
+        <div class="banner-copy">
+          <h1 id="quests-heading">Quests</h1>
+          <p class="hint">
+            Canonical quests are read-only. Every change is submitted as a
+            request for manual processing by ChatGPT; canonical content changes
+            only after processing and a refresh.
+          </p>
+        </div>
+      </header>
 
       @if (submitMessage()) {
         <p class="state success" role="status" aria-live="polite">
@@ -411,7 +423,32 @@ interface ActiveAction {
   styles: `
     .quests {
       display: grid;
-      gap: 0.75rem;
+      gap: var(--fq-space-4, 1rem);
+    }
+
+    .section-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--fq-space-3, 0.75rem);
+      padding: var(--fq-space-4, 1rem);
+      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+        var(--mat-sys-outline-variant, #cac4d0);
+      border-radius: var(--fq-radius, 12px);
+      background: var(--fq-surface-card, var(--mat-sys-surface));
+      box-shadow: var(--fq-shadow-sm);
+    }
+
+    .banner-art {
+      width: 4.5rem;
+      height: 4.5rem;
+      flex-shrink: 0;
+      border-radius: var(--fq-radius, 12px);
+    }
+
+    .banner-copy {
+      flex: 1 1 14rem;
+      min-width: 0;
     }
 
     h1,
@@ -420,9 +457,16 @@ interface ActiveAction {
       margin-top: 0;
     }
 
+    h1 {
+      margin-bottom: 0.35rem;
+      font-family: var(--fq-font-display, inherit);
+      letter-spacing: var(--fq-title-spacing, normal);
+    }
+
     .hint,
     .meta {
       color: var(--mat-sys-on-surface-variant, #49454f);
+      margin-bottom: 0;
     }
 
     .toolbar,
@@ -435,18 +479,26 @@ interface ActiveAction {
 
     .panel {
       display: grid;
-      gap: 0.35rem;
-      padding: 0.75rem;
-      border: 1px solid var(--mat-sys-outline-variant, #cac4d0);
+      min-width: 0;
+      max-width: 100%;
+      gap: 0.45rem;
+      padding: 0.9rem;
+      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+        var(--mat-sys-outline-variant, #cac4d0);
       border-radius: var(--fq-radius, 12px);
+      background: var(--fq-surface-card, var(--mat-sys-surface));
+      box-shadow: var(--fq-shadow-sm);
     }
 
     .panel input,
     .panel textarea,
     .panel select {
-      min-height: 40px;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      min-height: 44px;
       box-sizing: border-box;
-      padding: 0.45rem 0.6rem;
+      padding: 0.45rem 0.65rem;
       border: 1px solid var(--mat-sys-outline, #79747e);
       border-radius: var(--fq-radius, 8px);
       background: var(--mat-sys-surface, #fff);
@@ -458,10 +510,19 @@ interface ActiveAction {
     .request-list,
     .revision-list {
       display: grid;
-      gap: 0.6rem;
+      gap: 0.75rem;
       margin: 0;
       padding: 0;
       list-style: none;
+    }
+
+    .quest-list mat-card,
+    .request-list mat-card,
+    .revision-list mat-card {
+      min-width: 0;
+      max-width: 100%;
+      border-radius: var(--fq-radius, 12px);
+      box-shadow: var(--fq-shadow-sm);
     }
 
     .revision-list li {
@@ -482,18 +543,41 @@ interface ActiveAction {
 
     .status {
       display: inline-block;
-      padding: 0.125rem 0.5rem;
+      padding: 0.2rem 0.65rem;
       border-radius: 999px;
-      background: var(--mat-sys-secondary-container, #e8def8);
-      color: var(--mat-sys-on-secondary-container, #1d192b);
+      background: var(--fq-status-open-bg, #e8eefc);
+      color: var(--fq-status-open-ink, #173a82);
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: capitalize;
     }
 
+    .status[data-status='in-progress'],
+    .status[data-status='pending'],
+    .status[data-status='processing'] {
+      background: var(--fq-status-progress-bg, #fef0d5);
+      color: var(--fq-status-progress-ink, #6a3d00);
+    }
+
+    .status[data-status='completed'],
+    .status[data-status='applied'] {
+      background: var(--fq-status-done-bg, #dff4e7);
+      color: var(--fq-status-done-ink, #13542d);
+    }
+
+    .status[data-status='disputed'],
+    .status[data-status='failed'] {
+      background: var(--fq-status-warn-bg, #fde8e8);
+      color: var(--fq-status-warn-ink, #8b1e1e);
+    }
+
     .pending {
-      color: var(--mat-sys-tertiary, #7d5260);
-      font-weight: 600;
+      display: inline-block;
+      padding: 0.35rem 0.65rem;
+      border-radius: var(--fq-radius, 8px);
+      background: var(--fq-status-progress-bg, #fef0d5);
+      color: var(--fq-status-progress-ink, #6a3d00);
+      font-weight: 700;
     }
 
     .state {
