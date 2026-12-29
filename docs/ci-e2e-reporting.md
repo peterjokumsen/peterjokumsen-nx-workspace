@@ -68,7 +68,9 @@ pnpm run test:ci-contracts
   with read-only permissions (`contents: read`, `actions: read`, `checks: read`)
   and 14-day artifact retention (`ci-report-report`, `ci-report-site`). The
   reusable report job does not check out consumer code or run CI again; the
-  caller then publishes the assembled site artifact to GitHub Pages.
+  caller then publishes the assembled site artifact to GitHub Pages only for
+  successful trusted same-repository `main` push source runs. PR/failed/
+  cancelled source runs never overwrite the published nightly site.
 - SonarCloud automatic analysis is configured on the repository as a GitHub
   check rather than a workflow job; `ci-reporting` `v0.4.0` requires a workflow
   job for `sonar` evidence, so it is not misattributed here and remains an
