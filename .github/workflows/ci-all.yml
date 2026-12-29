@@ -492,7 +492,7 @@ jobs:
             echo "- Deployable candidates: ${DEPLOYABLE_PROJECTS}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Emit data-driven ci-reporting configuration even when checks fail
+  # Emit data-driven ci-reporting configuration and aggregated visual evidence
   publish_report_config:
     needs: [prepare_affected, test_and_lint]
     if: always() && !cancelled() && github.event.action != 'closed'
@@ -507,17 +507,25 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: 'Download project E2E evidence 📥'
+        if: needs.prepare_affected.outputs.ci_e2e_projects != '[]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: e2e-evidence-*
+          path: ${{ runner.temp }}/e2e-artifacts
+
       - name: 'Build report configuration 📝'
         shell: bash
         env:
-          AFFECTED_PROJECTS: ${{ needs.prepare_affected.outputs.affected_projects }}
-          CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects }}
+          AFFECTED_PROJECTS: ${{ needs.prepare_affected.outputs.affected_projects || '[]' }}
+          CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects || '[]' }}
           BASE_SHA: ${{ needs.prepare_affected.outputs.base_sha }}
           HEAD_SHA: ${{ needs.prepare_affected.outputs.head_sha }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/report-config"
           node scripts/ci/report-config.mjs \
+            --workspace-root "$GITHUB_WORKSPACE" \
             --affected-projects "$AFFECTED_PROJECTS" \
             --ci-e2e-projects "$CI_E2E_PROJECTS" \
             --base-sha "$BASE_SHA" \
@@ -529,5 +537,26 @@ jobs:
         with:
           name: ci-report-config
           path: ${{ runner.temp }}/report-config/ci-report-config.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: 'Stage aggregated visual evidence 📸'
+        if: needs.prepare_affected.outputs.ci_e2e_projects != '[]'
+        shell: bash
+        env:
+          CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects || '[]' }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/visual-evidence.mjs stage \
+            --projects "$CI_E2E_PROJECTS" \
+            --artifacts-root "$RUNNER_TEMP/e2e-artifacts" \
+            --output "$RUNNER_TEMP/e2e-visual-evidence"
+
+      - name: 'Upload aggregated visual evidence 📤'
+        if: needs.prepare_affected.outputs.ci_e2e_projects != '[]'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-visual-evidence
+          path: ${{ runner.temp }}/e2e-visual-evidence
           if-no-files-found: error
           retention-days: 7
