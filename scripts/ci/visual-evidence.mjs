@@ -172,6 +172,69 @@ function validateProjectEvidenceProvenance({
   };
 }
 
+function aggregatePresentProject({
+  project,
+  collected,
+  resolvedOutput,
+  screenshotSources,
+  seenScenarios,
+  mergedScenarios,
+  malformedCoverageProjects,
+}) {
+  const screenshotFiles = walkRegularFiles(collected.screenshotsDir).filter(
+    (file) => {
+      if (isNestedScreenshot(file.relPath)) {
+        return true;
+      }
+      return false;
+    },
+  );
+  let ignoredScreenshots = 0;
+  const nestedScreenshots = [];
+  for (const file of walkRegularFiles(collected.screenshotsDir)) {
+    if (
+      !isNestedScreenshot(file.relPath) &&
+      file.relPath.toLowerCase().endsWith('.png')
+    ) {
+      ignoredScreenshots += 1;
+    }
+  }
+  let screenshotCount = 0;
+  for (const file of screenshotFiles.sort((left, right) =>
+    left.relPath.localeCompare(right.relPath),
+  )) {
+    const existing = screenshotSources.get(file.relPath);
+    assert(
+      existing === undefined,
+      `Duplicate screenshot identifier '${file.relPath}' in projects '${existing}' and '${project}'.`,
+    );
+    screenshotSources.set(file.relPath, project);
+    const target = join(resolvedOutput, ...file.relPath.split('/'));
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(file.fullPath, target);
+    screenshotCount += 1;
+  }
+  if (collected.coverage.status === 'malformed') {
+    malformedCoverageProjects.push(project);
+  }
+  let projectScenarios = 0;
+  for (const scenario of collected.scenarios) {
+    const key = scenarioKey(scenario);
+    if (seenScenarios.has(key)) {
+      continue;
+    }
+    seenScenarios.add(key);
+    mergedScenarios.push(scenario);
+    projectScenarios += 1;
+  }
+  return {
+    screenshotCount,
+    ignoredScreenshots,
+    projectScenarios,
+    coverageStatus: collected.coverage.status,
+  };
+}
+
 function missingArtifactProjectResult(project, provenance, arrays) {
   arrays.missingProjects.push(project);
   arrays.missingProvenanceProjects.push(project);
@@ -356,50 +419,23 @@ export function stageAggregatedVisualEvidence({
       );
       continue;
     }
-    const screenshotFiles = walkRegularFiles(collected.screenshotsDir).filter(
-      (file) => {
-        if (isNestedScreenshot(file.relPath)) {
-          return true;
-        }
-        if (file.relPath.toLowerCase().endsWith('.png')) {
-          ignoredScreenshots += 1;
-        }
-        return false;
-      },
-    );
-    for (const file of screenshotFiles.sort((left, right) =>
-      left.relPath.localeCompare(right.relPath),
-    )) {
-      const existing = screenshotSources.get(file.relPath);
-      assert(
-        existing === undefined,
-        `Duplicate screenshot identifier '${file.relPath}' in projects '${existing}' and '${project}'.`,
-      );
-      screenshotSources.set(file.relPath, project);
-      const target = join(resolvedOutput, ...file.relPath.split('/'));
-      mkdirSync(dirname(target), { recursive: true });
-      copyFileSync(file.fullPath, target);
-      screenshotCount += 1;
-    }
-    if (collected.coverage.status === 'malformed') {
-      malformedCoverageProjects.push(project);
-    }
-    let projectScenarios = 0;
-    for (const scenario of collected.scenarios) {
-      const key = scenarioKey(scenario);
-      if (seenScenarios.has(key)) {
-        continue;
-      }
-      seenScenarios.add(key);
-      mergedScenarios.push(scenario);
-      projectScenarios += 1;
-    }
+    const aggregated = aggregatePresentProject({
+      project,
+      collected,
+      resolvedOutput,
+      screenshotSources,
+      seenScenarios,
+      mergedScenarios,
+      malformedCoverageProjects,
+    });
+    screenshotCount += aggregated.screenshotCount;
+    ignoredScreenshots += aggregated.ignoredScreenshots;
     projectSummaries.push({
       project,
       artifact: 'present',
-      screenshots: screenshotFiles.length,
-      expectedScenarios: projectScenarios,
-      expectedCoverageStatus: collected.coverage.status,
+      screenshots: aggregated.screenshotCount,
+      expectedScenarios: aggregated.projectScenarios,
+      expectedCoverageStatus: aggregated.coverageStatus,
       provenanceStatus: collected.projectProvenance.status,
       provenance: collected.projectProvenance.actual,
       provenanceReason: null,
