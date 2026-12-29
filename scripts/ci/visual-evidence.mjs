@@ -16,11 +16,51 @@ import {
 } from './evidence-files.mjs';
 
 const ARTIFACT_PREFIX = 'e2e-evidence-';
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
   }
+}
+
+function normalizePositiveInteger(value, label) {
+  const text = String(value).trim();
+  assert(
+    /^[1-9][0-9]*$/.test(text) && Number.isSafeInteger(Number(text)),
+    `${label} must be a positive integer.`,
+  );
+  return Number(text);
+}
+
+export function normalizeVisualProvenance({
+  sha = null,
+  runId = null,
+  runAttempt = null,
+} = {}) {
+  const values = [sha, runId, runAttempt].map((value) =>
+    value === null || value === undefined ? '' : String(value).trim(),
+  );
+  if (values.every((value) => value === '')) {
+    return null;
+  }
+  assert(
+    values.every((value) => value !== ''),
+    'Visual evidence provenance requires sha, runId and runAttempt.',
+  );
+  const normalizedSha = values[0].toLowerCase();
+  assert(
+    COMMIT_SHA_PATTERN.test(normalizedSha),
+    'Visual evidence provenance sha must be a 40-character commit SHA.',
+  );
+  return {
+    sha: normalizedSha,
+    runId: normalizePositiveInteger(values[1], 'Visual evidence runId'),
+    runAttempt: normalizePositiveInteger(
+      values[2],
+      'Visual evidence runAttempt',
+    ),
+  };
 }
 
 export function readExpectedCoverage(filePath) {
@@ -86,6 +126,9 @@ export function stageAggregatedVisualEvidence({
   artifactsRoot,
   projects = [],
   outputDir,
+  sha = null,
+  runId = null,
+  runAttempt = null,
 }) {
   assert(
     typeof artifactsRoot === 'string' && artifactsRoot.trim().length > 0,
@@ -95,6 +138,7 @@ export function stageAggregatedVisualEvidence({
     typeof outputDir === 'string' && outputDir.trim().length > 0,
     'A visual evidence output directory is required.',
   );
+  const provenance = normalizeVisualProvenance({ sha, runId, runAttempt });
   const projectList = parseJsonProjectList(projects);
   const resolvedOutput = resolve(outputDir);
   rmSync(resolvedOutput, { recursive: true, force: true });
@@ -105,6 +149,7 @@ export function stageAggregatedVisualEvidence({
   const malformedCoverageProjects = [];
   const mergedScenarios = [];
   const seenScenarios = new Set();
+  const screenshotSources = new Map();
   let screenshotCount = 0;
   let ignoredScreenshots = 0;
 
@@ -134,7 +179,15 @@ export function stageAggregatedVisualEvidence({
       }
       return false;
     });
-    for (const file of screenshotFiles) {
+    for (const file of screenshotFiles.sort((left, right) =>
+      left.relPath.localeCompare(right.relPath),
+    )) {
+      const existing = screenshotSources.get(file.relPath);
+      assert(
+        existing === undefined,
+        `Duplicate screenshot identifier '${file.relPath}' in projects '${existing}' and '${project}'.`,
+      );
+      screenshotSources.set(file.relPath, project);
       const target = join(resolvedOutput, ...file.relPath.split('/'));
       mkdirSync(dirname(target), { recursive: true });
       copyFileSync(file.fullPath, target);
@@ -175,6 +228,7 @@ export function stageAggregatedVisualEvidence({
   const summary = {
     schemaVersion: 1,
     projects: projectList,
+    provenance,
     projectEvidence: projectSummaries,
     screenshotCount,
     ignoredScreenshots,
@@ -199,6 +253,9 @@ function runCli(argv) {
     artifactsRoot: options.artifactsRoot,
     projects: options.projects ? JSON.parse(options.projects) : [],
     outputDir: options.output,
+    sha: options.sha ?? null,
+    runId: options.runId ?? null,
+    runAttempt: options.runAttempt ?? null,
   });
   process.stdout.write(`${JSON.stringify(summary)}\n`);
 }

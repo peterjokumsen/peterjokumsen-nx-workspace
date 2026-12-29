@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import {
+  normalizeVisualProvenance,
   readExpectedCoverage,
   stageAggregatedVisualEvidence,
 } from './visual-evidence.mjs';
@@ -102,6 +103,163 @@ test('aggregates per-project screenshots and expected coverage into one visual a
   );
   assert.equal(coverage.expected.length, 2);
   assert.ok(existsSync(join(outputDir, 'visual-evidence-summary.json')));
+});
+
+test('preserves immutable source run provenance in the aggregated artifact', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-prov-',
+  );
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'screenshots/family-quest/mobile-chrome/home-light.png',
+    'png',
+  );
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'expected-coverage.json',
+    JSON.stringify(
+      expectedCoverage('family-quest', 'mobile-chrome', 'home-light'),
+    ),
+  );
+  const sha = 'a'.repeat(40);
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['family-quest'],
+    outputDir,
+    sha: sha.toUpperCase(),
+    runId: '52504906352',
+    runAttempt: '2',
+  });
+
+  assert.deepEqual(summary.provenance, {
+    sha,
+    runId: 52504906352,
+    runAttempt: 2,
+  });
+  const stored = JSON.parse(
+    readFileSync(join(outputDir, 'visual-evidence-summary.json'), 'utf8'),
+  );
+  assert.deepEqual(stored.provenance, summary.provenance);
+  assert.equal(
+    normalizeVisualProvenance({ sha: null, runId: null, runAttempt: null }),
+    null,
+  );
+  assert.throws(
+    () => normalizeVisualProvenance({ sha }),
+    /requires sha, runId and runAttempt/i,
+  );
+  assert.throws(
+    () => normalizeVisualProvenance({ sha: 'abc', runId: 1, runAttempt: 1 }),
+    /40-character commit SHA/i,
+  );
+  assert.throws(
+    () => normalizeVisualProvenance({ sha, runId: 0, runAttempt: 1 }),
+    /runId must be a positive integer/i,
+  );
+  assert.throws(
+    () => normalizeVisualProvenance({ sha, runId: 1, runAttempt: 0 }),
+    /runAttempt must be a positive integer/i,
+  );
+});
+
+test('keeps stable identifiers across projects, devices, themes and states', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-id-',
+  );
+  const cases = [
+    ['alpha', 'desktop-chrome', 'home-light-rpg', 'light'],
+    ['alpha', 'mobile-chrome', 'home-dark-pixel', 'dark'],
+    ['beta', 'desktop-chrome', 'home-light-rpg', 'light'],
+  ];
+  for (const [app, device, state, theme] of cases) {
+    writeFile(
+      join(artifactsRoot, `e2e-evidence-${app}`),
+      `screenshots/${app}/${device}/${state}.png`,
+      `${app}-${device}-${state}`,
+    );
+    const path = join(
+      artifactsRoot,
+      `e2e-evidence-${app}`,
+      'expected-coverage.json',
+    );
+    const existing = existsSync(path)
+      ? JSON.parse(readFileSync(path, 'utf8'))
+      : { expected: [] };
+    existing.expected.push({ platform: 'web', app, device, state, theme });
+    writeFile(
+      join(artifactsRoot, `e2e-evidence-${app}`),
+      'expected-coverage.json',
+      JSON.stringify(existing),
+    );
+  }
+
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['alpha', 'beta'],
+    outputDir,
+  });
+
+  assert.equal(summary.screenshotCount, 3);
+  assert.equal(summary.expectedScenarioCount, 3);
+  assert.equal(
+    readFileSync(
+      join(outputDir, 'alpha', 'desktop-chrome', 'home-light-rpg.png'),
+      'utf8',
+    ),
+    'alpha-desktop-chrome-home-light-rpg',
+  );
+  assert.equal(
+    readFileSync(
+      join(outputDir, 'alpha', 'mobile-chrome', 'home-dark-pixel.png'),
+      'utf8',
+    ),
+    'alpha-mobile-chrome-home-dark-pixel',
+  );
+  assert.equal(
+    readFileSync(
+      join(outputDir, 'beta', 'desktop-chrome', 'home-light-rpg.png'),
+      'utf8',
+    ),
+    'beta-desktop-chrome-home-light-rpg',
+  );
+  const coverage = JSON.parse(
+    readFileSync(join(outputDir, 'expected-coverage.json'), 'utf8'),
+  );
+  assert.deepEqual(
+    coverage.expected.map((item) => [
+      item.app,
+      item.device,
+      item.state,
+      item.theme,
+    ]),
+    cases,
+  );
+});
+
+test('rejects duplicate stable screenshot identifiers across project artifacts', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-dupe-',
+  );
+  for (const project of ['alpha', 'beta']) {
+    writeFile(
+      join(artifactsRoot, `e2e-evidence-${project}`),
+      'screenshots/shared-app/desktop-chrome/overview.png',
+      project,
+    );
+  }
+
+  assert.throws(
+    () =>
+      stageAggregatedVisualEvidence({
+        artifactsRoot,
+        projects: ['alpha', 'beta'],
+        outputDir,
+      }),
+    /duplicate screenshot identifier 'shared-app\/desktop-chrome\/overview\.png'/i,
+  );
 });
 
 test('supports a single downloaded artifact extracted directly into the root', (t) => {

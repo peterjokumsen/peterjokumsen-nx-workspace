@@ -76,10 +76,38 @@ pnpm run test:ci-contracts
 - Cost remains R0: uses standard GitHub Actions artifacts with bounded 7–14 day
   retention and no paid services or Nx Cloud.
 
-### Enabling visual comparisons
+### Visual baselines, identifiers and provenance
 
-Visual baselines are selected from successful `main` runs of
-`ci-all.yml` that contain `e2e-visual-evidence` (artifact name) within the last
-30 runs. A new opt-in project needs no central workflow edit; once its `ci-e2e`
-evidence follows the screenshot/coverage layout above, it participates in both
-per-project Playwright test reporting and aggregated visual comparison.
+- Visual baselines are selected by `ci-reporting` from successful trusted
+  `main` runs of `ci-all.yml` that contain `e2e-visual-evidence` within the
+  last 30 runs. Both nightly (push) reports and PR reports compare against that
+  trusted `main` baseline; the current source run is excluded, so a PR never
+  supplies its own baseline.
+- The first successful `main` capture establishes the baseline automatically:
+  no prior artifact reports `awaiting-baseline`/`no-prior-baseline` honestly,
+  and the next successful `main` or PR report compares against the retained
+  capture. Missing, expired, download-failed, empty and query-failed artifacts
+  are reported as unavailable rather than fabricated.
+- Screenshot identifiers are stable keys
+  `screenshots/<app>/<device>/<state>.png`, mapped to manifest entries by
+  `app/device/state`. Encode theme, art style or state variants in `<state>`
+  (for example `home-light-rpg` vs `home-dark-pixel`) so a device can capture
+  multiple variants without collisions. `scripts/ci/visual-evidence.mjs`
+  preserves those identifiers across projects and rejects duplicate screenshot
+  identifiers from multiple project artifacts instead of overwriting them.
+- Each aggregated `e2e-visual-evidence` artifact records immutable source
+  provenance (`sha`, `runId`, `runAttempt`) in `visual-evidence-summary.json`;
+  `ci-all.yml` populates it from the exact CI run that captured the images.
+  `ci-reporting` records baseline run provenance (run ID, commit SHA and, once
+  upstream #96 is released, attempt) in the report manifest/dashboard.
+- The pinned `ci-reporting` `v0.4.0` selector cannot resolve its repository in
+  a checkout-less reusable job because its `gh run list` call omits `--repo`;
+  corrupt/incompatible baseline artifacts are also not yet skipped upstream.
+  Root cause, acceptance criteria and the proposed fix are tracked in
+  [`peterjokumsen/ci-reporting#96`](https://github.com/peterjokumsen/ci-reporting/issues/96)
+  (PR [#97](https://github.com/peterjokumsen/ci-reporting/pull/97)). The
+  workspace intentionally keeps the published `v0.4.0` pin without a
+  consumer-specific workaround and will upgrade only to a released fix.
+- A new opt-in project needs no central workflow edit; once its `ci-e2e`
+  evidence follows the screenshot/coverage layout above, it participates in
+  both per-project Playwright test reporting and aggregated visual comparison.

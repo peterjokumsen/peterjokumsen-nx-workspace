@@ -281,6 +281,7 @@ test('CI report workflow pins ci-reporting v0.4.0 and publishes the site to GitH
   );
   assert.match(reportWorkflow, /ci_report_version: v0\.4\.0/);
   assert.match(reportWorkflow, /report_config_artifact_name: ci-report-config/);
+  assert.match(reportWorkflow, /trusted_branch: main/);
   assert.match(reportWorkflow, /contents: read/);
   assert.match(reportWorkflow, /actions: read/);
   assert.match(reportWorkflow, /checks: read/);
@@ -289,6 +290,7 @@ test('CI report workflow pins ci-reporting v0.4.0 and publishes the site to GitH
   assert.match(reportWorkflow, /actions\/upload-pages-artifact@/);
   assert.match(reportWorkflow, /actions\/deploy-pages@/);
   assert.match(reportWorkflow, /name: github-pages/);
+  assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
 });
 
 test('report config publishing is project-agnostic and aggregates visual evidence safely', () => {
@@ -297,7 +299,14 @@ test('report config publishing is project-agnostic and aggregates visual evidenc
   assert.match(publish, /scripts\/ci\/report-config\.mjs/);
   assert.match(publish, /patterns?: e2e-evidence-\*/);
   assert.match(publish, /scripts\/ci\/visual-evidence\.mjs stage/);
+  assert.match(publish, /SHA: \$\{\{ github\.sha \}\}/);
+  assert.match(publish, /RUN_ID: \$\{\{ github\.run_id \}\}/);
+  assert.match(publish, /RUN_ATTEMPT: \$\{\{ github\.run_attempt \}\}/);
+  assert.match(publish, /--sha "\$SHA"/);
+  assert.match(publish, /--run-id "\$RUN_ID"/);
+  assert.match(publish, /--run-attempt "\$RUN_ATTEMPT"/);
   assert.match(publish, /name: e2e-visual-evidence/);
   assert.match(publish, /if-no-files-found: error/);
+  assert.match(publish, /retention-days: 7/);
   assert.doesNotMatch(publish, /family-quest|bb-score|bullet-journal/);
 });
