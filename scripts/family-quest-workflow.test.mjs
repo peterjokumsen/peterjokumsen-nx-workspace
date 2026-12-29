@@ -14,19 +14,21 @@ test('Family Quest production deployment is isolated behind main and protected e
     join(workspaceRoot, '.github', 'workflows', 'deploy.yml'),
     'utf8',
   );
+  const deployProject = readFileSync(
+    join(workspaceRoot, '.github', 'workflows', '_deploy-project.yml'),
+    'utf8',
+  );
   const cleanup = readFileSync(
     join(workspaceRoot, '.github', 'workflows', 'cleanup-previews.yml'),
     'utf8',
   );
-  const shared = jobBlock(deploy, 'deploy_shared');
-  const isolatedCaller = jobBlock(deploy, 'deploy_isolated');
-  const isolated = jobBlock(
-    readFileSync(
-      join(workspaceRoot, '.github', 'workflows', '_deploy-isolated.yml'),
-      'utf8',
-    ),
-    'deploy',
+  const deployAction = readFileSync(
+    join(workspaceRoot, '.github/actions/deploy-app-artifact/action.yml'),
+    'utf8',
   );
+  const productionCaller = jobBlock(deploy, 'production_deployment');
+  const productionJob = jobBlock(deployProject, 'production');
+  const previewJob = jobBlock(deployProject, 'staging_or_pr');
   const close = jobBlock(cleanup, 'close');
   const config = JSON.parse(
     readFileSync(
@@ -38,22 +40,34 @@ test('Family Quest production deployment is isolated behind main and protected e
     (app) => app.name === 'family-quest',
   );
 
-  // Existing apps remain in the shared cleanup matrix; Family Quest is excluded.
+  // Existing apps remain in the standalone cleanup matrix at this layer;
+  // Family Quest is excluded from any live preview or cleanup path.
   for (const app of ['blog', 'bb-score', 'bullet-journal']) {
     assert.match(close, new RegExp(`app: \\[.*${app}`));
   }
   assert.doesNotMatch(close, /family-quest/);
 
-  // Isolated Family Quest deployment requires trusted main push, protected
-  // environment, distinct credentials and explicit authorization.
-  assert.match(isolated, /environment: \$\{\{ inputs\.environment_name \}\}/);
-  assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_CLIENT_ID/);
-  assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_TENANT_ID/);
-  assert.match(isolated, /secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID/);
-  assert.doesNotMatch(isolated, /secrets\.AZURE_CLIENT_ID/);
-  assert.match(isolated, /deploy-app-artifact/);
-  assert.match(isolatedCaller, /matrix_isolated_display != '\[\]'/);
-  assert.match(isolated, /inputs\.deploy_enabled == true/);
+  // Family Quest production requires trusted main CI, protected environment,
+  // explicit authorization and isolated credentials.
+  assert.match(
+    productionJob,
+    /environment: \$\{\{ inputs\.environment_name \}\}/,
+  );
+  assert.match(productionJob, /inputs\.authorized == true/);
+  assert.match(productionJob, /secrets\.family-quest-azure-client-id/);
+  assert.match(productionJob, /secrets\.family-quest-azure-tenant-id/);
+  assert.match(productionJob, /secrets\.family-quest-azure-subscription-id/);
+  assert.doesNotMatch(productionJob, /secrets\.AZURE_CLIENT_ID/);
+  assert.match(productionJob, /deploy-app-artifact/);
+  assert.match(
+    productionCaller,
+    /authorized: \$\{\{ contains\(fromJSON\(needs\.prepare_deployment\.outputs\.authorized_routes\), format\('\{0\}:production', matrix\.app\)\) \}\}/,
+  );
+  assert.match(
+    productionCaller,
+    /family-quest-azure-client-id: \$\{\{ matrix\.credentials == 'isolated' && secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \|\| '' \}\}/,
+  );
+  assert.doesNotMatch(productionCaller, /matrix_isolated_display/);
   assert.equal(familyQuest.preview.enabled, false);
   assert.equal(familyQuest.cleanup.enabled, false);
   assert.equal(
@@ -61,10 +75,20 @@ test('Family Quest production deployment is isolated behind main and protected e
     'FAMILY_QUEST_DEPLOYMENT_AUTHORIZED',
   );
   assert.equal(familyQuest.environment.production, 'family-quest-production');
+  assert.equal(familyQuest.environments.production, 'family-quest-production');
+  assert.deepEqual(familyQuest.environments, {
+    production: 'family-quest-production',
+  });
 
-  // Shared apps use shared credentials and remain separate from Family Quest.
-  assert.match(shared, /secrets\.AZURE_CLIENT_ID/);
-  assert.doesNotMatch(shared, /FAMILY_QUEST_AZURE_CLIENT_ID/);
+  // Preview URLs must never fall back to the production hostname.
+  assert.doesNotMatch(
+    deployAction,
+    /\|\| az staticwebapp show --name "\$swa_name"/,
+  );
+  assert.match(
+    previewJob,
+    /refusing to report a production link|Comment preview URL/,
+  );
   assert.doesNotMatch(deploy, /workflow_dispatch/);
   assert.doesNotMatch(deploy, /FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'false'/);
 });

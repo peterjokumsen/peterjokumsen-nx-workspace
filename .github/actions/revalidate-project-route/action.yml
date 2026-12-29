@@ -1,0 +1,120 @@
+name: 'Revalidate Project Route 🔎'
+description: 'Revalidate the registry-derived deployment or cleanup route against live trusted state before credentials'
+inputs:
+  app:
+    description: 'Registered application name'
+    required: true
+  operation:
+    description: 'preview, staging, cleanup or production'
+    required: true
+  environment-name:
+    description: 'Allowlisted GitHub Environment name'
+    required: true
+  deploy-environment:
+    description: 'SWA environment name (production or pull request number)'
+    required: true
+  run-id:
+    description: 'Originating successful CI run id (empty for cleanup)'
+    required: false
+    default: ''
+  sha:
+    description: 'Exact validated commit SHA (empty for cleanup)'
+    required: false
+    default: ''
+  pr-number:
+    description: 'Pull request number (empty for production)'
+    required: false
+    default: ''
+  workspace-root:
+    description: 'Workspace root containing trusted deployment scripts'
+    required: false
+    default: '.'
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Checkout trusted workspace 📥'
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        ref: main
+        fetch-depth: 1
+        persist-credentials: false
+
+    - name: 'Download originating CI manifest 📥'
+      if: inputs.operation != 'cleanup'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ci-affected-manifest
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/ci-manifest
+
+    - name: 'Fetch current main SHA 🌿'
+      if: inputs.operation == 'production'
+      id: main_sha
+      shell: bash
+      run: |
+        set -euo pipefail
+        sha=$(git ls-remote https://github.com/${{ github.repository }}.git refs/heads/main | awk '{print $1}')
+        test -n "$sha"
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+    - name: 'Fetch live pull request state 📋'
+      if: inputs.operation == 'preview' || inputs.operation == 'staging' || inputs.operation == 'cleanup'
+      id: pr_state
+      shell: bash
+      env:
+        PR_NUMBER: ${{ inputs.pr-number }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr-state.json"
+        echo "path=$RUNNER_TEMP/pr-state.json" >> "$GITHUB_OUTPUT"
+        if [ "${{ inputs.operation }}" = "cleanup" ]; then
+          state=$(node -e 'const p = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); console.log(String(p.state).toUpperCase())' "$RUNNER_TEMP/pr-state.json")
+          if [ "$state" != "CLOSED" ]; then
+            echo "::error::Pull request #${PR_NUMBER} is ${state}; refusing stale cleanup."
+            exit 1
+          fi
+        fi
+
+    - name: 'Revalidate trusted route 🔎'
+      id: validate
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        OPERATION: ${{ inputs.operation }}
+        ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        DEPLOY_ENVIRONMENT: ${{ inputs.deploy-environment }}
+        RUN_ID: ${{ inputs.run-id }}
+        SHA: ${{ inputs.sha }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+        PR_STATE_FILE: ${{ steps.pr_state.outputs.path }}
+        MANIFEST: ${{ runner.temp }}/ci-manifest/ci-affected-manifest.json
+        EVENT_PATH: ${{ github.event_path }}
+        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
+      run: |
+        set -euo pipefail
+        args=(
+          --app "$APP" --operation "$OPERATION"
+          --environment-name "$ENVIRONMENT_NAME"
+          --deploy-environment "$DEPLOY_ENVIRONMENT"
+          --context-file "$EVENT_PATH"
+          --workspace-root "$WORKSPACE_ROOT"
+        )
+        if [ "$OPERATION" = "cleanup" ]; then
+          mode=cleanup
+        else
+          mode=route
+          args+=(--manifest "$MANIFEST" --run-id "$RUN_ID" --sha "$SHA")
+        fi
+        if [ -n "${CURRENT_MAIN_SHA:-}" ]; then
+          args+=(--current-main-sha "$CURRENT_MAIN_SHA")
+        fi
+        if [ -n "${PR_STATE_FILE:-}" ]; then
+          args+=(--pr-state-file "$PR_STATE_FILE")
+        fi
+        if [ -n "${PR_NUMBER:-}" ]; then
+          args+=(--pr-number "$PR_NUMBER")
+        fi
+        node scripts/deployment/revalidate-route.mjs "$mode" "${args[@]}"

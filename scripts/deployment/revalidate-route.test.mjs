@@ -7,40 +7,14 @@ import { loadDeploymentConfig } from './config.mjs';
 import { revalidateProjectRoute } from './revalidate-route.mjs';
 import {
   headSha,
+  openPrState,
+  prContext,
   prManifest,
   pushContext,
   pushManifest,
 } from './test-fixtures.mjs';
 
 const config = loadDeploymentConfig();
-
-function prContext() {
-  return {
-    workflow_run: {
-      id: 77,
-      run_attempt: 1,
-      conclusion: 'success',
-      event: 'pull_request',
-      head_sha: headSha,
-      head_branch: 'feature-branch',
-      pull_requests: [{ number: 42 }],
-      head_repository: {
-        full_name: 'peterjokumsen/peterjokumsen-nx-workspace',
-      },
-    },
-    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
-  };
-}
-
-function openPrState(overrides = {}) {
-  return {
-    number: 42,
-    state: 'OPEN',
-    base: { ref: 'main' },
-    head: { sha: headSha },
-    ...overrides,
-  };
-}
 
 function closeEvent(overrides = {}) {
   return {
@@ -95,7 +69,7 @@ test('revalidation rejects stale SHA, superseded main, wrong environment and gat
           }),
           ...input,
         }),
-      /stale|not the allowlisted|no longer authorized|superseded/,
+      /stale|not the allowlisted|no longer authorized|superseded|is not registered/,
     );
 
   assertFails({
@@ -174,7 +148,7 @@ test('revalidation accepts open PR previews and rejects closed or stale PRs', ()
             },
           },
         }),
-      /no longer authorized/,
+      /Route revalidation failed|no longer authorized/,
     );
     writeFileSync(
       prStateFile,
@@ -182,7 +156,7 @@ test('revalidation accepts open PR previews and rejects closed or stale PRs', ()
     );
     assert.throws(
       () => revalidateProjectRoute({ config, ...input }),
-      /no longer authorized/,
+      /Route revalidation failed|no longer authorized/,
     );
   } finally {
     cleanupTempDir(dir);
@@ -214,7 +188,7 @@ test('cleanup revalidation is trusted, registry-driven and rejects disabled proj
         context: closeEvent(),
         options: { ...options, app: 'family-quest', environmentName: 'x' },
       }),
-    /is not the allowlisted|no longer authorized/,
+    /is not the allowlisted|Missing or unauthorized GitHub Environment|no longer authorized/,
   );
   assert.throws(
     () =>
@@ -224,6 +198,6 @@ test('cleanup revalidation is trusted, registry-driven and rejects disabled proj
         context: closeEvent({ action: 'opened' }),
         options,
       }),
-    /no longer authorized/,
+    /Route revalidation failed|no longer authorized/,
   );
 });

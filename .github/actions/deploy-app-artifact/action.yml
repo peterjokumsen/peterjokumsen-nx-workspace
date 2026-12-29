@@ -147,7 +147,16 @@ runs:
         if [ "$EVENT" = "push" ]; then
           hostname=$(az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query "properties.defaultHostname || defaultHostname" --output tsv)
         else
-          hostname=$(az staticwebapp environment show --name "$swa_name" --resource-group "$resource_group" --environment-name "$DEPLOY_ENV" --query "properties.hostname || hostname" --output tsv 2>/dev/null || az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query "properties.defaultHostname || defaultHostname" --output tsv)
+          production_hostname=$(az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query "properties.defaultHostname || defaultHostname" --output tsv)
+          hostname=$(az staticwebapp environment show --name "$swa_name" --resource-group "$resource_group" --environment-name "$DEPLOY_ENV" --query "properties.hostname || hostname" --output tsv)
+          if [ -z "$hostname" ] || [ "$hostname" = "$production_hostname" ]; then
+            echo "::error::${APP} preview URL for environment '${DEPLOY_ENV}' is absent or resolves to production; refusing to report a production link."
+            exit 1
+          fi
+        fi
+        if [ -z "$hostname" ]; then
+          echo "::error::${APP} deployment hostname is missing for event '${EVENT}'."
+          exit 1
         fi
         url="https://${hostname}"
         echo "deployed_url=$url" >> "$GITHUB_OUTPUT"

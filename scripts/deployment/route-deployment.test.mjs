@@ -20,6 +20,8 @@ import {
 import {
   baseSha,
   headSha,
+  openPrState,
+  prContext,
   prManifest,
   pushContext,
   pushManifest,
@@ -29,35 +31,6 @@ import {
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptPath = `${workspaceRoot}/scripts/deployment/route-deployment.mjs`;
 const config = loadDeploymentConfig(workspaceRoot);
-
-function prContext(overrides = {}) {
-  return {
-    workflow_run: {
-      id: 77,
-      run_attempt: 1,
-      conclusion: 'success',
-      event: 'pull_request',
-      head_sha: headSha,
-      head_branch: 'feature-branch',
-      pull_requests: [{ number: 42 }],
-      head_repository: {
-        full_name: 'peterjokumsen/peterjokumsen-nx-workspace',
-      },
-    },
-    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
-    ...overrides,
-  };
-}
-
-function openPrState(overrides = {}) {
-  return {
-    number: 42,
-    state: 'OPEN',
-    base: { ref: 'main' },
-    head: { sha: headSha },
-    ...overrides,
-  };
-}
 
 function closeEvent(overrides = {}) {
   const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
