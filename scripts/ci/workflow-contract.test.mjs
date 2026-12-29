@@ -290,6 +290,20 @@ test('CI report workflow pins ci-reporting v0.4.0 and publishes the site to GitH
   assert.match(reportWorkflow, /actions\/upload-pages-artifact@/);
   assert.match(reportWorkflow, /actions\/deploy-pages@/);
   assert.match(reportWorkflow, /name: github-pages/);
+  const publish = jobBlock(reportWorkflow, 'publish');
+  const publishCondition = publish
+    .split('    if: |\n')[1]
+    .split('    runs-on:')[0]
+    .trim()
+    .replace(/\s+/g, ' ');
+  assert.equal(
+    publishCondition,
+    "github.event.workflow_run.conclusion == 'success' && " +
+      "github.event.workflow_run.event == 'push' && " +
+      "github.event.workflow_run.head_branch == 'main' && " +
+      'github.event.workflow_run.repository.full_name == github.repository && ' +
+      'github.event.workflow_run.head_repository.full_name == github.repository',
+  );
   assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
 });
 
