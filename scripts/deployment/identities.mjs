@@ -49,26 +49,28 @@ export function buildIdentityMatrix(config) {
   });
 }
 
-export function validateIdentityMatrix(config) {
-  const matrix = buildIdentityMatrix(config);
-  const seenSecrets = new Set();
-  const seenSubjects = new Set();
-  for (const entry of matrix) {
-    for (const secretName of Object.values(entry.secretNames)) {
-      if (seenSecrets.has(secretName)) {
-        throw new Error(
-          `Duplicate Azure identity secret name '${secretName}' in environment matrix.`,
-        );
-      }
-      seenSecrets.add(secretName);
+function assertUnique(values, label) {
+  const seen = new Set();
+  for (const value of values) {
+    if (seen.has(value)) {
+      throw new Error(`Duplicate ${label} '${value}' in environment matrix.`);
     }
-    if (seenSubjects.has(entry.oidcSubject)) {
-      throw new Error(
-        `Duplicate Azure OIDC subject '${entry.oidcSubject}' in environment matrix.`,
-      );
-    }
-    seenSubjects.add(entry.oidcSubject);
+    seen.add(value);
   }
+}
+
+function assertUniqueMatrixEntries(matrix) {
+  assertUnique(
+    matrix.flatMap((entry) => Object.values(entry.secretNames)),
+    'Azure identity secret name',
+  );
+  assertUnique(
+    matrix.map((entry) => entry.oidcSubject),
+    'Azure OIDC subject',
+  );
+}
+
+function assertPreviewResourceIsolation(config, matrix) {
   for (const app of config.applications) {
     if (app.preview?.enabled !== true) {
       continue;
@@ -83,16 +85,22 @@ export function validateIdentityMatrix(config) {
           `Missing Azure identity matrix entry for '${app.name}:${operation}'.`,
         );
       }
-      if (
+      const sharesResource =
         target.resource.swaName === production.swaName ||
-        target.resource.resourceGroup === production.resourceGroup
-      ) {
+        target.resource.resourceGroup === production.resourceGroup;
+      if (sharesResource) {
         throw new Error(
           `Environment matrix for '${app.name}:${operation}' must not share a production SWA resource or resource group.`,
         );
       }
     }
   }
+}
+
+export function validateIdentityMatrix(config) {
+  const matrix = buildIdentityMatrix(config);
+  assertUniqueMatrixEntries(matrix);
+  assertPreviewResourceIsolation(config, matrix);
   return matrix;
 }
 
