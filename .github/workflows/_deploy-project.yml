@@ -2,7 +2,7 @@ name: Deploy registered project
 # Reusable project group: one static caller invocation per registered project
 # exposes conditional staging/PR deployment, PR cleanup and production jobs.
 # Credential-bearing jobs declare the allowlisted GitHub Environment and read
-# environment-scoped credentials passed explicitly (never secrets: inherit).
+# environment-scoped credentials resolved directly inside each environment-bound job.
 on:
   workflow_call:
     inputs:
@@ -21,25 +21,42 @@ on:
       binding:
         type: string
         required: true
-    secrets:
-      PREVIEW_AZURE_CLIENT_ID:
+      preview_azure_client_id_secret:
+        type: string
         required: false
-      PREVIEW_AZURE_TENANT_ID:
+        default: ''
+      preview_azure_tenant_id_secret:
+        type: string
         required: false
-      PREVIEW_AZURE_SUBSCRIPTION_ID:
+        default: ''
+      preview_azure_subscription_id_secret:
+        type: string
         required: false
-      CLEANUP_AZURE_CLIENT_ID:
+        default: ''
+      cleanup_azure_client_id_secret:
+        type: string
         required: false
-      CLEANUP_AZURE_TENANT_ID:
+        default: ''
+      cleanup_azure_tenant_id_secret:
+        type: string
         required: false
-      CLEANUP_AZURE_SUBSCRIPTION_ID:
+        default: ''
+      cleanup_azure_subscription_id_secret:
+        type: string
         required: false
-      PRODUCTION_AZURE_CLIENT_ID:
+        default: ''
+      production_azure_client_id_secret:
+        type: string
         required: false
-      PRODUCTION_AZURE_TENANT_ID:
+        default: ''
+      production_azure_tenant_id_secret:
+        type: string
         required: false
-      PRODUCTION_AZURE_SUBSCRIPTION_ID:
+        default: ''
+      production_azure_subscription_id_secret:
+        type: string
         required: false
+        default: ''
 
 jobs:
   staging_or_pr:
@@ -96,17 +113,10 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ secrets.PREVIEW_AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.PREVIEW_AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.PREVIEW_AZURE_SUBSCRIPTION_ID }}
-        run: |
-          set -euo pipefail
-          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing environment-scoped credential ${name} for '${{ inputs.app }}'."
-              exit 1
-            fi
-          done
+          AZURE_CLIENT_ID: ${{ inputs.preview_azure_client_id_secret != '' && secrets[inputs.preview_azure_client_id_secret] || '' }}
+          AZURE_TENANT_ID: ${{ inputs.preview_azure_tenant_id_secret != '' && secrets[inputs.preview_azure_tenant_id_secret] || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.preview_azure_subscription_id_secret != '' && secrets[inputs.preview_azure_subscription_id_secret] || '' }}
+        run: node scripts/deployment/credentials.mjs
 
       - name: 'Install trusted dependencies 📦'
         uses: ./.github/actions/install-deps
@@ -142,9 +152,9 @@ jobs:
           infrastructure-changed: ${{ fromJSON(inputs.binding).preview.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ secrets.PREVIEW_AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.PREVIEW_AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.PREVIEW_AZURE_SUBSCRIPTION_ID }}
+          azure-client-id: ${{ secrets[inputs.preview_azure_client_id_secret] }}
+          azure-tenant-id: ${{ secrets[inputs.preview_azure_tenant_id_secret] }}
+          azure-subscription-id: ${{ secrets[inputs.preview_azure_subscription_id_secret] }}
 
       - name: 'Comment preview URL ✍️'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
@@ -204,17 +214,10 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ secrets.CLEANUP_AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.CLEANUP_AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.CLEANUP_AZURE_SUBSCRIPTION_ID }}
-        run: |
-          set -euo pipefail
-          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing environment-scoped credential ${name} for '${{ inputs.app }}'."
-              exit 1
-            fi
-          done
+          AZURE_CLIENT_ID: ${{ inputs.cleanup_azure_client_id_secret != '' && secrets[inputs.cleanup_azure_client_id_secret] || '' }}
+          AZURE_TENANT_ID: ${{ inputs.cleanup_azure_tenant_id_secret != '' && secrets[inputs.cleanup_azure_tenant_id_secret] || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.cleanup_azure_subscription_id_secret != '' && secrets[inputs.cleanup_azure_subscription_id_secret] || '' }}
+        run: node scripts/deployment/credentials.mjs
 
       - name: 'Close preview for ${{ inputs.app }} 🚪'
         uses: ./.github/actions/cleanup-preview
@@ -222,9 +225,9 @@ jobs:
           app: ${{ inputs.app }}
           pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
           workspace-root: .
-          azure-client-id: ${{ secrets.CLEANUP_AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.CLEANUP_AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.CLEANUP_AZURE_SUBSCRIPTION_ID }}
+          azure-client-id: ${{ secrets[inputs.cleanup_azure_client_id_secret] }}
+          azure-tenant-id: ${{ secrets[inputs.cleanup_azure_tenant_id_secret] }}
+          azure-subscription-id: ${{ secrets[inputs.cleanup_azure_subscription_id_secret] }}
 
   production:
     name: '${{ inputs.label }} · Production deployment'
@@ -279,17 +282,10 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ secrets.PRODUCTION_AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.PRODUCTION_AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.PRODUCTION_AZURE_SUBSCRIPTION_ID }}
-        run: |
-          set -euo pipefail
-          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing environment-scoped credential ${name} for '${{ inputs.app }}'."
-              exit 1
-            fi
-          done
+          AZURE_CLIENT_ID: ${{ inputs.production_azure_client_id_secret != '' && secrets[inputs.production_azure_client_id_secret] || '' }}
+          AZURE_TENANT_ID: ${{ inputs.production_azure_tenant_id_secret != '' && secrets[inputs.production_azure_tenant_id_secret] || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.production_azure_subscription_id_secret != '' && secrets[inputs.production_azure_subscription_id_secret] || '' }}
+        run: node scripts/deployment/credentials.mjs
 
       - name: 'Install trusted dependencies 📦'
         uses: ./.github/actions/install-deps
@@ -323,6 +319,6 @@ jobs:
           infrastructure-changed: ${{ fromJSON(inputs.binding).production.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ secrets.PRODUCTION_AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.PRODUCTION_AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.PRODUCTION_AZURE_SUBSCRIPTION_ID }}
+          azure-client-id: ${{ secrets[inputs.production_azure_client_id_secret] }}
+          azure-tenant-id: ${{ secrets[inputs.production_azure_tenant_id_secret] }}
+          azure-subscription-id: ${{ secrets[inputs.production_azure_subscription_id_secret] }}

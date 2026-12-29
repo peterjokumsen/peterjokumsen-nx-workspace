@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadDeploymentConfig } from './config.mjs';
+import { verifyAzureCredentials } from './credentials.mjs';
 import {
   buildIdentityMatrix,
   getEnvironmentSecretNames,
@@ -70,4 +71,29 @@ test('deployment registry rejects preview targeting production SWA resource', ()
     () => buildIdentityMatrix(missing),
     /Missing preview SWA resource mapping/,
   );
+});
+
+test('credential verification fails closed when environment secrets are missing', () => {
+  const missing = verifyAzureCredentials({});
+  assert.equal(missing.valid, false);
+  assert.deepEqual(missing.missing, [
+    'AZURE_CLIENT_ID',
+    'AZURE_TENANT_ID',
+    'AZURE_SUBSCRIPTION_ID',
+  ]);
+  assert.match(missing.reason, /Missing environment-scoped Azure credentials/);
+  const partial = verifyAzureCredentials({
+    AZURE_CLIENT_ID: 'client',
+    AZURE_TENANT_ID: 'tenant',
+    AZURE_SUBSCRIPTION_ID: '',
+  });
+  assert.equal(partial.valid, false);
+  assert.deepEqual(partial.missing, ['AZURE_SUBSCRIPTION_ID']);
+  const complete = verifyAzureCredentials({
+    AZURE_CLIENT_ID: 'client',
+    AZURE_TENANT_ID: 'tenant',
+    AZURE_SUBSCRIPTION_ID: 'subscription',
+  });
+  assert.equal(complete.valid, true);
+  assert.deepEqual(complete.missing, []);
 });

@@ -57,11 +57,20 @@ test('Family Quest production deployment is isolated behind main and protected e
     productionJob,
     /fromJSON\(inputs\.binding\)\.production\.authorized == true/,
   );
-  assert.match(productionJob, /secrets\.PRODUCTION_AZURE_CLIENT_ID/);
-  assert.match(productionJob, /secrets\.PRODUCTION_AZURE_TENANT_ID/);
-  assert.match(productionJob, /secrets\.PRODUCTION_AZURE_SUBSCRIPTION_ID/);
-  assert.doesNotMatch(productionJob, /secrets\.PREVIEW_AZURE/);
-  assert.doesNotMatch(productionJob, /secrets\.CLEANUP_AZURE/);
+  assert.match(
+    productionJob,
+    /secrets\[inputs\.production_azure_client_id_secret\]/,
+  );
+  assert.match(
+    productionJob,
+    /secrets\[inputs\.production_azure_tenant_id_secret\]/,
+  );
+  assert.match(
+    productionJob,
+    /secrets\[inputs\.production_azure_subscription_id_secret\]/,
+  );
+  assert.doesNotMatch(productionJob, /secrets\[inputs\.preview_azure_/);
+  assert.doesNotMatch(productionJob, /secrets\[inputs\.cleanup_azure_/);
   assert.match(productionJob, /deploy-app-artifact/);
   assert.match(
     productionCaller,
@@ -69,21 +78,20 @@ test('Family Quest production deployment is isolated behind main and protected e
   );
   assert.match(
     productionCaller,
-    /PRODUCTION_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID \}\}/,
+    /production_azure_client_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID(?=\n)/,
   );
   assert.match(
     productionCaller,
-    /PRODUCTION_AZURE_TENANT_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID \}\}/,
+    /production_azure_tenant_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID(?=\n)/,
   );
   assert.match(
     productionCaller,
-    /PRODUCTION_AZURE_SUBSCRIPTION_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID \}\}/,
+    /production_azure_subscription_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID(?=\n)/,
   );
   assert.doesNotMatch(
     productionCaller,
-    /PREVIEW_AZURE|CLEANUP_AZURE|secrets\.AZURE_/,
+    /preview_azure_|cleanup_azure_|secrets:/,
   );
-  assert.doesNotMatch(productionCaller, /secrets\.AZURE_CLIENT_ID/);
   assert.equal(familyQuest.preview.enabled, false);
   assert.equal(familyQuest.cleanup.enabled, false);
   assert.equal(

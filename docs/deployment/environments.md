@@ -94,14 +94,22 @@ environment, request approval or access secrets.
 
 ## Credentials and Azure OIDC
 
-Declare secrets and variables at the **environment scope** only; workflows use
-explicit secret passing and never `secrets: inherit` or repository-level
-fallback. Every enabled project/operation uses a distinct environment-bound
-Azure identity and environment-scoped secret names. Cross-application isolation
-is enforced by registry validation and least-privilege RBAC: an identity for one
-application must never have permissions on another application's SWA resource
-or resource group, and Family Quest remains isolated on its own protected
-environment.
+Declare secrets at the **environment scope** only. Caller workflows pass only
+the non-secret environment-derived secret _names_
+(`<ENVIRONMENT>_AZURE_CLIENT_ID`, `<ENVIRONMENT>_AZURE_TENANT_ID`,
+`<ENVIRONMENT>_AZURE_SUBSCRIPTION_ID`, with hyphens converted to underscores)
+as reusable-workflow inputs; no Azure secret values are forwarded from callers.
+Each credential-bearing job declares its GitHub Environment and resolves
+`secrets[<input secret name>]` directly inside that job. Missing environment
+secrets resolve empty and fail closed via `scripts/deployment/credentials.mjs`
+before Azure login. Never use `secrets: inherit`, pass secret values from
+callers, or create repository/organization-level secrets named `AZURE_*`,
+`FAMILY_QUEST_AZURE_*` or the matrix environment secret names. Every enabled
+project/operation uses a distinct environment-bound Azure identity and
+environment-scoped secret names. Cross-application isolation is enforced by
+registry validation and least-privilege RBAC: an identity for one application
+must never have permissions on another application's SWA resource or resource
+group, and Family Quest remains isolated on its own protected environment.
 
 Adding a GitHub Environment to a job changes the Azure federated credential
 subject claim from `repo:peterjokumsen/peterjokumsen-nx-workspace:ref:refs/heads/main`
