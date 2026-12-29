@@ -16,6 +16,7 @@ import {
   loadDeploymentConfig,
 } from './config.mjs';
 import { validateGitHubEnvironments } from './environments.mjs';
+import { validateIdentityMatrix } from './identities.mjs';
 import {
   resolvePullRequestState,
   validatePushContext,
@@ -676,6 +677,7 @@ function buildCleanupRoute({ app, prNumber }) {
 export function preflightEnvironmentRegistry(config) {
   const allowlisted = getAllowlistedEnvironments(config);
   const required = getRequiredEnvironments(config);
+  const identityMatrix = validateIdentityMatrix(config);
   const bindings = config.applications.map((app) => ({
     app: app.name,
     environments: { ...app.environments },
@@ -691,6 +693,7 @@ export function preflightEnvironmentRegistry(config) {
       (name) => !required.includes(name),
     ),
     bindings,
+    identityMatrix,
   };
 }
 

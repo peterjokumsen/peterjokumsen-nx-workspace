@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { getEnvironmentSecretNames } from '../deployment/identities.mjs';
 import {
   CI_WORKFLOW_PATH,
   MANIFEST_ARTIFACT_NAME,
@@ -237,33 +238,58 @@ test('CD calls one reusable project group per registry application without matri
     );
     assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps):/m);
     assert.doesNotMatch(caller, /^\s+secrets: inherit$/m);
-    if (profile === 'shared') {
+    const appConfig = registry.applications.find((entry) => entry.name === app);
+    const operations =
+      profile === 'isolated'
+        ? ['production']
+        : ['preview', 'cleanup', 'production'];
+    for (const operation of operations) {
+      const environment =
+        appConfig.environments[operation === 'preview' ? 'preview' : operation];
+      const names = getEnvironmentSecretNames(environment);
+      const slot = operation.toUpperCase();
       assert.match(
         caller,
-        /AZURE_CLIENT_ID: \$\{\{ secrets\.AZURE_CLIENT_ID \}\}/,
+        new RegExp(
+          `${slot}_AZURE_CLIENT_ID: \\$\\{\\{ secrets\\.${names.clientId} \\}\\}`,
+        ),
       );
       assert.match(
         caller,
-        /AZURE_TENANT_ID: \$\{\{ secrets\.AZURE_TENANT_ID \}\}/,
+        new RegExp(
+          `${slot}_AZURE_TENANT_ID: \\$\\{\\{ secrets\\.${names.tenantId} \\}\\}`,
+        ),
       );
       assert.match(
         caller,
-        /AZURE_SUBSCRIPTION_ID: \$\{\{ secrets\.AZURE_SUBSCRIPTION_ID \}\}/,
+        new RegExp(
+          `${slot}_AZURE_SUBSCRIPTION_ID: \\$\\{\\{ secrets\\.${names.subscriptionId} \\}\\}`,
+        ),
       );
     }
   }
+  assert.doesNotMatch(deploy, /secrets\.AZURE_(CLIENT|TENANT|SUBSCRIPTION)_ID/);
+  assert.doesNotMatch(deploy, /secrets\.FAMILY_QUEST_AZURE_/);
   const familyQuestCaller = jobBlock(deploy, 'deploy_family_quest');
   assert.match(
     familyQuestCaller,
-    /FAMILY_QUEST_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
+    /PRODUCTION_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID \}\}/,
   );
-  assert.doesNotMatch(familyQuestCaller, /secrets\.AZURE_CLIENT_ID/);
+  assert.match(
+    familyQuestCaller,
+    /PRODUCTION_AZURE_TENANT_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID \}\}/,
+  );
+  assert.match(
+    familyQuestCaller,
+    /PRODUCTION_AZURE_SUBSCRIPTION_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID \}\}/,
+  );
+  assert.doesNotMatch(familyQuestCaller, /PREVIEW_AZURE|CLEANUP_AZURE/);
   for (const jobId of [
     'deploy_blog',
     'deploy_bb_score',
     'deploy_bullet_journal',
   ]) {
-    assert.doesNotMatch(jobBlock(deploy, jobId), /FAMILY_QUEST_AZURE/);
+    assert.doesNotMatch(jobBlock(deploy, jobId), /FAMILY_QUEST/);
   }
 });
 
@@ -271,18 +297,14 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   assert.match(deployProject, /on:\n  workflow_call:/);
   assert.doesNotMatch(deployProject, /^\s+secrets: inherit$/m);
   assert.doesNotMatch(deployProject, /matrix:/);
-  for (const secretName of [
-    'AZURE_CLIENT_ID',
-    'AZURE_TENANT_ID',
-    'AZURE_SUBSCRIPTION_ID',
-    'FAMILY_QUEST_AZURE_CLIENT_ID',
-    'FAMILY_QUEST_AZURE_TENANT_ID',
-    'FAMILY_QUEST_AZURE_SUBSCRIPTION_ID',
-  ]) {
-    assert.match(
-      deployProject,
-      new RegExp(`^      ${secretName}:\n        required: false$`, 'm'),
-    );
+  for (const prefix of ['PREVIEW', 'CLEANUP', 'PRODUCTION']) {
+    for (const suffix of ['CLIENT_ID', 'TENANT_ID', 'SUBSCRIPTION_ID']) {
+      const secretName = `${prefix}_AZURE_${suffix}`;
+      assert.match(
+        deployProject,
+        new RegExp(`^      ${secretName}:\n        required: false$`, 'm'),
+      );
+    }
   }
   const stages = [
     ['staging_or_pr', 'Staging / PR deployment', 'preview'],
@@ -323,10 +345,15 @@ test('reusable project workflow exposes three conditional stage jobs with truste
       ),
     );
     assert.match(block, /id-token: write/);
-    assert.match(
-      block,
-      /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_CLIENT_ID \|\| ''/,
-    );
+    const slot = operation.toUpperCase();
+    assert.match(block, new RegExp(`secrets\\.${slot}_AZURE_CLIENT_ID`));
+    assert.match(block, new RegExp(`secrets\\.${slot}_AZURE_TENANT_ID`));
+    assert.match(block, new RegExp(`secrets\\.${slot}_AZURE_SUBSCRIPTION_ID`));
+    for (const other of ['PREVIEW', 'CLEANUP', 'PRODUCTION'].filter(
+      (prefix) => prefix !== slot,
+    )) {
+      assert.doesNotMatch(block, new RegExp(`secrets\\.${other}_AZURE_`));
+    }
     const checkoutIndex = block.indexOf(
       "name: 'Checkout trusted workspace 📥'",
     );

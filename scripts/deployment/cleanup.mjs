@@ -1,6 +1,10 @@
 import { appendFileSync } from 'node:fs';
 import { parseFlags, runCliMain } from '../ci/cli-args.mjs';
-import { getApplication, loadDeploymentConfig } from './config.mjs';
+import {
+  getApplication,
+  getSwaResource,
+  loadDeploymentConfig,
+} from './config.mjs';
 
 export function buildPreviewCleanupPlan({ app, prNumber }) {
   const number = Number(prNumber);
@@ -14,12 +18,13 @@ export function buildPreviewCleanupPlan({ app, prNumber }) {
   if (!Number.isInteger(number) || number <= 0) {
     throw new Error('A positive pull request number is required for cleanup.');
   }
+  const resource = getSwaResource(app, 'preview');
   return {
     skip: false,
     action: 'check',
     app: app.name,
-    swaName: `${app.name}-static-web-app`,
-    resourceGroup: `${app.name}-swa-rg`,
+    swaName: resource.swaName,
+    resourceGroup: resource.resourceGroup,
     environmentName: String(number),
   };
 }

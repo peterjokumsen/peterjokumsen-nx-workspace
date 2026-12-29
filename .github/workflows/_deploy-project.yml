@@ -22,17 +22,23 @@ on:
         type: string
         required: true
     secrets:
-      AZURE_CLIENT_ID:
+      PREVIEW_AZURE_CLIENT_ID:
         required: false
-      AZURE_TENANT_ID:
+      PREVIEW_AZURE_TENANT_ID:
         required: false
-      AZURE_SUBSCRIPTION_ID:
+      PREVIEW_AZURE_SUBSCRIPTION_ID:
         required: false
-      FAMILY_QUEST_AZURE_CLIENT_ID:
+      CLEANUP_AZURE_CLIENT_ID:
         required: false
-      FAMILY_QUEST_AZURE_TENANT_ID:
+      CLEANUP_AZURE_TENANT_ID:
         required: false
-      FAMILY_QUEST_AZURE_SUBSCRIPTION_ID:
+      CLEANUP_AZURE_SUBSCRIPTION_ID:
+        required: false
+      PRODUCTION_AZURE_CLIENT_ID:
+        required: false
+      PRODUCTION_AZURE_TENANT_ID:
+        required: false
+      PRODUCTION_AZURE_SUBSCRIPTION_ID:
         required: false
 
 jobs:
@@ -90,9 +96,9 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
+          AZURE_CLIENT_ID: ${{ secrets.PREVIEW_AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.PREVIEW_AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.PREVIEW_AZURE_SUBSCRIPTION_ID }}
         run: |
           set -euo pipefail
           for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -136,9 +142,9 @@ jobs:
           infrastructure-changed: ${{ fromJSON(inputs.binding).preview.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
+          azure-client-id: ${{ secrets.PREVIEW_AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.PREVIEW_AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.PREVIEW_AZURE_SUBSCRIPTION_ID }}
 
       - name: 'Comment preview URL ✍️'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
@@ -198,9 +204,9 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
+          AZURE_CLIENT_ID: ${{ secrets.CLEANUP_AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.CLEANUP_AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.CLEANUP_AZURE_SUBSCRIPTION_ID }}
         run: |
           set -euo pipefail
           for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -216,9 +222,9 @@ jobs:
           app: ${{ inputs.app }}
           pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
+          azure-client-id: ${{ secrets.CLEANUP_AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.CLEANUP_AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.CLEANUP_AZURE_SUBSCRIPTION_ID }}
 
   production:
     name: '${{ inputs.label }} · Production deployment'
@@ -273,9 +279,9 @@ jobs:
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
-          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
-          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
+          AZURE_CLIENT_ID: ${{ secrets.PRODUCTION_AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.PRODUCTION_AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.PRODUCTION_AZURE_SUBSCRIPTION_ID }}
         run: |
           set -euo pipefail
           for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
@@ -317,6 +323,6 @@ jobs:
           infrastructure-changed: ${{ fromJSON(inputs.binding).production.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_CLIENT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_CLIENT_ID || '' }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_TENANT_ID || inputs.credential_profile == 'shared' && secrets.AZURE_TENANT_ID || '' }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID || inputs.credential_profile == 'shared' && secrets.AZURE_SUBSCRIPTION_ID || '' }}
+          azure-client-id: ${{ secrets.PRODUCTION_AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.PRODUCTION_AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.PRODUCTION_AZURE_SUBSCRIPTION_ID }}

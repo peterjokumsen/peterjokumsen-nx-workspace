@@ -57,18 +57,11 @@ test('Family Quest production deployment is isolated behind main and protected e
     productionJob,
     /fromJSON\(inputs\.binding\)\.production\.authorized == true/,
   );
-  assert.match(
-    productionJob,
-    /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_CLIENT_ID \|\| ''/,
-  );
-  assert.match(
-    productionJob,
-    /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_TENANT_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_TENANT_ID \|\| ''/,
-  );
-  assert.match(
-    productionJob,
-    /inputs\.credential_profile == 'isolated' && secrets\.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID \|\| inputs\.credential_profile == 'shared' && secrets\.AZURE_SUBSCRIPTION_ID \|\| ''/,
-  );
+  assert.match(productionJob, /secrets\.PRODUCTION_AZURE_CLIENT_ID/);
+  assert.match(productionJob, /secrets\.PRODUCTION_AZURE_TENANT_ID/);
+  assert.match(productionJob, /secrets\.PRODUCTION_AZURE_SUBSCRIPTION_ID/);
+  assert.doesNotMatch(productionJob, /secrets\.PREVIEW_AZURE/);
+  assert.doesNotMatch(productionJob, /secrets\.CLEANUP_AZURE/);
   assert.match(productionJob, /deploy-app-artifact/);
   assert.match(
     productionCaller,
@@ -76,7 +69,19 @@ test('Family Quest production deployment is isolated behind main and protected e
   );
   assert.match(
     productionCaller,
-    /FAMILY_QUEST_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
+    /PRODUCTION_AZURE_CLIENT_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID \}\}/,
+  );
+  assert.match(
+    productionCaller,
+    /PRODUCTION_AZURE_TENANT_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID \}\}/,
+  );
+  assert.match(
+    productionCaller,
+    /PRODUCTION_AZURE_SUBSCRIPTION_ID: \$\{\{ secrets\.FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID \}\}/,
+  );
+  assert.doesNotMatch(
+    productionCaller,
+    /PREVIEW_AZURE|CLEANUP_AZURE|secrets\.AZURE_/,
   );
   assert.doesNotMatch(productionCaller, /secrets\.AZURE_CLIENT_ID/);
   assert.equal(familyQuest.preview.enabled, false);

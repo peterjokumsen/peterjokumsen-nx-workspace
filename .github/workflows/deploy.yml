@@ -160,9 +160,15 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_blog }}
     secrets:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      PREVIEW_AZURE_CLIENT_ID: ${{ secrets.BLOG_PREVIEW_AZURE_CLIENT_ID }}
+      PREVIEW_AZURE_TENANT_ID: ${{ secrets.BLOG_PREVIEW_AZURE_TENANT_ID }}
+      PREVIEW_AZURE_SUBSCRIPTION_ID: ${{ secrets.BLOG_PREVIEW_AZURE_SUBSCRIPTION_ID }}
+      CLEANUP_AZURE_CLIENT_ID: ${{ secrets.BLOG_CLEANUP_AZURE_CLIENT_ID }}
+      CLEANUP_AZURE_TENANT_ID: ${{ secrets.BLOG_CLEANUP_AZURE_TENANT_ID }}
+      CLEANUP_AZURE_SUBSCRIPTION_ID: ${{ secrets.BLOG_CLEANUP_AZURE_SUBSCRIPTION_ID }}
+      PRODUCTION_AZURE_CLIENT_ID: ${{ secrets.BLOG_PRODUCTION_AZURE_CLIENT_ID }}
+      PRODUCTION_AZURE_TENANT_ID: ${{ secrets.BLOG_PRODUCTION_AZURE_TENANT_ID }}
+      PRODUCTION_AZURE_SUBSCRIPTION_ID: ${{ secrets.BLOG_PRODUCTION_AZURE_SUBSCRIPTION_ID }}
 
   # Project group: Baseball Score.
   deploy_bb_score:
@@ -187,9 +193,15 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_bb_score }}
     secrets:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      PREVIEW_AZURE_CLIENT_ID: ${{ secrets.BB_SCORE_PREVIEW_AZURE_CLIENT_ID }}
+      PREVIEW_AZURE_TENANT_ID: ${{ secrets.BB_SCORE_PREVIEW_AZURE_TENANT_ID }}
+      PREVIEW_AZURE_SUBSCRIPTION_ID: ${{ secrets.BB_SCORE_PREVIEW_AZURE_SUBSCRIPTION_ID }}
+      CLEANUP_AZURE_CLIENT_ID: ${{ secrets.BB_SCORE_CLEANUP_AZURE_CLIENT_ID }}
+      CLEANUP_AZURE_TENANT_ID: ${{ secrets.BB_SCORE_CLEANUP_AZURE_TENANT_ID }}
+      CLEANUP_AZURE_SUBSCRIPTION_ID: ${{ secrets.BB_SCORE_CLEANUP_AZURE_SUBSCRIPTION_ID }}
+      PRODUCTION_AZURE_CLIENT_ID: ${{ secrets.BB_SCORE_PRODUCTION_AZURE_CLIENT_ID }}
+      PRODUCTION_AZURE_TENANT_ID: ${{ secrets.BB_SCORE_PRODUCTION_AZURE_TENANT_ID }}
+      PRODUCTION_AZURE_SUBSCRIPTION_ID: ${{ secrets.BB_SCORE_PRODUCTION_AZURE_SUBSCRIPTION_ID }}
 
   # Project group: Bullet Journal.
   deploy_bullet_journal:
@@ -214,9 +226,15 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_bullet_journal }}
     secrets:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      PREVIEW_AZURE_CLIENT_ID: ${{ secrets.BULLET_JOURNAL_PREVIEW_AZURE_CLIENT_ID }}
+      PREVIEW_AZURE_TENANT_ID: ${{ secrets.BULLET_JOURNAL_PREVIEW_AZURE_TENANT_ID }}
+      PREVIEW_AZURE_SUBSCRIPTION_ID: ${{ secrets.BULLET_JOURNAL_PREVIEW_AZURE_SUBSCRIPTION_ID }}
+      CLEANUP_AZURE_CLIENT_ID: ${{ secrets.BULLET_JOURNAL_CLEANUP_AZURE_CLIENT_ID }}
+      CLEANUP_AZURE_TENANT_ID: ${{ secrets.BULLET_JOURNAL_CLEANUP_AZURE_TENANT_ID }}
+      CLEANUP_AZURE_SUBSCRIPTION_ID: ${{ secrets.BULLET_JOURNAL_CLEANUP_AZURE_SUBSCRIPTION_ID }}
+      PRODUCTION_AZURE_CLIENT_ID: ${{ secrets.BULLET_JOURNAL_PRODUCTION_AZURE_CLIENT_ID }}
+      PRODUCTION_AZURE_TENANT_ID: ${{ secrets.BULLET_JOURNAL_PRODUCTION_AZURE_TENANT_ID }}
+      PRODUCTION_AZURE_SUBSCRIPTION_ID: ${{ secrets.BULLET_JOURNAL_PRODUCTION_AZURE_SUBSCRIPTION_ID }}
 
   # Project group: Family Quest. Protected production and isolated credential
   # profile are preserved; live PR previews/cleanup remain disabled.
@@ -241,6 +259,6 @@ jobs:
       event: ${{ needs.prepare_deployment.outputs.event }}
       binding: ${{ needs.prepare_deployment.outputs.project_family_quest }}
     secrets:
-      FAMILY_QUEST_AZURE_CLIENT_ID: ${{ secrets.FAMILY_QUEST_AZURE_CLIENT_ID }}
-      FAMILY_QUEST_AZURE_TENANT_ID: ${{ secrets.FAMILY_QUEST_AZURE_TENANT_ID }}
-      FAMILY_QUEST_AZURE_SUBSCRIPTION_ID: ${{ secrets.FAMILY_QUEST_AZURE_SUBSCRIPTION_ID }}
+      PRODUCTION_AZURE_CLIENT_ID: ${{ secrets.FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID }}
+      PRODUCTION_AZURE_TENANT_ID: ${{ secrets.FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID }}
+      PRODUCTION_AZURE_SUBSCRIPTION_ID: ${{ secrets.FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID }}
