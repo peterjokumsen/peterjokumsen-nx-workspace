@@ -24,7 +24,13 @@ Use stable workflow names without trigger-pattern punctuation: `CI` and `CD`.
 CD listens to completion of CI and selects eligible applications only after
 validating the originating successful CI manifest. CI publishes the manifest
 even when no application build is needed; failed or cancelled required jobs
-never authorize deployment. PR-close cleanup remains independent.
+never authorize deployment. PR-close cleanup is triggered independently inside
+CD via `pull_request_target` and never depends on CI completion or affected
+detection. Cleanup validates same-repository ownership and live closed PR state,
+checks out only literal `main` with credentials disabled, and never executes PR
+code. Preview deployment and cleanup use separate non-cancelling per-app/per-PR
+concurrency groups; preview jobs revalidate after deployment and remove previews
+that close during a deployment.
 
 CD calls one reusable project group per registry application with static job
 names (Blog, Baseball Score, Bullet Journal, Family Quest). Each project group

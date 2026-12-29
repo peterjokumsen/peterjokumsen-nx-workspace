@@ -23,13 +23,6 @@ inputs:
 runs:
   using: 'composite'
   steps:
-    - name: 'AZ CLI login 🔑'
-      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
-      with:
-        client-id: ${{ inputs.azure-client-id }}
-        tenant-id: ${{ inputs.azure-tenant-id }}
-        subscription-id: ${{ inputs.azure-subscription-id }}
-
     - name: 'Plan preview cleanup 🧹'
       id: plan
       shell: bash
@@ -39,38 +32,31 @@ runs:
         WORKSPACE_ROOT: ${{ inputs.workspace-root }}
       run: |
         set -euo pipefail
-        node scripts/deployment/cleanup.mjs \
+        node scripts/deployment/cleanup-executor.mjs plan \
           --app "$APP" \
           --pr "$PR_NUMBER" \
           --workspace-root "$WORKSPACE_ROOT" \
           --github-output "$GITHUB_OUTPUT"
+
+    - name: 'AZ CLI login 🔑'
+      if: steps.plan.outputs.skip == 'No'
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+      with:
+        client-id: ${{ inputs.azure-client-id }}
+        tenant-id: ${{ inputs.azure-tenant-id }}
+        subscription-id: ${{ inputs.azure-subscription-id }}
 
     - name: 'Close preview environment 🚪'
       if: steps.plan.outputs.skip == 'No'
       shell: bash
       env:
         APP: ${{ inputs.app }}
-        SWA_NAME: ${{ steps.plan.outputs.swa_name }}
-        RESOURCE_GROUP: ${{ steps.plan.outputs.resource_group }}
-        ENVIRONMENT_NAME: ${{ steps.plan.outputs.environment_name }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
       run: |
         set -euo pipefail
-        environment_count=$(az staticwebapp environment list \
-          --name "$SWA_NAME" \
-          --resource-group "$RESOURCE_GROUP" \
-          --query "[?name=='${ENVIRONMENT_NAME}'] | length(@)" \
-          --output tsv)
-        decision=$(node scripts/deployment/cleanup.mjs \
+        node scripts/deployment/cleanup-executor.mjs execute \
           --app "$APP" \
-          --pr "$ENVIRONMENT_NAME" \
-          --environment-count "$environment_count") || exit 1
-        should_delete=$(node -e 'console.log(JSON.parse(process.argv[1]).delete ? "true" : "false")' "$decision")
-        if [ "$should_delete" = "true" ]; then
-          az staticwebapp environment delete \
-            --name "$SWA_NAME" \
-            --resource-group "$RESOURCE_GROUP" \
-            --environment-name "$ENVIRONMENT_NAME" \
-            --yes
-        else
-          echo "No preview environment '$ENVIRONMENT_NAME' found for '$APP'; nothing to close."
-        fi
+          --pr "$PR_NUMBER" \
+          --workspace-root "$WORKSPACE_ROOT" \
+          --github-output "$GITHUB_OUTPUT"

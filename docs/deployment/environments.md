@@ -132,8 +132,9 @@ closed when:
   `preflight-provisioning` finds `azure-provisioning` is not using custom
   branch policies restricted to the exact pattern `main` only (for example
   missing policy, `*`, or additional branch patterns fail closed); or
-- the GitHub API returns an error (including authorization or rate-limit
-  failures — these are never reported as verified configuration).
+- the GitHub API returns an error or malformed response (including
+  authorization, rate-limit and malformed protection rule failures — these are
+  never reported as verified configuration).
 
 `preflight-provisioning` also rejects malformed protection rules, reviewer
 entries, environment lists or branch policy payloads. GitHub's environment API
@@ -152,7 +153,14 @@ lists `requiredEnvironments`, `reservedEnvironments` and the OIDC subject
 prefix per application. `createDeploymentRoutes` and `createCleanupRoutes` fail
 closed if a mapping is missing, unknown or does not match the exact
 `<project>-<operation>` allowlist, and denied jobs never resolve an
-environment, request approval or access secrets.
+environment, request approval or access secrets. PR-close cleanup is triggered
+by `pull_request_target` closed events, validates same-repository ownership and
+live closed PR state, and executes only trusted scripts checked out from literal
+`main` (never PR code). Preview deployment and cleanup use separate
+per-app/per-PR non-cancelling concurrency groups (`-deploy` and `-cleanup`), so
+a pending cleanup cannot be displaced by a delayed deployment; cleanup
+revalidates again before execution and preview jobs revalidate after deployment
+and remove the preview if the PR closed while the deployment was in progress.
 
 ## Credentials and Azure OIDC
 

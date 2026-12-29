@@ -325,6 +325,35 @@ test('cleanup revalidation requires trusted closed state and rejects disabled pr
         config,
         mode: 'cleanup',
         context: closeEvent(),
+        livePrState: closedLiveState({
+          base: {
+            ref: 'release',
+            repo: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
+          },
+        }),
+        options,
+      }),
+    /Route revalidation failed: Pull request does not target main/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
+        livePrState: closedLiveState({
+          base: { ref: 'main', repo: { full_name: 'attacker/fork' } },
+        }),
+        options,
+      }),
+    /Route revalidation failed: Live pull request repositories are not the trusted repository/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
         livePrState: null,
         options,
       }),

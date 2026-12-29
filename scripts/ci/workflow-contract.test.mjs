@@ -28,10 +28,6 @@ const provisionWorkflow = readFileSync(
   join(workspaceRoot, '.github/workflows/provision-infrastructure.yml'),
   'utf8',
 );
-const cleanup = readFileSync(
-  join(workspaceRoot, '.github/workflows/cleanup-previews.yml'),
-  'utf8',
-);
 const registry = JSON.parse(
   readFileSync(join(workspaceRoot, '.github/deployment/apps.json'), 'utf8'),
 );
@@ -186,8 +182,12 @@ test('CD trigger uses the exact stable CI workflow name, not a trigger pattern',
   assert.match(prepare, /github.event.workflow_run.conclusion == 'success'/);
   assert.match(prepare, /head_repository.full_name == github.repository/);
   assert.match(prepare, /run-id: \$\{\{ github.event.workflow_run.id \}\}/);
-  assert.match(cleanup, /pull_request:\n    types: \[closed\]/);
-  assert.doesNotMatch(cleanup, /workflow_run:/);
+  assert.match(
+    deploy,
+    /pull_request_target:\n    types: \[closed\]\n    branches:\n      - main/,
+  );
+  assert.doesNotMatch(deploy, /^  pull_request:\n/m);
+  assert.doesNotMatch(deploy, /cleanup-previews/);
 });
 
 test('CD run names identify the originating CI run and cleanup event', () => {
@@ -350,10 +350,16 @@ test('reusable project workflow exposes three conditional stage jobs with truste
         `environment: \\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.environmentName \\}\\}`,
       ),
     );
+    const suffix =
+      operation === 'preview'
+        ? '-deploy'
+        : operation === 'cleanup'
+          ? '-cleanup'
+          : '';
     assert.match(
       block,
       new RegExp(
-        `group: cd-\\$\\{\\{ inputs\\.app \\}\\}-\\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.concurrencyKey \\}\\}\n      cancel-in-progress: false`,
+        `group: cd-\\$\\{\\{ inputs\\.app \\}\\}-\\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.concurrencyKey \\}\\}${suffix}\n      cancel-in-progress: false`,
       ),
     );
     assert.match(block, /id-token: write/);
@@ -409,6 +415,14 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     jobBlock(deployProject, 'staging_or_pr'),
     /Revalidate route before deployment/,
   );
+  const previewJobBlock = jobBlock(deployProject, 'staging_or_pr');
+  assert.match(previewJobBlock, /Revalidate route after deployment/);
+  assert.match(previewJobBlock, /Remove preview closed during deployment/);
+  assert.match(previewJobBlock, /cleanup-executor\.mjs execute/);
+  assert.match(
+    previewJobBlock,
+    /Comment preview URL[\s\S]*if: steps\.post_deploy_revalidate\.outcome == 'success'/,
+  );
   assert.match(
     jobBlock(deployProject, 'production'),
     /github\.event\.workflow_run\.head_branch == 'main'/,
@@ -459,13 +473,24 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     jobBlock(deployProject, 'staging_or_pr'),
     /sha: \$\{\{ fromJSON\(inputs\.binding\)\.preview\.artifactSha \}\}/,
   );
+  const cleanupJob = jobBlock(deployProject, 'cleanup');
   assert.match(
-    jobBlock(deployProject, 'cleanup'),
+    cleanupJob,
     /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
   );
   assert.match(
-    jobBlock(deployProject, 'cleanup'),
+    cleanupJob,
     /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
+  );
+  assert.match(cleanupJob, /github\.event_name == 'pull_request_target'/);
+  assert.match(
+    cleanupJob,
+    /github\.workflow_ref == format\('\{0\}\/\.github\/workflows\/deploy\.yml@refs\/heads\/main', github\.repository\)/,
+  );
+  assert.equal(
+    (cleanupJob.match(/Revalidate cleanup route/g) ?? []).length,
+    2,
+    'Cleanup must revalidate before credentials and again before execution.',
   );
 });
 
@@ -764,29 +789,44 @@ test('prepare job validates actual environments and exposes per-project bindings
   const prepare = jobBlock(deploy, 'prepare_deployment');
   assert.match(prepare, /route-deployment\.mjs preflight/);
   assert.match(prepare, /route-deployment\.mjs route/);
-  assert.match(
-    prepare,
-    /project_blog: \$\{\{ steps\.route\.outputs\.project_blog \}\}/,
-  );
-  assert.match(
-    prepare,
-    /project_bb_score: \$\{\{ steps\.route\.outputs\.project_bb_score \}\}/,
-  );
-  assert.match(
-    prepare,
-    /project_bullet_journal: \$\{\{ steps\.route\.outputs\.project_bullet_journal \}\}/,
-  );
-  assert.match(
-    prepare,
-    /project_family_quest: \$\{\{ steps\.route\.outputs\.project_family_quest \}\}/,
-  );
-  assert.match(
-    prepare,
-    /authorized_routes: \$\{\{ steps\.route\.outputs\.authorized_routes \}\}/,
-  );
+  for (const key of [
+    'validated',
+    'eligible',
+    'event',
+    'sha',
+    'head_sha',
+    'artifact_sha',
+    'run_id',
+    'run_attempt',
+    'pr_number',
+    'authorized_routes',
+    'project_blog',
+    'project_bb_score',
+    'project_bullet_journal',
+    'project_family_quest',
+    'summary',
+  ]) {
+    assert.match(
+      prepare,
+      new RegExp(
+        `${key}: \\$\\{\\{ steps\\.route\\.outputs\\.${key} \\|\\| steps\\.route_cleanup\\.outputs\\.${key} \\}\\}`,
+      ),
+    );
+  }
   assert.match(
     prepare,
     /repository: peterjokumsen\/peterjokumsen-nx-workspace/,
+  );
+  assert.match(prepare, /route-deployment\.mjs cleanup/);
+  assert.match(prepare, /id: route_cleanup/);
+  assert.match(prepare, /github\.event_name == 'pull_request_target'/);
+  assert.match(
+    prepare,
+    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  );
+  assert.match(
+    prepare,
+    /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
   );
 });
 
@@ -858,4 +898,30 @@ test('report config publishing is project-agnostic and aggregates visual evidenc
   assert.match(publish, /name: e2e-visual-evidence/);
   assert.match(publish, /if-no-files-found: error/);
   assert.doesNotMatch(publish, /family-quest|bb-score|bullet-journal/);
+});
+
+test('CD concurrency isolates unrelated PR closures and disables cancellation', () => {
+  assert.match(
+    deploy,
+    /group: cd-\$\{\{ github\.event_name \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.event\.workflow_run\.id \|\| github\.run_id \}\}/,
+  );
+  assert.doesNotMatch(deploy, /cancel-in-progress: true/);
+  assert.match(deploy, /cancel-in-progress: false/);
+});
+
+test('CD workflow checkouts trusted literal repository only', () => {
+  for (const source of [deploy, deployProject]) {
+    const checkouts = source.split('uses: actions/checkout@').slice(1);
+    assert.ok(checkouts.length > 0);
+    for (const checkout of checkouts) {
+      const block = checkout.slice(0, 500);
+      assert.match(
+        block,
+        /repository: peterjokumsen\/peterjokumsen-nx-workspace/,
+      );
+      assert.match(block, /ref: main/);
+      assert.match(block, /persist-credentials: false/);
+      assert.doesNotMatch(block, /github\.event\.pull_request\.head\.sha/);
+    }
+  }
 });

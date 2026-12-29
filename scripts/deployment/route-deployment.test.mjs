@@ -659,6 +659,18 @@ test('cleanup routes are independent of CI, registry-driven and idempotent', () 
     );
     assert.equal(fq.authorized, false);
     assert.match(fq.reason, /cleanup is disabled/);
+    assert.equal(first.projectBindings.blog.cleanup.authorized, true);
+    assert.equal(
+      first.projectBindings.blog.cleanup.environmentName,
+      'blog-cleanup',
+    );
+    assert.equal(first.projectBindings.blog.cleanup.concurrencyKey, 'pr-42');
+    assert.equal(first.projectBindings.blog.preview.authorized, false);
+    assert.equal(first.projectBindings.blog.production.authorized, false);
+    assert.equal(
+      first.projectBindings['family-quest'].cleanup.authorized,
+      false,
+    );
 
     writeScenario(
       dir,
@@ -705,7 +717,49 @@ test('invalid close events fail closed without cleanup authorization', () => {
       event: closeEvent({
         pull_request: {
           ...closeEvent().pull_request,
-          base: { ref: 'release' },
+          base: {
+            ref: 'release',
+            repo: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
+          },
+        },
+      }),
+    }).validated,
+    false,
+  );
+  assert.equal(
+    createCleanupRoutes({
+      config,
+      event: closeEvent({
+        pull_request: {
+          ...closeEvent().pull_request,
+          state: 'open',
+        },
+      }),
+    }).validated,
+    false,
+  );
+  assert.equal(
+    createCleanupRoutes({
+      config,
+      event: closeEvent({
+        pull_request: {
+          ...closeEvent().pull_request,
+          merged: 'true',
+        },
+      }),
+    }).validated,
+    false,
+  );
+  assert.equal(
+    createCleanupRoutes({
+      config,
+      event: closeEvent({
+        pull_request: {
+          ...closeEvent().pull_request,
+          base: {
+            ...closeEvent().pull_request.base,
+            repo: { full_name: 'attacker/fork' },
+          },
         },
       }),
     }).validated,

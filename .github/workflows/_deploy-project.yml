@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ fromJSON(inputs.binding).preview.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).preview.concurrencyKey }}
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).preview.concurrencyKey }}-deploy
       cancel-in-progress: false
     permissions:
       contents: read
@@ -159,7 +159,43 @@ jobs:
           azure-tenant-id: ${{ secrets[inputs.preview_azure_tenant_id_secret] }}
           azure-subscription-id: ${{ secrets[inputs.preview_azure_subscription_id_secret] }}
 
+      - name: 'Revalidate route after deployment 🔎'
+        id: post_deploy_revalidate
+        continue-on-error: true
+        uses: ./.github/actions/revalidate-project-route
+        with:
+          app: ${{ inputs.app }}
+          operation: preview
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
+          workspace-root: .
+          run-id: ${{ fromJSON(inputs.binding).preview.runId }}
+          pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
+
+      - name: 'Remove preview closed during deployment 🧹'
+        if: steps.post_deploy_revalidate.outcome != 'success'
+        shell: bash
+        env:
+          APP: ${{ inputs.app }}
+          PR_NUMBER: ${{ fromJSON(inputs.binding).preview.prNumber }}
+          WORKSPACE_ROOT: .
+        run: |
+          set -euo pipefail
+          node scripts/deployment/cleanup-executor.mjs execute \
+            --app "$APP" \
+            --pr "$PR_NUMBER" \
+            --workspace-root "$WORKSPACE_ROOT" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: 'Fail closed after preview closed during deployment ❌'
+        if: steps.post_deploy_revalidate.outcome != 'success'
+        shell: bash
+        run: |
+          echo "::error::Preview for '${{ inputs.app }}' was no longer authorized after deployment; preview removed."
+          exit 1
+
       - name: 'Comment preview URL ✍️'
+        if: steps.post_deploy_revalidate.outcome == 'success'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
           number: ${{ fromJSON(inputs.binding).preview.prNumber }}
@@ -173,7 +209,7 @@ jobs:
       inputs.app != '' &&
       inputs.label != '' &&
       (inputs.credential_profile == 'shared' || inputs.credential_profile == 'isolated') &&
-      (inputs.event == 'pull_request' || inputs.event == 'pull_request_closed') &&
+      inputs.event == 'pull_request_closed' &&
       fromJSON(inputs.binding).cleanup.authorized == true &&
       fromJSON(inputs.binding).cleanup.operation == 'cleanup' &&
       fromJSON(inputs.binding).cleanup.credentialProfile == inputs.credential_profile &&
@@ -183,7 +219,9 @@ jobs:
       fromJSON(inputs.binding).cleanup.deployEnvironment != 'production' &&
       fromJSON(inputs.binding).cleanup.deployEnvironment == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
       format('{0}', github.event.pull_request.number) == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
-      github.event_name == 'pull_request' &&
+      github.event_name == 'pull_request_target' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
       github.event.action == 'closed' &&
       github.event.pull_request.state == 'closed' &&
       github.event.pull_request.base.ref == 'main' &&
@@ -193,7 +231,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ fromJSON(inputs.binding).cleanup.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).cleanup.concurrencyKey }}
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).cleanup.concurrencyKey }}-cleanup
       cancel-in-progress: false
     permissions:
       contents: read
@@ -225,6 +263,16 @@ jobs:
           AZURE_TENANT_ID: ${{ inputs.cleanup_azure_tenant_id_secret != '' && secrets[inputs.cleanup_azure_tenant_id_secret] || '' }}
           AZURE_SUBSCRIPTION_ID: ${{ inputs.cleanup_azure_subscription_id_secret != '' && secrets[inputs.cleanup_azure_subscription_id_secret] || '' }}
         run: node scripts/deployment/credentials.mjs
+
+      - name: 'Revalidate cleanup route before execution 🔎'
+        uses: ./.github/actions/revalidate-project-route
+        with:
+          app: ${{ inputs.app }}
+          operation: cleanup
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
+          workspace-root: .
+          pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
 
       - name: 'Close preview for ${{ inputs.app }} 🚪'
         uses: ./.github/actions/cleanup-preview
