@@ -377,3 +377,37 @@ test('CLI packages preview artifact and reports invalid arguments', (t) => {
   });
   assert.equal(invalid.status, 1);
 });
+
+test('CLI reports credential-free build provenance metadata', (t) => {
+  const { appRoot, outputDir } = createApp(t);
+  const sha = 'a'.repeat(40);
+  const result = spawnSync(
+    process.execPath,
+    [
+      scriptPath,
+      '--app-root',
+      appRoot,
+      '--output',
+      outputDir,
+      '--target',
+      'preview',
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: '12345' },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const summary = JSON.parse(result.stdout);
+  assert.deepEqual(summary.provenance, {
+    target: 'preview',
+    gitSha: sha,
+    runId: '12345',
+    apiIncluded: false,
+    staticFiles: 3,
+  });
+  assert.doesNotMatch(
+    JSON.stringify(summary.provenance),
+    /secret|token|credential|private/i,
+  );
+});
