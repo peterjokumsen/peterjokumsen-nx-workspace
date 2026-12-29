@@ -16,7 +16,7 @@ import {
 } from './evidence-files.mjs';
 
 const ARTIFACT_PREFIX = 'e2e-evidence-';
-const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
+const COMMIT_SHA_PATTERN = /^[a-f\d]{40}$/;
 
 function assert(condition, message) {
   if (!condition) {
@@ -27,7 +27,7 @@ function assert(condition, message) {
 function normalizePositiveInteger(value, label) {
   const text = String(value).trim();
   assert(
-    /^[1-9][0-9]*$/.test(text) && Number.isSafeInteger(Number(text)),
+    /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)),
     `${label} must be a positive integer.`,
   );
   return Number(text);
