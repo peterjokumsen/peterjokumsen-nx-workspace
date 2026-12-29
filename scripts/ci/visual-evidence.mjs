@@ -182,15 +182,9 @@ function aggregatePresentProject({
   malformedCoverageProjects,
 }) {
   const screenshotFiles = walkRegularFiles(collected.screenshotsDir).filter(
-    (file) => {
-      if (isNestedScreenshot(file.relPath)) {
-        return true;
-      }
-      return false;
-    },
+    (file) => isNestedScreenshot(file.relPath),
   );
   let ignoredScreenshots = 0;
-  const nestedScreenshots = [];
   for (const file of walkRegularFiles(collected.screenshotsDir)) {
     if (
       !isNestedScreenshot(file.relPath) &&
