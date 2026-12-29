@@ -100,13 +100,24 @@ pnpm run test:ci-contracts
 - Each aggregated `e2e-visual-evidence` artifact records immutable source
   provenance (`sha`, `runId`, `runAttempt`) in `visual-evidence-summary.json`;
   `ci-all.yml` populates it from the exact CI run that captured the images.
-  `ci-reporting` `v0.4.1` records baseline run provenance (run ID, commit SHA
-  and attempt) in the report manifest/dashboard.
-- `ci-reporting` `v0.4.1` scopes baseline `gh run list` queries to the
-  configured repository (so checkout-less reusable jobs work), validates the
-  selected run attempt, and skips corrupt/incompatible baseline artifacts
-  before falling back to older successful captures. The workspace pins only
-  published release tags; no consumer-specific baseline workaround is needed.
+  Before aggregation, `visual-evidence.mjs stage` validates each project's
+  `evidence-summary.json` project identity, commit SHA, run ID and run attempt;
+  missing, malformed or mismatched evidence is reported in `projectEvidence`,
+  `provenanceMismatches` and related arrays instead of being copied.
+  GitHub Pages publication is serialized and guarded so only the latest
+  successful trusted `main` run publishes; out-of-order or delayed runs skip
+  publication.
+- `ci-reporting` `v0.4.1` records and validates baseline run provenance (run ID,
+  commit SHA and attempt) in the report manifest/dashboard. It scopes baseline
+  `gh run list` queries to the configured repository, validates the selected run
+  attempt and skips corrupt/incompatible baseline artifacts before falling back
+  to older successful captures.
+- Multi-project baseline selection remains an upstream capability tracked by
+  [`peterjokumsen/ci-reporting#118`](https://github.com/peterjokumsen/ci-reporting/issues/118):
+  the workspace aggregates all affected opt-in projects into one
+  `e2e-visual-evidence` artifact and keeps stable `app/device/state`
+  identifiers, but per-project baseline compatibility and independent
+  mixed-project selection are not consumer-workarounded here.
 - A new opt-in project needs no central workflow edit; once its `ci-e2e`
   evidence follows the screenshot/coverage layout above, it participates in
   both per-project Playwright test reporting and aggregated visual comparison.

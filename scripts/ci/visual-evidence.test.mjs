@@ -262,6 +262,177 @@ test('rejects duplicate stable screenshot identifiers across project artifacts',
   );
 });
 
+test('validates project provenance before aggregating screenshots', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-prov-ok-',
+  );
+  const sha = 'a'.repeat(40);
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'screenshots/family-quest/mobile-chrome/home-light.png',
+    'png',
+  );
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'expected-coverage.json',
+    JSON.stringify(
+      expectedCoverage('family-quest', 'mobile-chrome', 'home-light'),
+    ),
+  );
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'evidence-summary.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      project: 'family-quest',
+      sha,
+      runId: 52550873937,
+      runAttempt: 2,
+    }),
+  );
+
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['family-quest'],
+    outputDir,
+    sha: sha.toUpperCase(),
+    runId: '52550873937',
+    runAttempt: '2',
+  });
+
+  assert.equal(summary.screenshotCount, 1);
+  assert.equal(summary.projectEvidence[0].provenanceStatus, 'present');
+  assert.deepEqual(summary.missingProvenanceProjects, []);
+  assert.deepEqual(summary.mismatchedProvenanceProjects, []);
+  assert.deepEqual(summary.provenanceMismatches, []);
+});
+
+test('reports mismatched project provenance honestly', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-prov-bad-',
+  );
+  const sha = 'a'.repeat(40);
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'screenshots/family-quest/mobile-chrome/home-light.png',
+    'png',
+  );
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'evidence-summary.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      project: 'family-quest',
+      sha: 'b'.repeat(40),
+      runId: 1,
+      runAttempt: 1,
+    }),
+  );
+
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['family-quest'],
+    outputDir,
+    sha,
+    runId: 2,
+    runAttempt: 2,
+  });
+
+  assert.equal(summary.screenshotCount, 0);
+  assert.equal(summary.projectEvidence[0].provenanceStatus, 'mismatched');
+  assert.deepEqual(summary.mismatchedProvenanceProjects, ['family-quest']);
+  assert.deepEqual(summary.incompatibleProvenanceProjects, ['family-quest']);
+  assert.equal(summary.provenanceMismatches.length, 1);
+  assert.match(
+    summary.provenanceMismatches[0].reason,
+    /commit SHA, run ID or run attempt/i,
+  );
+});
+
+test('reports missing project provenance honestly', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-prov-missing-',
+  );
+  const sha = 'a'.repeat(40);
+  writeFile(
+    join(artifactsRoot, 'e2e-evidence-family-quest'),
+    'screenshots/family-quest/mobile-chrome/home-light.png',
+    'png',
+  );
+
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['family-quest'],
+    outputDir,
+    sha,
+    runId: 2,
+    runAttempt: 2,
+  });
+
+  assert.equal(summary.screenshotCount, 0);
+  assert.equal(summary.projectEvidence[0].provenanceStatus, 'missing');
+  assert.deepEqual(summary.missingProvenanceProjects, ['family-quest']);
+  assert.deepEqual(summary.incompatibleProvenanceProjects, ['family-quest']);
+});
+
+test('handles mixed-attempt partial reruns without misattribution', (t) => {
+  const { artifactsRoot, outputDir } = createVisualWorkspace(
+    t,
+    'visual-ev-mixed-',
+  );
+  const sha = 'a'.repeat(40);
+  for (const project of ['alpha', 'beta']) {
+    writeFile(
+      join(artifactsRoot, `e2e-evidence-${project}`),
+      `screenshots/${project}/desktop-chrome/overview.png`,
+      project,
+    );
+    writeFile(
+      join(artifactsRoot, `e2e-evidence-${project}`),
+      'expected-coverage.json',
+      JSON.stringify(expectedCoverage(project, 'desktop-chrome', 'overview')),
+    );
+    writeFile(
+      join(artifactsRoot, `e2e-evidence-${project}`),
+      'evidence-summary.json',
+      JSON.stringify({
+        schemaVersion: 1,
+        project,
+        sha,
+        runId: 99,
+        runAttempt: project === 'alpha' ? 2 : 1,
+      }),
+    );
+  }
+
+  const summary = stageAggregatedVisualEvidence({
+    artifactsRoot,
+    projects: ['alpha', 'beta'],
+    outputDir,
+    sha,
+    runId: 99,
+    runAttempt: 2,
+  });
+
+  assert.equal(summary.screenshotCount, 1);
+  assert.equal(summary.expectedScenarioCount, 1);
+  assert.equal(summary.projectEvidence[0].provenanceStatus, 'present');
+  assert.equal(summary.projectEvidence[1].provenanceStatus, 'mismatched');
+  assert.deepEqual(summary.mismatchedProvenanceProjects, ['beta']);
+  assert.deepEqual(summary.incompatibleProvenanceProjects, ['beta']);
+  assert.equal(
+    readFileSync(
+      join(outputDir, 'alpha', 'desktop-chrome', 'overview.png'),
+      'utf8',
+    ),
+    'alpha',
+  );
+  assert.equal(existsSync(join(outputDir, 'beta')), false);
+});
+
 test('supports a single downloaded artifact extracted directly into the root', (t) => {
   const { artifactsRoot, outputDir } = createVisualWorkspace(
     t,

@@ -293,7 +293,7 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   const publish = jobBlock(reportWorkflow, 'publish');
   const publishCondition = publish
     .split('    if: |\n')[1]
-    .split('    runs-on:')[0]
+    .split('    concurrency:')[0]
     .trim()
     .replace(/\s+/g, ' ');
   assert.equal(
@@ -304,6 +304,17 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
       'github.event.workflow_run.repository.full_name == github.repository && ' +
       'github.event.workflow_run.head_repository.full_name == github.repository',
   );
+  assert.match(publish, /concurrency:\n      group: ci-report-pages-main/);
+  assert.match(publish, /cancel-in-progress: false/);
+  assert.match(publish, /contents: read/);
+  assert.match(publish, /actions: read/);
+  assert.match(publish, /name: 'Verify latest trusted main source run'/);
+  assert.match(
+    publish,
+    /gh api "repos\/\$\{REPOSITORY\}\/actions\/workflows\/ci-all\.yml\/runs/,
+  );
+  assert.match(publish, /skip_publication=true/);
+  assert.match(publish, /skip_publication != 'true'/);
   assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
 });
 

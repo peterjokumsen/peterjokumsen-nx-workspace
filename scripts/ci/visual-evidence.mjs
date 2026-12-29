@@ -85,6 +85,93 @@ function scenarioKey(scenario) {
   ].join('\u0000');
 }
 
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readProjectEvidenceSummary(artifactDir) {
+  return readOptionalJsonEvidence(
+    join(artifactDir, 'evidence-summary.json'),
+    'evidence summary',
+  );
+}
+
+function toPositiveInteger(value) {
+  const text = String(value ?? '').trim();
+  return /^[1-9][0-9]*$/.test(text) ? Number(text) : null;
+}
+
+function validateProjectEvidenceProvenance({
+  project,
+  evidenceSummary,
+  aggregateProvenance,
+}) {
+  if (aggregateProvenance === null) {
+    return {
+      status: 'not_checked',
+      actual: null,
+      reason: null,
+    };
+  }
+  if (evidenceSummary.status === 'absent') {
+    return {
+      status: 'missing',
+      actual: null,
+      reason: 'evidence summary is missing',
+    };
+  }
+  if (
+    evidenceSummary.status === 'malformed' ||
+    !isRecord(evidenceSummary.value)
+  ) {
+    return {
+      status: 'malformed',
+      actual: null,
+      reason: 'evidence summary is malformed',
+    };
+  }
+  const value = evidenceSummary.value;
+  const actual = {
+    project: typeof value.project === 'string' ? value.project.trim() : null,
+    sha: typeof value.sha === 'string' ? value.sha.trim().toLowerCase() : null,
+    runId: toPositiveInteger(value.runId),
+    runAttempt: toPositiveInteger(value.runAttempt),
+  };
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 1) {
+    return {
+      status: 'mismatched',
+      actual,
+      reason: 'evidence summary schema version is incompatible',
+    };
+  }
+  if (actual.project !== project) {
+    return {
+      status: 'mismatched',
+      actual,
+      reason: 'project identity does not match the evidence summary',
+    };
+  }
+  if (
+    actual.sha === null ||
+    actual.sha !== aggregateProvenance.sha ||
+    actual.runId === null ||
+    actual.runId !== aggregateProvenance.runId ||
+    actual.runAttempt === null ||
+    actual.runAttempt !== aggregateProvenance.runAttempt
+  ) {
+    return {
+      status: 'mismatched',
+      actual,
+      reason: 'commit SHA, run ID or run attempt does not match this CI run',
+    };
+  }
+  return {
+    status: 'present',
+    actual,
+    reason: null,
+  };
+}
+
 function isNestedScreenshot(relPath) {
   if (!relPath.toLowerCase().endsWith('.png')) {
     return false;
@@ -147,6 +234,11 @@ export function stageAggregatedVisualEvidence({
   const projectSummaries = [];
   const missingProjects = [];
   const malformedCoverageProjects = [];
+  const missingProvenanceProjects = [];
+  const mismatchedProvenanceProjects = [];
+  const malformedProvenanceProjects = [];
+  const incompatibleProvenanceProjects = [];
+  const provenanceMismatches = [];
   const mergedScenarios = [];
   const seenScenarios = new Set();
   const screenshotSources = new Map();
@@ -161,11 +253,58 @@ export function stageAggregatedVisualEvidence({
     );
     if (artifactDir === null) {
       missingProjects.push(project);
+      missingProvenanceProjects.push(project);
+      incompatibleProvenanceProjects.push(project);
+      provenanceMismatches.push({
+        project,
+        reason: 'artifact is missing',
+        expected: provenance,
+        actual: null,
+      });
       projectSummaries.push({
         project,
         artifact: 'missing',
         screenshots: 0,
         expectedScenarios: 0,
+        provenanceStatus: 'missing',
+        provenance: null,
+        provenanceReason: 'artifact is missing',
+      });
+      continue;
+    }
+    const evidenceSummary = readProjectEvidenceSummary(artifactDir);
+    const projectProvenance = validateProjectEvidenceProvenance({
+      project,
+      evidenceSummary,
+      aggregateProvenance: provenance,
+    });
+    if (
+      projectProvenance.status !== 'present' &&
+      projectProvenance.status !== 'not_checked'
+    ) {
+      if (projectProvenance.status === 'missing') {
+        missingProvenanceProjects.push(project);
+      } else if (projectProvenance.status === 'malformed') {
+        malformedProvenanceProjects.push(project);
+      } else if (projectProvenance.status === 'mismatched') {
+        mismatchedProvenanceProjects.push(project);
+      }
+      incompatibleProvenanceProjects.push(project);
+      provenanceMismatches.push({
+        project,
+        reason: projectProvenance.reason,
+        expected: provenance,
+        actual: projectProvenance.actual,
+      });
+      projectSummaries.push({
+        project,
+        artifact: 'present',
+        screenshots: 0,
+        expectedScenarios: 0,
+        expectedCoverageStatus: 'absent',
+        provenanceStatus: projectProvenance.status,
+        provenance: projectProvenance.actual,
+        provenanceReason: projectProvenance.reason,
       });
       continue;
     }
@@ -216,6 +355,9 @@ export function stageAggregatedVisualEvidence({
       screenshots: screenshotFiles.length,
       expectedScenarios: projectScenarios,
       expectedCoverageStatus: coverage.status,
+      provenanceStatus: projectProvenance.status,
+      provenance: projectProvenance.actual,
+      provenanceReason: null,
     });
   }
 
@@ -235,6 +377,11 @@ export function stageAggregatedVisualEvidence({
     expectedScenarioCount: mergedScenarios.length,
     missingProjects,
     malformedCoverageProjects,
+    missingProvenanceProjects,
+    mismatchedProvenanceProjects,
+    malformedProvenanceProjects,
+    incompatibleProvenanceProjects,
+    provenanceMismatches,
   };
   writeFileSync(
     join(resolvedOutput, 'visual-evidence-summary.json'),

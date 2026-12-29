@@ -44,19 +44,61 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: ci-report-pages-main
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: 'Verify latest trusted main source run'
+        id: publication_guard
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          latest_run_id="$(gh api "repos/${REPOSITORY}/actions/workflows/ci-all.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          if [[ -z "$latest_run_id" ]]; then
+            echo "No successful trusted main CI run was found." >&2
+            exit 1
+          fi
+          if [[ "$latest_run_id" != "$SOURCE_RUN_ID" ]]; then
+            echo "skip_publication=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Source run ${SOURCE_RUN_ID} is not the latest successful trusted main run (${latest_run_id}); skipping Pages publication."
+            exit 0
+          fi
+          echo "skip_publication=false" >> "$GITHUB_OUTPUT"
+
       - name: Download assembled site artifact
+        if: steps.publication_guard.outputs.skip_publication != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.report.outputs.site_artifact_name }}
           path: _site
+
+      - name: Configure GitHub Pages
+        if: steps.publication_guard.outputs.skip_publication != 'true'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Upload Pages artifact
+        if: steps.publication_guard.outputs.skip_publication != 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        if: steps.publication_guard.outputs.skip_publication != 'true'
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
