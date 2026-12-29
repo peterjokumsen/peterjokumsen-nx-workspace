@@ -27,6 +27,11 @@ describe('FamilyQuestSettingsComponent', () => {
     expect(element.textContent).toContain('RPG');
     expect(element.textContent).toContain('Cartoon');
     expect(element.textContent).toContain('Pixel');
+    const previewArt = element.querySelector(
+      '.preview-art',
+    ) as HTMLImageElement;
+    expect(previewArt.getAttribute('src')).toBe('/art/hero-hearth.svg');
+    expect(previewArt.getAttribute('alt')).toBe('Live artwork style preview');
 
     const themeRadio = element.querySelector(
       'input[name="theme"][value="dark"]',

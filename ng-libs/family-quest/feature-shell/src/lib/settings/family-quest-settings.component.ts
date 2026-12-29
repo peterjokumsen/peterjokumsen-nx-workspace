@@ -19,14 +19,14 @@ interface ArtStyleOption {
   imports: [MatButtonModule, MatCardModule],
   template: `
     <section class="settings" aria-labelledby="settings-heading">
-      <p class="eyebrow">Make it yours</p>
+      <p class="fq-eyebrow">Make it yours</p>
       <h1 id="settings-heading">Settings</h1>
-      <p class="hint">
+      <p class="fq-hint">
         Display preferences are stored only on this device. No private family
         data is cached or sent to a service.
       </p>
 
-      <mat-card appearance="outlined">
+      <mat-card appearance="outlined" class="fq-card">
         <mat-card-content>
           <fieldset>
             <legend>Theme</legend>
@@ -79,11 +79,21 @@ interface ArtStyleOption {
             [attr.data-preview-theme]="preferences.resolvedTheme()"
             [attr.data-preview-style]="preferences.artStyle()"
           >
-            <h2>Preview</h2>
-            <p>
-              Theme: {{ preferences.resolvedTheme() }} · Artwork style:
-              {{ preferences.artStyle() }}
-            </p>
+            <img
+              class="preview-art"
+              src="/art/hero-hearth.svg"
+              alt="Live artwork style preview"
+              width="72"
+              height="54"
+              loading="lazy"
+            />
+            <div>
+              <h2>Preview</h2>
+              <p>
+                Theme: {{ preferences.resolvedTheme() }} · Artwork style:
+                {{ preferences.artStyle() }}
+              </p>
+            </div>
           </div>
         </mat-card-content>
       </mat-card>
@@ -93,15 +103,6 @@ interface ArtStyleOption {
     .settings {
       display: grid;
       gap: 1rem;
-    }
-
-    .eyebrow {
-      margin: 0;
-      color: var(--mat-sys-primary);
-      font-size: 0.875rem;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
     }
 
     h1,
@@ -116,14 +117,9 @@ interface ArtStyleOption {
       letter-spacing: var(--fq-title-spacing, normal);
     }
 
-    .hint,
     .field-hint,
     small {
       color: var(--mat-sys-on-surface-variant);
-    }
-
-    mat-card {
-      border-radius: var(--fq-radius, 12px);
     }
 
     fieldset {
@@ -144,8 +140,8 @@ interface ArtStyleOption {
 
     .radio-grid {
       display: grid;
-      gap: 0.5rem;
-      grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+      gap: 0.6rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
     }
 
     .option {
@@ -153,15 +149,24 @@ interface ArtStyleOption {
       align-items: start;
       gap: 0.5rem;
       min-height: 44px;
-      padding: 0.5rem;
-      border: 1px solid var(--mat-sys-outline-variant);
+      padding: 0.65rem 0.75rem;
+      border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
+        var(--mat-sys-outline-variant);
       border-radius: var(--fq-radius, 8px);
+      background: var(--fq-surface-card, var(--mat-sys-surface));
       cursor: pointer;
+    }
+
+    .option:has(input:checked) {
+      border-color: var(--mat-sys-primary);
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
     }
 
     .option input {
       width: 1.25rem;
       height: 1.25rem;
+      flex-shrink: 0;
       margin: 0.1rem 0 0;
     }
 
@@ -171,11 +176,22 @@ interface ArtStyleOption {
     }
 
     .preview {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.9rem;
       padding: 1rem;
       border: var(--fq-border-width, 1px) var(--fq-border-style, solid)
         var(--mat-sys-outline-variant);
       border-radius: var(--fq-radius, 12px);
       background: var(--mat-sys-surface-container-high);
+    }
+
+    .preview-art {
+      width: 4.5rem;
+      height: auto;
+      flex-shrink: 0;
+      border-radius: var(--fq-radius, 8px);
     }
 
     .preview p {
