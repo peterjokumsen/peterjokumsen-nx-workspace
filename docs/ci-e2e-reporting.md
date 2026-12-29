@@ -1,0 +1,51 @@
+# Generic Affected-Project E2E & CI Reporting
+
+Any Nx project in this workspace can opt in to CI E2E execution and visual
+evidence collection without modifying `.github/workflows/ci-all.yml`.
+
+## How a project opts in
+
+1. Add a `ci-e2e` target to the project's `project.json` (for example,
+   running Playwright against the built static app with `CI=true`).
+2. Emit evidence under `dist/e2e-evidence/<project>/`:
+   - `playwright-results.json` — Playwright JSON reporter output.
+   - `screenshots/<app>/<device>/<state>.png` — deterministic named `.png`
+     screenshots using synthetic data only (no private family data, IDs or
+     credentials). Keep the three path segments (`app/device/state`) because
+     `ci-reporting` `v0.4.0` manifests map screenshots and expected coverage by
+     that key.
+   - `traces/` — optional failure traces/diagnostics.
+   - `expected-coverage.json` — optional expected screen/state manifest using
+     the `ci-reporting` `v0.4.0` array or `{ "expected": [...] }` shape with
+     `platform`, `app`, `device`, `state` (and optional `theme`/`outcome`).
+
+## Central CI execution & artifact contract
+
+- `prepare_affected` discovers affected projects once and filters them by
+  `nx show projects --with-target ci-e2e`.
+- `e2e_affected` runs only affected opt-in projects in a bounded matrix
+  (`max-parallel: 3`, `fail-fast: false`).
+- `scripts/ci/e2e-evidence.mjs stage` validates safe paths (no symlinks or
+  traversal), inspects `playwright-results.json` and `expected-coverage.json`
+  honestly (`present`, `absent`, or `malformed`), and writes
+  `evidence-summary.json`.
+- Each project uploads `e2e-evidence-<project>` (7-day retention) even on
+  failure, without masking the original E2E failure.
+- `test_and_lint` (`Nx project checks 🧪`) aggregates `unit_checks` and
+  `e2e_affected` so the existing required gate remains authoritative.
+- Any project that adds a `ci-e2e` target opts in without editing the central
+  workflow; unrelated applications stay opted out. Contract tests exercise both
+  the existing `family-quest` project and a synthetic `synthetic-demo` fixture.
+
+## Local commands
+
+```bash
+# Run CI E2E for a single opted-in project
+pnpm exec nx run <project>:ci-e2e
+
+# Stage and validate its evidence locally
+node scripts/ci/e2e-evidence.mjs stage --project <project>
+
+# Run CI contract tests
+pnpm run test:ci-contracts
+```
