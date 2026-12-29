@@ -49,3 +49,15 @@ node scripts/ci/e2e-evidence.mjs stage --project <project>
 # Run CI contract tests
 pnpm run test:ci-contracts
 ```
+
+## CI reporting (`ci-reporting` `v0.4.0`)
+
+- `.github/workflows/ci-all.yml` emits `ci-report-config` via
+  `scripts/ci/report-config.mjs` (even on check failures) using only affected
+  and `ci-e2e` project metadata.
+- `.github/workflows/ci-report.yml` triggers on `workflow_run: [CI]` and calls
+  `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.0`
+  with read-only permissions (`contents: read`, `actions: read`, `checks: read`)
+  and 14-day artifact retention (`ci-report-report`, `ci-report-site`).
+- Cost remains R0: uses standard GitHub Actions artifacts with bounded 7–14 day
+  retention and no paid services or Nx Cloud.
