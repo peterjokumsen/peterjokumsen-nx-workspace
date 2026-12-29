@@ -64,6 +64,15 @@ export interface RequestStorage {
   save(requests: readonly FamilyQuestRequest[]): void;
 }
 
+export type FamilyQuestDataMode = 'synthetic' | 'http';
+
+export const FAMILY_QUEST_DATA_MODE = new InjectionToken<FamilyQuestDataMode>(
+  'FAMILY_QUEST_DATA_MODE',
+  {
+    factory: () => 'synthetic',
+  },
+);
+
 export const FAMILY_QUEST_REPOSITORY = new InjectionToken<QuestRepository>(
   'FAMILY_QUEST_REPOSITORY',
 );

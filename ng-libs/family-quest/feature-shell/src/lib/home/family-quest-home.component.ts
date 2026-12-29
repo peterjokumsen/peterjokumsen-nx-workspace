@@ -10,6 +10,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { RouterLink } from '@angular/router';
 import {
+  FAMILY_QUEST_DATA_MODE,
   FAMILY_QUEST_REPOSITORY,
   type GuildProfile,
   type QuestRepository,
@@ -28,10 +29,17 @@ import {
         Plan family quests, celebrate progress and keep every story together on
         a private, mobile-first board.
       </p>
-      <p class="synthetic-note">
-        Preview mode uses deterministic synthetic data. No private family
-        records are loaded, saved or cached.
-      </p>
+      @if (dataMode === 'synthetic') {
+        <p class="synthetic-note">
+          Preview mode uses deterministic synthetic data. No private family
+          records are loaded, saved or cached.
+        </p>
+      } @else {
+        <p class="synthetic-note live-mode-note">
+          Connected via same-origin API. Canonical reads and request-only
+          submissions are queued for manual processing.
+        </p>
+      }
 
       @if (loading()) {
         <p class="state" role="status">Loading your guild overview...</p>
@@ -169,6 +177,7 @@ export class FamilyQuestHomeComponent implements OnInit {
   private readonly repository = inject<QuestRepository>(
     FAMILY_QUEST_REPOSITORY,
   );
+  protected readonly dataMode = inject(FAMILY_QUEST_DATA_MODE);
 
   readonly quests = signal<readonly QuestSummary[]>([]);
   readonly profiles = signal<readonly GuildProfile[]>([]);

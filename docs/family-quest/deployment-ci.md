@@ -162,3 +162,21 @@ delivery, live preview deploy/cleanup against Azure, production credentials and
 domain smoke remain **deferred to #258/M06** and must not be claimed from this
 offline evidence. `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED` remains unset and no
 cloud resources were created.
+
+## Staging parity & build provenance (#334)
+
+- **Main provenance:** `origin/main` head `5376a9f` (`CI` run `52458457369`);
+  latest immutable `app-artifact-family-quest` CI artifact `18079293751` from
+  run `52368875157` (`3c2b531`, 524,462 bytes).
+- **Why live staging is not updated by CD:** `family-quest-production` has `0`
+  GitHub deployments, `FAMILY_QUEST_DEPLOYMENT_AUTHORIZED` is withheld, and
+  `preview.enabled` is `false` in `.github/deployment/apps.json`. Any external
+  staging URL is therefore outside CD automation and not updated on `main`
+  pushes.
+- **Repository mode parity:** `staging` (PR preview) and `production` (default
+  build used by `serve-static` E2E) compile with `environment.ts`
+  (`repositoryMode: 'synthetic'`) until #258 live API packaging is activated.
+  `staging-local` swaps `environment.staging-local.ts` (`repositoryMode: 'http'`)
+  and `HttpQuestRepository` fails closed without falling back to synthetic data.
+  `FamilyQuestHomeComponent` injects `FAMILY_QUEST_DATA_MODE` so HTTP mode never
+  displays the synthetic preview banner.

@@ -84,6 +84,13 @@ export function prepareFamilyQuestSwaArtifact({
     target,
     ...summary,
     outputDir,
+    provenance: {
+      target,
+      gitSha: process.env.GITHUB_SHA ?? null,
+      runId: process.env.GITHUB_RUN_ID ?? null,
+      apiIncluded: summary.apiIncluded,
+      staticFiles: summary.staticFiles,
+    },
   };
 }
 
