@@ -1,0 +1,32 @@
+name: CI Report
+# Generates workspace CI and visual comparison reports via ci-reporting v0.4.0.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+concurrency:
+  group: ci-report-${{ github.event.workflow_run.id || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+jobs:
+  report:
+    if: |
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.0
+    with:
+      report_config_artifact_name: ci-report-config
+      ci_report_version: v0.4.0
+      artifact_retention_days: '14'
+      trusted_branch: main

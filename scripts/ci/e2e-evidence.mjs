@@ -1,14 +1,12 @@
 #!/usr/bin/env node
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseFlags, runCliMain } from './cli-args.mjs';
+import {
+  normalizeExpectedScenarios,
+  readOptionalJsonEvidence,
+  walkRegularFiles,
+} from './evidence-files.mjs';
 
 const PROJECT_PATTERN = /^[A-Za-z0-9_./@-]+$/;
 
@@ -29,45 +27,17 @@ export function assertValidProject(project) {
   );
 }
 
-function walkRegularFiles(rootDir, relativePrefix = '') {
-  if (!existsSync(rootDir)) {
-    return [];
-  }
-  const files = [];
-  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
-    const fullPath = join(rootDir, entry.name);
-    const relPath = relativePrefix
-      ? `${relativePrefix}/${entry.name}`
-      : entry.name;
-    const stat = lstatSync(fullPath);
-    if (stat.isSymbolicLink()) {
-      throw new Error(`Unsafe symlink in E2E evidence: ${relPath}`);
-    }
-    if (stat.isDirectory()) {
-      files.push(...walkRegularFiles(fullPath, relPath));
-    } else if (stat.isFile()) {
-      files.push({ relPath, fullPath, size: stat.size });
-    } else {
-      throw new Error(`Non-regular file in E2E evidence: ${relPath}`);
-    }
-  }
-  return files;
-}
-
 export function inspectPlaywrightJson(filePath) {
-  if (!existsSync(filePath)) {
-    return { status: 'absent', passed: 0, failed: 0, skipped: 0 };
+  const evidence = readOptionalJsonEvidence(filePath, 'Playwright JSON');
+  if (evidence.status !== 'present') {
+    return {
+      status: evidence.status,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+    };
   }
-  const stat = lstatSync(filePath);
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error(`Unsafe Playwright JSON path: ${filePath}`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-  } catch {
-    return { status: 'malformed', passed: 0, failed: 0, skipped: 0 };
-  }
+  const parsed = evidence.value;
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.suites)) {
     return { status: 'malformed', passed: 0, failed: 0, skipped: 0 };
   }
@@ -80,43 +50,15 @@ export function inspectPlaywrightJson(filePath) {
   };
 }
 
-function isExpectedScenario(value) {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    typeof value.platform === 'string' &&
-    value.platform.trim().length > 0 &&
-    typeof value.app === 'string' &&
-    value.app.trim().length > 0 &&
-    typeof value.device === 'string' &&
-    value.device.trim().length > 0 &&
-    typeof value.state === 'string' &&
-    value.state.trim().length > 0
-  );
-}
-
 export function inspectExpectedCoverage(filePath) {
-  if (!existsSync(filePath)) {
-    return { status: 'absent', scenarios: 0 };
+  const evidence = readOptionalJsonEvidence(filePath, 'expected coverage');
+  if (evidence.status !== 'present') {
+    return { status: evidence.status, scenarios: 0 };
   }
-  const stat = lstatSync(filePath);
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new Error(`Unsafe expected coverage path: ${filePath}`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-  } catch {
-    return { status: 'malformed', scenarios: 0 };
-  }
-  const scenarios = Array.isArray(parsed) ? parsed : parsed?.expected;
-  if (
-    !Array.isArray(scenarios) ||
-    !scenarios.every((scenario) => isExpectedScenario(scenario))
-  ) {
-    return { status: 'malformed', scenarios: 0 };
-  }
-  return { status: 'present', scenarios: scenarios.length };
+  const scenarios = normalizeExpectedScenarios(evidence.value);
+  return scenarios === null
+    ? { status: 'malformed', scenarios: 0 }
+    : { status: 'present', scenarios: scenarios.length };
 }
 
 export function stageProjectE2eEvidence({

@@ -49,3 +49,36 @@ node scripts/ci/e2e-evidence.mjs stage --project <project>
 # Run CI contract tests
 pnpm run test:ci-contracts
 ```
+
+## CI reporting (`ci-reporting` `v0.4.0`)
+
+- `.github/workflows/ci-all.yml` emits `ci-report-config` via
+  `scripts/ci/report-config.mjs` (even on check failures) using affected
+  project metadata. Gate required-job IDs match the actual CI job display names
+  (`Repository checks 🔎` and `Nx project checks 🧪`), and LCOV coverage adapters
+  are discovered for affected projects with a Jest config (`coverage/<root>/lcov.info`).
+- For affected `ci-e2e` projects, `scripts/ci/visual-evidence.mjs` merges each
+  project's `screenshots/<app>/<device>/<state>.png` and
+  `expected-coverage.json` into the `e2e-visual-evidence` artifact (7-day
+  retention). `visual` reporting therefore works for any affected opt-in
+  project, not only Family Quest. Missing artifacts or malformed coverage are
+  recorded honestly in `visual-evidence-summary.json` rather than fabricated.
+- `.github/workflows/ci-report.yml` triggers on `workflow_run: [CI]` and calls
+  `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.0`
+  with read-only permissions (`contents: read`, `actions: read`, `checks: read`)
+  and 14-day artifact retention (`ci-report-report`, `ci-report-site`). The
+  report workflow does not check out consumer code, run CI again or deploy.
+- SonarCloud automatic analysis is configured on the repository as a GitHub
+  check rather than a workflow job; `ci-reporting` `v0.4.0` requires a workflow
+  job for `sonar` evidence, so it is not misattributed here and remains an
+  independent required-review signal.
+- Cost remains R0: uses standard GitHub Actions artifacts with bounded 7–14 day
+  retention and no paid services or Nx Cloud.
+
+### Enabling visual comparisons
+
+Visual baselines are selected from successful `main` runs of
+`ci-all.yml` that contain `e2e-visual-evidence` (artifact name) within the last
+30 runs. A new opt-in project needs no central workflow edit; once its `ci-e2e`
+evidence follows the screenshot/coverage layout above, it participates in both
+per-project Playwright test reporting and aggregated visual comparison.

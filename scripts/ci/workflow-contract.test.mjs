@@ -268,3 +268,32 @@ test('cross-run downloads have explicit read permissions and runtime-compatible 
     /codecov\/codecov-action@[a-f0-9]{40} # v7/,
   );
 });
+
+test('CI report workflow pins ci-reporting v0.4.0 with read-only permissions', () => {
+  const reportWorkflow = readFileSync(
+    join(workspaceRoot, '.github/workflows/ci-report.yml'),
+    'utf8',
+  );
+  assert.match(reportWorkflow, /workflows: \[CI\]/);
+  assert.match(
+    reportWorkflow,
+    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.4\.0/,
+  );
+  assert.match(reportWorkflow, /ci_report_version: v0\.4\.0/);
+  assert.match(reportWorkflow, /report_config_artifact_name: ci-report-config/);
+  assert.match(reportWorkflow, /contents: read/);
+  assert.match(reportWorkflow, /actions: read/);
+  assert.match(reportWorkflow, /checks: read/);
+  assert.doesNotMatch(reportWorkflow, /pages:\s*write|id-token:\s*write/);
+});
+
+test('report config publishing is project-agnostic and aggregates visual evidence safely', () => {
+  const publish = jobBlock(ci, 'publish_report_config');
+  assert.match(publish, /--workspace-root "\$GITHUB_WORKSPACE"/);
+  assert.match(publish, /scripts\/ci\/report-config\.mjs/);
+  assert.match(publish, /patterns?: e2e-evidence-\*/);
+  assert.match(publish, /scripts\/ci\/visual-evidence\.mjs stage/);
+  assert.match(publish, /name: e2e-visual-evidence/);
+  assert.match(publish, /if-no-files-found: error/);
+  assert.doesNotMatch(publish, /family-quest|bb-score|bullet-journal/);
+});
