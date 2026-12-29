@@ -186,3 +186,63 @@ test('provider and authorization API failures are not misclassified as missing c
     /GitHub Environments API request failed: network down/,
   );
 });
+
+test('preflight rejects malformed environment payloads instead of assuming absence or safety', async () => {
+  const requirements = getEnvironmentRequirements(config);
+  const malformed = {
+    ...conditionEnv(requirements)[0],
+    protection_rules: 'not-an-array',
+  };
+  const environmentList = conditionEnv(requirements).map((environment) =>
+    environment.name === malformed.name ? malformed : environment,
+  );
+  const { fetchImpl } = mockFetch(environmentList);
+  await assert.rejects(
+    validateGitHubEnvironments({ config, fetchImpl }),
+    /malformed protection rules/,
+  );
+
+  const missingList = await fetchImpl(
+    'https://api.github.com/repos/peterjokumsen/peterjokumsen-nx-workspace/environments',
+  );
+  assert.equal(missingList.ok, true);
+  await assert.rejects(
+    validateGitHubEnvironments({
+      config,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      }),
+    }),
+    /missing the environments list/,
+  );
+});
+
+test('preflight sends authentication when a token is supplied and fails closed without one on 401', async () => {
+  const requirements = getEnvironmentRequirements(config);
+  let authorization = null;
+  const fetchImpl = async (url, options) => {
+    authorization = options.headers.Authorization ?? authorization;
+    return mockFetch(conditionEnv(requirements)).fetchImpl(url, options);
+  };
+  const result = await validateGitHubEnvironments({
+    config,
+    fetchImpl,
+    token: 'test-token',
+  });
+  assert.equal(result.validated, true);
+  assert.equal(authorization, 'Bearer test-token');
+
+  await assert.rejects(
+    validateGitHubEnvironments({
+      config,
+      fetchImpl: async () => ({
+        ok: false,
+        status: 401,
+        json: async () => ({}),
+      }),
+    }),
+    /HTTP 401; refusing deployment/,
+  );
+});

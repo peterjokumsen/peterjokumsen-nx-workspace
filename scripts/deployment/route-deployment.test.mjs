@@ -18,6 +18,7 @@ import {
   preflightEnvironmentRegistry,
 } from './route-deployment.mjs';
 import {
+  baseSha,
   headSha,
   prManifest,
   pushContext,
@@ -460,6 +461,34 @@ test('stale, failed, replayed and untrusted CI contexts fail closed', () => {
         openPrState({ head: { sha: 'a'.repeat(40) } }),
       ],
       [
+        'untrusted PR base ref in manifest',
+        prManifest({
+          runId: 77,
+          pr: {
+            number: 42,
+            baseRef: 'release',
+            headRef: 'feature-branch',
+            baseSha,
+            headSha,
+          },
+        }),
+        prContext(),
+        [],
+        openPrState(),
+      ],
+      [
+        'mismatched PR head branch',
+        prManifest({ runId: 77 }),
+        prContext({
+          workflow_run: {
+            ...prContext().workflow_run,
+            head_branch: 'other-branch',
+          },
+        }),
+        [],
+        openPrState(),
+      ],
+      [
         'closed PR',
         prManifest({ runId: 77 }),
         prContext(),
@@ -779,6 +808,36 @@ test('preview and cleanup bindings share the same per-app per-PR concurrency key
     }).bindingsByOperation.cleanup.blog;
     assert.notEqual(otherCleanup.concurrencyKey, cleanup.concurrencyKey);
     assert.equal(otherCleanup.concurrencyKey, 'pr-43');
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('route github outputs preserve PR head and exact artifact SHA provenance', () => {
+  const dir = makeTempDir('route-');
+  try {
+    const githubOutput = join(dir, 'github-output.txt');
+    const manifest = prManifest({ runId: 77 });
+    writeScenario(dir, manifest, prContext(), openPrState());
+    const result = runCli([
+      'route',
+      '--manifest',
+      join(dir, 'manifest.json'),
+      '--context-file',
+      join(dir, 'context.json'),
+      '--pr-state-file',
+      join(dir, 'pr.json'),
+      '--workspace-root',
+      workspaceRoot,
+      '--github-output',
+      githubOutput,
+    ]);
+    assert.equal(result.status, 0, result.stderr);
+    const output = parseGithubOutput(readFileSync(githubOutput, 'utf8'));
+    assert.equal(output.head_sha, manifest.source.headSha);
+    assert.equal(output.artifact_sha, manifest.source.sha);
+    assert.equal(output.sha, manifest.source.sha);
+    assert.notEqual(output.head_sha, output.artifact_sha);
   } finally {
     cleanupTempDir(dir);
   }

@@ -171,6 +171,20 @@ function validatePullRequestOrigin(run, manifest, prStateFile) {
         'Originating CI run head SHA does not match the pull request head SHA.',
     };
   }
+  if (manifest.source.pr.baseRef !== 'main') {
+    return {
+      error: 'Originating CI pull request does not target main.',
+    };
+  }
+  if (
+    typeof run.head_branch === 'string' &&
+    run.head_branch.length > 0 &&
+    run.head_branch !== manifest.source.pr.headRef
+  ) {
+    return {
+      error: 'Originating CI pull request head ref does not match manifest.',
+    };
+  }
   return { pr: prResult.pr };
 }
 

@@ -18,6 +18,7 @@ export function coreOutputValues(result) {
     event: result.event ?? '',
     sha: result.sha ?? '',
     head_sha: result.headSha ?? '',
+    artifact_sha: result.artifactSha ?? result.sha ?? '',
     base_sha: result.baseSha ?? '',
     run_id: result.runId ?? '',
     run_attempt: result.runAttempt ?? '',
