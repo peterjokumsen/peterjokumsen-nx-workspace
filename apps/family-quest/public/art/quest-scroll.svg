@@ -1,0 +1,8 @@
+<!-- Original synthetic artwork created for this repository; no third-party assets. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <rect width="120" height="120" rx="16" fill="#1e2d4f" />
+  <rect x="28" y="22" width="64" height="76" rx="8" fill="#fdf6e3" stroke="#d4a34a" stroke-width="3" />
+  <path d="M40 42h40M40 56h32M40 70h24" stroke="#4f378b" stroke-width="4" stroke-linecap="round" />
+  <circle cx="82" cy="80" r="14" fill="#f6c453" stroke="#4f378b" stroke-width="2.5" />
+  <path d="M77 80l3.5 3.5L88 76" stroke="#2c1e4a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

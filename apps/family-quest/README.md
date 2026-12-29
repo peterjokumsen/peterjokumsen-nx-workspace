@@ -103,6 +103,16 @@ unit tests today because the deterministic synthetic preview fixture does not
 yet expose them. Add synthetic fixtures before capturing them here rather than
 inventing UI or private data.
 
+## Artwork provenance (#339)
+
+Bundled artwork under `public/art/` (`hero-hearth.svg`, `quest-scroll.svg`,
+`guild-banner.svg`) is original synthetic placeholder artwork created for this
+repository. No third-party images, hotlinks, tracking or paid image services
+are used, and live private assets remain behind the authenticated asset
+registry/resolver work tracked by #253/#256. Decorative artwork uses descriptive
+alt text or `aria-hidden`, while missing private assets fall back to bundled
+synthetic placeholders.
+
 ## Structure
 
 - `apps/family-quest` — standalone Angular application shell, lazy routes,
