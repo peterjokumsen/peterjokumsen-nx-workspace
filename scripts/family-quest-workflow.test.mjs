@@ -26,7 +26,7 @@ test('Family Quest production deployment is isolated behind main and protected e
     join(workspaceRoot, '.github/actions/deploy-app-artifact/action.yml'),
     'utf8',
   );
-  const productionCaller = jobBlock(deploy, 'production_deployment');
+  const productionCaller = jobBlock(deploy, 'deploy_family_quest');
   const productionJob = jobBlock(deployProject, 'production');
   const previewJob = jobBlock(deployProject, 'staging_or_pr');
   const close = jobBlock(cleanup, 'close');
@@ -51,9 +51,12 @@ test('Family Quest production deployment is isolated behind main and protected e
   // explicit authorization and isolated credentials.
   assert.match(
     productionJob,
-    /environment: \$\{\{ inputs\.environment_name \}\}/,
+    /environment: \$\{\{ fromJSON\(inputs\.binding\)\.production\.environmentName \}\}/,
   );
-  assert.match(productionJob, /inputs\.authorized == true/);
+  assert.match(
+    productionJob,
+    /fromJSON\(inputs\.binding\)\.production\.authorized == true/,
+  );
   assert.match(productionJob, /secrets\.family-quest-azure-client-id/);
   assert.match(productionJob, /secrets\.family-quest-azure-tenant-id/);
   assert.match(productionJob, /secrets\.family-quest-azure-subscription-id/);
@@ -61,13 +64,13 @@ test('Family Quest production deployment is isolated behind main and protected e
   assert.match(productionJob, /deploy-app-artifact/);
   assert.match(
     productionCaller,
-    /authorized: \$\{\{ contains\(fromJSON\(needs\.prepare_deployment\.outputs\.authorized_routes\), format\('\{0\}:production', matrix\.app\)\) \}\}/,
+    /binding: \$\{\{ needs\.prepare_deployment\.outputs\.project_family_quest \}\}/,
   );
   assert.match(
     productionCaller,
-    /family-quest-azure-client-id: \$\{\{ matrix\.credentials == 'isolated' && secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \|\| '' \}\}/,
+    /family-quest-azure-client-id: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
   );
-  assert.doesNotMatch(productionCaller, /matrix_isolated_display/);
+  assert.doesNotMatch(productionCaller, /secrets\.AZURE_CLIENT_ID/);
   assert.equal(familyQuest.preview.enabled, false);
   assert.equal(familyQuest.cleanup.enabled, false);
   assert.equal(
@@ -85,10 +88,8 @@ test('Family Quest production deployment is isolated behind main and protected e
     deployAction,
     /\|\| az staticwebapp show --name "\$swa_name"/,
   );
-  assert.match(
-    previewJob,
-    /refusing to report a production link|Comment preview URL/,
-  );
+  assert.match(previewJob, /Comment preview URL/);
+  assert.match(previewJob, /Deploy \$\{\{ inputs\.app \}\} 🚀/);
   assert.doesNotMatch(deploy, /workflow_dispatch/);
   assert.doesNotMatch(deploy, /FAMILY_QUEST_DEPLOYMENT_AUTHORIZED == 'false'/);
 });

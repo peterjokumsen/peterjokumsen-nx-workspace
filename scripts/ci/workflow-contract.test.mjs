@@ -181,98 +181,190 @@ test('CD trigger uses the exact stable CI workflow name, not a trigger pattern',
   assert.doesNotMatch(cleanup, /workflow_run:/);
 });
 
-test('CD run names identify the originating CI run', () => {
+test('CD run names identify the originating CI run and cleanup event', () => {
   assert.match(deploy, /^name: CD$/m);
+  assert.match(deploy, /^run-name: >-/m);
+  assert.match(deploy, /github\.event\.workflow_run\.display_title/);
   assert.match(
     deploy,
-    /^run-name: >-\n  Deploy: \$\{\{ github\.event\.workflow_run\.display_title \}\}\n  \(CI #\$\{\{ github\.event\.workflow_run\.run_number \}\}\)$/m,
+    /format\('\(CI #\{0\}\)', github\.event\.workflow_run\.run_number\)/,
   );
+  assert.match(deploy, /Cleanup: PR #/);
 });
 
-test('CD exposes stable project-grouped jobs matching the registry without placeholders', () => {
-  const groups = [
-    ['staging_or_pr_deployment', 'Staging / PR deployment', 'preview'],
-    ['pr_cleanup', 'PR cleanup', 'cleanup'],
-    ['production_deployment', 'Production deployment', 'production'],
+test('CD calls one reusable project group per registry application without matrices', () => {
+  const projects = [
+    ['deploy_blog', 'blog', 'Blog', 'shared', 'project_blog'],
+    [
+      'deploy_bb_score',
+      'bb-score',
+      'Baseball Score',
+      'shared',
+      'project_bb_score',
+    ],
+    [
+      'deploy_bullet_journal',
+      'bullet-journal',
+      'Bullet Journal',
+      'shared',
+      'project_bullet_journal',
+    ],
+    [
+      'deploy_family_quest',
+      'family-quest',
+      'Family Quest',
+      'isolated',
+      'project_family_quest',
+    ],
   ];
-  for (const [jobId, stageName, operation] of groups) {
+  assert.doesNotMatch(deploy, /^    strategy:/m);
+  assert.doesNotMatch(deploy, /matrix\./);
+  for (const [jobId, app, label, profile, output] of projects) {
     const caller = jobBlock(deploy, jobId);
+    assert.match(caller, new RegExp(`^    name: '${label}'$`, 'm'));
+    assert.match(caller, /uses: \.\/\.github\/workflows\/_deploy-project\.yml/);
+    assert.match(caller, new RegExp(`app: ${app}\n`));
+    assert.match(caller, new RegExp(`label: ${label}\n`));
+    assert.match(caller, new RegExp(`credential_profile: ${profile}\n`));
+    assert.ok(
+      caller.includes(
+        `binding: \${{ needs.prepare_deployment.outputs.${output} }}`,
+      ),
+    );
     assert.match(
       caller,
+      /needs\.prepare_deployment\.outputs\.validated == 'true'/,
+    );
+    assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps):/m);
+    assert.doesNotMatch(caller, /^\s+secrets: inherit$/m);
+  }
+  const familyQuestCaller = jobBlock(deploy, 'deploy_family_quest');
+  assert.match(
+    familyQuestCaller,
+    /family-quest-azure-client-id: \$\{\{ secrets\.FAMILY_QUEST_AZURE_CLIENT_ID \}\}/,
+  );
+  assert.doesNotMatch(familyQuestCaller, /secrets\.AZURE_CLIENT_ID/);
+  for (const jobId of [
+    'deploy_blog',
+    'deploy_bb_score',
+    'deploy_bullet_journal',
+  ]) {
+    assert.doesNotMatch(jobBlock(deploy, jobId), /FAMILY_QUEST_AZURE/);
+  }
+});
+
+test('reusable project workflow exposes three conditional stage jobs with trusted checkout first', () => {
+  assert.match(deployProject, /on:\n  workflow_call:/);
+  assert.doesNotMatch(deployProject, /^\s+secrets: inherit$/m);
+  assert.doesNotMatch(deployProject, /matrix:/);
+  const stages = [
+    ['staging_or_pr', 'Staging / PR deployment', 'preview'],
+    ['cleanup', 'PR cleanup', 'cleanup'],
+    ['production', 'Production deployment', 'production'],
+  ];
+  for (const [jobId, stageName, operation] of stages) {
+    const block = jobBlock(deployProject, jobId);
+    assert.match(
+      block,
       new RegExp(
-        `^    name: '\\$\\{\\{ matrix\\.label \\}\\} · ${stageName}'$`,
+        `^    name: '\\$\\{\\{ inputs\\.label \\}\\} · ${stageName}'$`,
         'm',
       ),
     );
-    assert.match(caller, /uses: \.\/\.github\/workflows\/_deploy-project\.yml/);
-    assert.match(caller, new RegExp(`operation: ${operation}\\n`));
-    assert.match(
-      caller,
-      new RegExp(
-        `authorized: \\$\\{\\{ contains\\(fromJSON\\(needs\\.prepare_deployment\\.outputs\\.authorized_routes\\), format\\('\\{0\\}:${operation}', matrix\\.app\\)\\) \\}\\}`,
-      ),
-    );
-    assert.doesNotMatch(
-      caller,
-      /fromJSON\(needs\.prepare_deployment\.outputs\.matrix_/,
-    );
-    assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps):/m);
-    assert.doesNotMatch(caller, /secrets: inherit/);
-    for (const app of registry.applications) {
-      assert.match(caller, new RegExp(`- app: ${app.name}`));
-    }
-    for (const label of [
-      'Blog',
-      'Baseball Score',
-      'Bullet Journal',
-      'Family Quest',
-    ]) {
-      assert.match(caller, new RegExp(`label: ${label}`));
-    }
-  }
-  assert.doesNotMatch(deploy, /No affected isolated applications/);
-});
-
-test('credential-bearing reusable jobs declare allowlisted environments and skip before approval', () => {
-  assert.match(deployProject, /on:\n  workflow_call:/);
-  assert.match(
-    deployProject,
-    /authorized:\n        type: boolean\n        required: true/,
-  );
-  assert.doesNotMatch(deployProject, /secrets: inherit/);
-  const prepare = jobBlock(deploy, 'prepare_deployment');
-  assert.match(prepare, /route-deployment\.mjs preflight/);
-  assert.match(prepare, /route-deployment\.mjs route/);
-  assert.match(
-    prepare,
-    /authorized_routes: \$\{\{ steps\.route\.outputs\.authorized_routes \}\}/,
-  );
-
-  for (const jobId of ['staging_or_pr', 'cleanup', 'production']) {
-    const block = jobBlock(deployProject, jobId);
-    assert.match(block, /inputs\.authorized == true/);
-    assert.match(block, /environment: \$\{\{ inputs\.environment_name \}\}/);
     assert.match(
       block,
-      /concurrency:\n      group: cd-\$\{\{ inputs\.app \}\}-\$\{\{ inputs\.concurrency_key \}\}\n      cancel-in-progress: false/,
+      new RegExp(
+        `fromJSON\\(inputs\\.binding\\)\\.${operation}\\.authorized == true`,
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `environment: \\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.environmentName \\}\\}`,
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `group: cd-\\$\\{\\{ inputs\\.app \\}\\}-\\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.concurrencyKey \\}\\}\n      cancel-in-progress: false`,
+      ),
     );
     assert.match(block, /id-token: write/);
     assert.match(
       block,
-      /inputs\.credential_profile == 'isolated' && secrets\.family-quest-azure-client-id \|\| secrets\.azure-client-id/,
+      /inputs\.credential_profile == 'isolated' && secrets\.family-quest-azure-client-id \|\| inputs\.credential_profile == 'shared' && secrets\.azure-client-id \|\| ''/,
     );
+    const checkoutIndex = block.indexOf(
+      "name: 'Checkout trusted workspace 📥'",
+    );
+    const firstLocalAction = block.indexOf('uses: ./.github/actions/');
+    assert.ok(
+      checkoutIndex !== -1,
+      `${jobId} must check out trusted workspace`,
+    );
+    assert.ok(
+      checkoutIndex < firstLocalAction,
+      `${jobId} must check out before invoking local composite actions`,
+    );
+    assert.match(
+      block,
+      /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
+    );
+    assert.match(block, /Revalidate .*before credentials/);
   }
   assert.match(
     jobBlock(deployProject, 'staging_or_pr'),
-    /github\.event\.workflow_run\.head_sha/,
+    /Revalidate route before deployment/,
   );
   assert.match(
     jobBlock(deployProject, 'production'),
     /github\.event\.workflow_run\.head_branch == 'main'/,
   );
   assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.headSha == github\.event\.workflow_run\.head_sha/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /sha: \$\{\{ fromJSON\(inputs\.binding\)\.preview\.artifactSha \}\}/,
+  );
+  assert.match(
     jobBlock(deployProject, 'cleanup'),
-    /github\.event\.pull_request\.base\.ref == 'main'/,
+    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
+  );
+});
+
+test('prepare job validates actual environments and exposes per-project bindings', () => {
+  const prepare = jobBlock(deploy, 'prepare_deployment');
+  assert.match(prepare, /route-deployment\.mjs preflight/);
+  assert.match(prepare, /route-deployment\.mjs route/);
+  assert.match(
+    prepare,
+    /project_blog: \$\{\{ steps\.route\.outputs\.project_blog \}\}/,
+  );
+  assert.match(
+    prepare,
+    /project_bb_score: \$\{\{ steps\.route\.outputs\.project_bb_score \}\}/,
+  );
+  assert.match(
+    prepare,
+    /project_bullet_journal: \$\{\{ steps\.route\.outputs\.project_bullet_journal \}\}/,
+  );
+  assert.match(
+    prepare,
+    /project_family_quest: \$\{\{ steps\.route\.outputs\.project_family_quest \}\}/,
+  );
+  assert.match(
+    prepare,
+    /authorized_routes: \$\{\{ steps\.route\.outputs\.authorized_routes \}\}/,
+  );
+  assert.match(
+    prepare,
+    /repository: peterjokumsen\/peterjokumsen-nx-workspace/,
   );
 });
 

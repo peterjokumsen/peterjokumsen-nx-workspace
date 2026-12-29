@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseModeArgs, readJsonFile, runCliMain } from '../ci/cli-args.mjs';
+import { isRecord } from '../ci/validation.mjs';
 import { getEnvironmentName, loadDeploymentConfig } from './config.mjs';
 import {
   createCleanupRoutes,
@@ -7,21 +8,42 @@ import {
   routeKey,
 } from './route-deployment.mjs';
 
+const BINDING_FIELDS = [
+  'authorized',
+  'operation',
+  'environmentName',
+  'deployEnvironment',
+  'runId',
+  'runAttempt',
+  'headSha',
+  'artifactSha',
+  'prNumber',
+  'infrastructureChanged',
+  'concurrencyKey',
+  'credentialProfile',
+  'approvalMode',
+];
+
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
   }
 }
 
-export function revalidateProjectRoute({
-  config,
-  mode,
-  context,
-  manifest,
-  options,
-}) {
-  const app = options.app;
-  const operation = options.operation;
+function parseBinding(rawBinding) {
+  if (isRecord(rawBinding)) {
+    return rawBinding;
+  }
+  assert(
+    typeof rawBinding === 'string' && rawBinding.length > 0,
+    'A trusted project operation binding is required.',
+  );
+  const parsed = JSON.parse(rawBinding);
+  assert(isRecord(parsed), 'Project operation binding must be an object.');
+  return parsed;
+}
+
+function validateSuppliedBinding({ binding, app, operation, registry }) {
   assert(
     typeof app === 'string' && app.length > 0,
     'A registered application name is required.',
@@ -30,61 +52,106 @@ export function revalidateProjectRoute({
     typeof operation === 'string' && operation.length > 0,
     'An operation is required.',
   );
-  const registry = config.applications.find((entry) => entry.name === app);
-  assert(registry, `Application '${app}' is not registered.`);
+  assert(
+    binding.authorized === true,
+    `Route '${routeKey(app, operation)}' is not authorized.`,
+  );
+  assert(
+    binding.operation === operation,
+    `Binding operation '${String(binding.operation)}' does not match '${operation}'.`,
+  );
   const expectedEnvironment = getEnvironmentName(registry, operation);
   assert(
-    options.environmentName === expectedEnvironment,
-    `Environment '${String(options.environmentName)}' is not the allowlisted '${expectedEnvironment}'.`,
+    binding.environmentName === expectedEnvironment,
+    `Environment '${String(binding.environmentName)}' is not the allowlisted '${expectedEnvironment}'.`,
   );
+  return expectedEnvironment;
+}
 
-  const result =
-    mode === 'cleanup'
-      ? createCleanupRoutes({ config, event: context })
-      : createDeploymentRoutes({
-          config,
-          manifest,
-          context,
-          currentMainSha: options.currentMainSha,
-          prStateFile: options.prStateFile,
-          authorization: options.authorization
-            ? JSON.parse(options.authorization)
-            : {},
-        });
+function recomputeRoute({
+  config,
+  mode,
+  context,
+  manifest,
+  livePrState,
+  options,
+}) {
+  if (mode === 'cleanup') {
+    assert(
+      livePrState !== null && livePrState !== undefined,
+      'Live pull request state is required for cleanup revalidation.',
+    );
+    return createCleanupRoutes({ config, event: context, livePrState });
+  }
+  return createDeploymentRoutes({
+    config,
+    manifest,
+    context,
+    currentMainSha: options.currentMainSha,
+    prStateFile: options.prStateFile,
+    authorization: options.authorization
+      ? JSON.parse(options.authorization)
+      : {},
+  });
+}
+
+function assertSameBinding({ app, operation, supplied, expected }) {
+  assert(
+    expected,
+    `Missing trusted binding for '${routeKey(app, operation)}'.`,
+  );
+  for (const field of BINDING_FIELDS) {
+    assert(
+      supplied[field] === expected[field],
+      `Route '${routeKey(app, operation)}' ${field} is stale or does not match trusted routing at execution time.`,
+    );
+  }
+}
+
+export function revalidateProjectRoute({
+  config,
+  mode,
+  context,
+  manifest,
+  livePrState = null,
+  options,
+}) {
+  const app = options.app;
+  const operation = options.operation;
+  const registry = config.applications.find((entry) => entry.name === app);
+  assert(registry, `Application '${app}' is not registered.`);
+  const supplied = parseBinding(options.binding);
+  const expectedEnvironment = validateSuppliedBinding({
+    binding: supplied,
+    app,
+    operation,
+    registry,
+  });
+  const result = recomputeRoute({
+    config,
+    mode,
+    context,
+    manifest,
+    livePrState,
+    options,
+  });
   assert(result.validated, `Route revalidation failed: ${result.reason}`);
   const key = routeKey(app, operation);
   assert(
     result.authorizedRoutes.includes(key),
     `Route '${key}' is no longer authorized at execution time: ${result.reason}`,
   );
-  const bindings = result.bindingsByOperation[operation] ?? {};
-  const binding = bindings[app];
-  assert(binding, `Missing trusted binding for '${key}'.`);
-  assert(
-    binding.deployEnvironment === options.deployEnvironment,
-    `Deploy environment for '${key}' does not match the validated target.`,
-  );
-  if (options.sha !== undefined) {
-    assert(
-      binding.sha === options.sha,
-      `Exact SHA for '${key}' is stale at execution time.`,
-    );
-  }
-  if (options.prNumber !== undefined) {
-    assert(
-      String(binding.prNumber ?? '') === String(options.prNumber),
-      `Pull request number for '${key}' is stale at execution time.`,
-    );
-  }
+  const expected = result.projectBindings?.[app]?.[operation];
+  assertSameBinding({ app, operation, supplied, expected });
   return {
     validated: true,
     app,
     operation,
     key,
     environmentName: expectedEnvironment,
-    deployEnvironment: binding.deployEnvironment,
-    concurrencyKey: binding.concurrencyKey,
-    credentialProfile: binding.credentialProfile,
+    deployEnvironment: expected.deployEnvironment,
+    concurrencyKey: expected.concurrencyKey,
+    credentialProfile: expected.credentialProfile,
   };
 }
 
@@ -97,6 +164,7 @@ function runCli(argv) {
     mode,
     context,
     manifest: options.manifest ? readJsonFile(options.manifest) : undefined,
+    livePrState: options.prStateFile ? readJsonFile(options.prStateFile) : null,
     options,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);

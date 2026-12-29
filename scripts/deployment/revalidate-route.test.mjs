@@ -6,6 +6,10 @@ import { cleanupTempDir, makeTempDir } from '../ci/test-helpers.mjs';
 import { loadDeploymentConfig } from './config.mjs';
 import { revalidateProjectRoute } from './revalidate-route.mjs';
 import {
+  createCleanupRoutes,
+  createDeploymentRoutes,
+} from './route-deployment.mjs';
+import {
   headSha,
   openPrState,
   prContext,
@@ -17,37 +21,52 @@ import {
 const config = loadDeploymentConfig();
 
 function closeEvent(overrides = {}) {
+  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
   return {
     action: 'closed',
-    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
+    repository: { full_name: repository },
     pull_request: {
       number: 42,
       state: 'closed',
       merged: true,
-      base: { ref: 'main' },
+      base: { ref: 'main', repo: { full_name: repository } },
+      head: { repo: { full_name: repository } },
     },
     ...overrides,
   };
 }
 
-function baseOptions(overrides = {}) {
+function closedLiveState(overrides = {}) {
+  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
   return {
-    app: 'blog',
-    operation: 'production',
-    environmentName: 'blog-production',
-    deployEnvironment: 'production',
-    sha: headSha,
+    number: 42,
+    state: 'closed',
+    base: { ref: 'main', repo: { full_name: repository } },
+    head: { repo: { full_name: repository } },
     ...overrides,
   };
 }
 
 test('revalidation accepts a still-authorized exact production route', () => {
+  const routes = createDeploymentRoutes({
+    config,
+    manifest: pushManifest(),
+    context: pushContext(),
+    currentMainSha: headSha,
+  });
+  const binding = routes.projectBindings.blog.production;
+  assert.equal(binding.authorized, true);
   const result = revalidateProjectRoute({
     config,
     mode: 'route',
     context: pushContext(),
     manifest: pushManifest(),
-    options: baseOptions({ currentMainSha: headSha }),
+    options: {
+      app: 'blog',
+      operation: 'production',
+      binding,
+      currentMainSha: headSha,
+    },
   });
   assert.equal(result.validated, true);
   assert.equal(result.key, 'blog:production');
@@ -55,130 +74,197 @@ test('revalidation accepts a still-authorized exact production route', () => {
   assert.equal(result.credentialProfile, 'shared');
 });
 
-test('revalidation rejects stale SHA, superseded main, wrong environment and gated routes', () => {
-  const assertFails = (input) =>
+test('revalidation rejects tampered bindings, stale SHA, superseded main and gated routes', () => {
+  const manifest = pushManifest({
+    affectedProjects: ['blog', 'family-quest'],
+    deployableProjects: ['blog', 'family-quest'],
+  });
+  const routes = createDeploymentRoutes({
+    config,
+    manifest,
+    context: pushContext(),
+    currentMainSha: headSha,
+  });
+  const production = routes.projectBindings.blog.production;
+  const baseOptions = {
+    app: 'blog',
+    operation: 'production',
+    binding: production,
+    currentMainSha: headSha,
+  };
+  const assertFails = (
+    options,
+    pattern = /stale|no longer authorized|not authorized|not the allowlisted|superseded|not registered|required/,
+  ) =>
     assert.throws(
       () =>
         revalidateProjectRoute({
           config,
           mode: 'route',
           context: pushContext(),
-          manifest: pushManifest({
-            affectedProjects: ['blog', 'family-quest'],
-            deployableProjects: ['blog', 'family-quest'],
-          }),
-          ...input,
+          manifest,
+          options,
         }),
-      /stale|not the allowlisted|no longer authorized|superseded|is not registered/,
+      pattern,
     );
 
   assertFails({
-    options: baseOptions({
-      sha: 'a'.repeat(40),
-      currentMainSha: headSha,
-    }),
+    ...baseOptions,
+    binding: { ...production, artifactSha: 'a'.repeat(40) },
   });
   assertFails({
-    options: baseOptions({
+    ...baseOptions,
+    binding: { ...production, headSha: 'a'.repeat(40) },
+  });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, environmentName: 'production' },
+  });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, deployEnvironment: 'staging' },
+  });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, authorized: false },
+  });
+  assertFails(
+    {
+      ...baseOptions,
       currentMainSha: 'f'.repeat(40),
-    }),
-  });
+    },
+    /Route revalidation failed: Originating CI commit is superseded/,
+  );
   assertFails({
-    options: baseOptions({
-      environmentName: 'production',
-      currentMainSha: headSha,
-    }),
+    ...baseOptions,
+    app: 'family-quest',
+    operation: 'production',
+    binding: routes.projectBindings['family-quest'].production,
   });
-  assertFails({
-    options: baseOptions({
-      app: 'family-quest',
-      operation: 'production',
-      environmentName: 'family-quest-production',
-      currentMainSha: headSha,
-    }),
-  });
-  assertFails({
-    options: baseOptions({
+  assertFails(
+    {
+      ...baseOptions,
       app: 'unknown',
-      currentMainSha: headSha,
-    }),
+    },
+    /is not registered/,
+  );
+  assertFails({
+    ...baseOptions,
+    binding: '{}',
+  });
+  assertFails({
+    ...baseOptions,
+    binding: undefined,
   });
 });
 
-test('revalidation accepts open PR previews and rejects closed or stale PRs', () => {
+test('revalidation keeps PR head SHA distinct from the exact CI artifact SHA', () => {
   const dir = makeTempDir('reval-');
   try {
     const prStateFile = join(dir, 'pr.json');
     writeFileSync(prStateFile, `${JSON.stringify(openPrState())}\n`);
+    const manifest = prManifest({ runId: 77 });
+    const routes = createDeploymentRoutes({
+      config,
+      manifest,
+      context: prContext(),
+      prStateFile,
+    });
+    const binding = routes.projectBindings.blog.preview;
+    assert.equal(binding.headSha, manifest.source.headSha);
+    assert.equal(binding.artifactSha, manifest.source.sha);
     const options = {
       app: 'blog',
       operation: 'preview',
-      environmentName: 'blog-preview',
-      deployEnvironment: '42',
-      sha: headSha,
-      prNumber: '42',
+      binding,
       prStateFile,
     };
     const input = {
+      config,
       mode: 'route',
       context: prContext(),
-      manifest: prManifest({ runId: 77 }),
-      options,
+      manifest,
     };
-    assert.equal(revalidateProjectRoute({ config, ...input }).validated, true);
+    assert.equal(revalidateProjectRoute({ ...input, options }).validated, true);
     assert.throws(
       () =>
         revalidateProjectRoute({
-          config,
           ...input,
-          options: { ...options, deployEnvironment: '43' },
+          options: {
+            ...options,
+            binding: { ...binding, artifactSha: headSha },
+          },
         }),
-      /does not match the validated target/,
+      /artifactSha is stale/,
     );
     assert.throws(
       () =>
         revalidateProjectRoute({
-          config,
           ...input,
-          context: {
-            ...prContext(),
+          options: {
+            ...options,
+            binding: { ...binding, headSha: manifest.source.sha },
+          },
+        }),
+      /headSha is stale/,
+    );
+    assert.throws(
+      () =>
+        revalidateProjectRoute({
+          ...input,
+          options: {
+            ...options,
+            binding: { ...binding, deployEnvironment: '43' },
+          },
+        }),
+      /deployEnvironment is stale/,
+    );
+    assert.throws(
+      () =>
+        revalidateProjectRoute({
+          ...input,
+          context: prContext({
             workflow_run: {
               ...prContext().workflow_run,
               conclusion: 'failure',
             },
-          },
+          }),
+          options,
         }),
-      /Route revalidation failed|no longer authorized/,
+      /Route revalidation failed/,
     );
     writeFileSync(
       prStateFile,
       `${JSON.stringify(openPrState({ state: 'CLOSED' }))}\n`,
     );
     assert.throws(
-      () => revalidateProjectRoute({ config, ...input }),
-      /Route revalidation failed|no longer authorized/,
+      () => revalidateProjectRoute({ ...input, options }),
+      /Route revalidation failed: Pull request is not open/,
     );
   } finally {
     cleanupTempDir(dir);
   }
 });
 
-test('cleanup revalidation is trusted, registry-driven and rejects disabled projects', () => {
+test('cleanup revalidation requires trusted closed state and rejects disabled projects', () => {
+  const cleanupRoutes = createCleanupRoutes({ config, event: closeEvent() });
+  const binding = cleanupRoutes.projectBindings['bb-score'].cleanup;
+  assert.equal(binding.authorized, true);
   const options = {
     app: 'bb-score',
     operation: 'cleanup',
-    environmentName: 'bb-score-cleanup',
-    deployEnvironment: '42',
-    prNumber: '42',
+    binding,
   };
   const result = revalidateProjectRoute({
     config,
     mode: 'cleanup',
     context: closeEvent(),
+    livePrState: closedLiveState(),
     options,
   });
   assert.equal(result.validated, true);
   assert.equal(result.concurrencyKey, 'pr-42');
+  assert.equal(result.environmentName, 'bb-score-cleanup');
 
   assert.throws(
     () =>
@@ -186,9 +272,36 @@ test('cleanup revalidation is trusted, registry-driven and rejects disabled proj
         config,
         mode: 'cleanup',
         context: closeEvent(),
-        options: { ...options, app: 'family-quest', environmentName: 'x' },
+        livePrState: closedLiveState({ state: 'open' }),
+        options,
       }),
-    /is not the allowlisted|Missing or unauthorized GitHub Environment|no longer authorized/,
+    /Route revalidation failed: Pull request is not closed/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
+        livePrState: null,
+        options,
+      }),
+    /Live pull request state is required/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
+        livePrState: closedLiveState(),
+        options: {
+          ...options,
+          app: 'family-quest',
+          binding: cleanupRoutes.projectBindings['family-quest'].cleanup,
+        },
+      }),
+    /not authorized/,
   );
   assert.throws(
     () =>
@@ -196,8 +309,23 @@ test('cleanup revalidation is trusted, registry-driven and rejects disabled proj
         config,
         mode: 'cleanup',
         context: closeEvent({ action: 'opened' }),
+        livePrState: closedLiveState(),
         options,
       }),
-    /Route revalidation failed|no longer authorized/,
+    /Route revalidation failed/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
+        livePrState: closedLiveState(),
+        options: {
+          ...options,
+          binding: { ...binding, concurrencyKey: 'pr-43' },
+        },
+      }),
+    /concurrencyKey is stale/,
   );
 });

@@ -16,6 +16,7 @@ import {
   createCleanupRoutes,
   createDeploymentRoutes,
   preflightEnvironmentRegistry,
+  projectOutputKey,
 } from './route-deployment.mjs';
 import {
   baseSha,
@@ -936,13 +937,13 @@ test('preview, cleanup and production bindings target the same existing SWA with
   }
 });
 
-test('route github outputs preserve PR head and exact artifact SHA provenance', () => {
+test('project binding outputs preserve PR head and exact artifact SHA provenance', () => {
   const dir = makeTempDir('route-');
   try {
     const githubOutput = join(dir, 'github-output.txt');
     const manifest = prManifest({ runId: 77 });
     writeScenario(dir, manifest, prContext(), openPrState());
-    const result = runCli([
+    const parsed = runCli([
       'route',
       '--manifest',
       join(dir, 'manifest.json'),
@@ -955,12 +956,37 @@ test('route github outputs preserve PR head and exact artifact SHA provenance', 
       '--github-output',
       githubOutput,
     ]);
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(parsed.status, 0, parsed.stderr);
     const output = parseGithubOutput(readFileSync(githubOutput, 'utf8'));
     assert.equal(output.head_sha, manifest.source.headSha);
     assert.equal(output.artifact_sha, manifest.source.sha);
     assert.equal(output.sha, manifest.source.sha);
     assert.notEqual(output.head_sha, output.artifact_sha);
+    const projectKeys = Object.keys(output).filter((key) =>
+      key.startsWith('project_'),
+    );
+    assert.deepEqual(projectKeys.sort(), [
+      'project_bb_score',
+      'project_blog',
+      'project_bullet_journal',
+      'project_family_quest',
+    ]);
+    assert.equal(projectOutputKey('bb-score'), 'project_bb_score');
+    const blog = JSON.parse(output.project_blog);
+    assert.equal(blog.preview.authorized, true);
+    assert.equal(blog.preview.environmentName, 'blog-preview');
+    assert.equal(blog.preview.artifactSha, manifest.source.sha);
+    assert.equal(blog.preview.headSha, manifest.source.headSha);
+    assert.equal(blog.production.authorized, false);
+    assert.equal(blog.production.environmentName, '');
+    assert.equal(blog.cleanup.authorized, false);
+    assert.equal(blog.cleanup.environmentName, '');
+    const familyQuest = JSON.parse(output.project_family_quest);
+    assert.equal(familyQuest.preview.authorized, false);
+    assert.equal(familyQuest.preview.environmentName, '');
+    assert.equal(familyQuest.production.authorized, false);
+    assert.equal(familyQuest.production.environmentName, '');
+    assert.equal(familyQuest.cleanup.authorized, false);
   } finally {
     cleanupTempDir(dir);
   }

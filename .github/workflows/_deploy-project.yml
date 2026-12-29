@@ -1,49 +1,25 @@
 name: Deploy registered project
-# Single reusable implementation for all project groups. The actual
-# credential-bearing runner jobs declare the registry-allowlisted GitHub
-# Environment; approval policy lives solely in GitHub Environment settings.
+# Reusable project group: one static caller invocation per registered project
+# exposes conditional staging/PR deployment, PR cleanup and production jobs.
+# Credential-bearing jobs declare the allowlisted GitHub Environment and read
+# environment-scoped credentials passed explicitly (never secrets: inherit).
 on:
   workflow_call:
     inputs:
       app:
         type: string
         required: true
-      operation:
+      label:
+        type: string
+        required: true
+      credential_profile:
         type: string
         required: true
       event:
         type: string
         required: true
-      environment_name:
+      binding:
         type: string
-        required: true
-      deploy_environment:
-        type: string
-        required: true
-      run_id:
-        type: string
-        required: false
-        default: ''
-      sha:
-        type: string
-        required: false
-        default: ''
-      pr_number:
-        type: string
-        required: false
-        default: ''
-      infrastructure_changed:
-        type: boolean
-        required: false
-        default: false
-      credential_profile:
-        type: string
-        required: true
-      concurrency_key:
-        type: string
-        required: true
-      authorized:
-        type: boolean
         required: true
     secrets:
       azure-client-id:
@@ -61,30 +37,26 @@ on:
 
 jobs:
   staging_or_pr:
-    name: Staging / PR deployment
-    # Caller gates on an authorized route before invoking this workflow; the
-    # job condition independently enforces trusted CI provenance.
+    name: '${{ inputs.label }} · Staging / PR deployment'
     if: |
-      inputs.authorized == true &&
-      (inputs.operation == 'preview' || inputs.operation == 'staging') &&
       inputs.app != '' &&
-      inputs.environment_name != '' &&
-      inputs.deploy_environment != '' &&
-      inputs.run_id != '' &&
-      inputs.sha != '' &&
+      inputs.label != '' &&
+      inputs.event == 'pull_request' &&
+      fromJSON(inputs.binding).preview.authorized == true &&
+      fromJSON(inputs.binding).preview.environmentName != '' &&
+      fromJSON(inputs.binding).preview.runId == format('{0}', github.event.workflow_run.id) &&
+      fromJSON(inputs.binding).preview.headSha == github.event.workflow_run.head_sha &&
       github.event_name == 'workflow_run' &&
       github.ref == 'refs/heads/main' &&
       github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      inputs.run_id == format('{0}', github.event.workflow_run.id) &&
-      inputs.sha == github.event.workflow_run.head_sha
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment_name }}
+    environment: ${{ fromJSON(inputs.binding).preview.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ inputs.concurrency_key }}
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).preview.concurrencyKey }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -92,17 +64,39 @@ jobs:
       id-token: write
       pull-requests: write
     steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: 'Revalidate route before credentials 🔎'
         uses: ./.github/actions/revalidate-project-route
         with:
           app: ${{ inputs.app }}
-          operation: ${{ inputs.operation }}
-          environment-name: ${{ inputs.environment_name }}
-          deploy-environment: ${{ inputs.deploy_environment }}
-          run-id: ${{ inputs.run_id }}
-          sha: ${{ inputs.sha }}
-          pr-number: ${{ inputs.pr_number }}
+          operation: preview
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
           workspace-root: .
+          run-id: ${{ fromJSON(inputs.binding).preview.runId }}
+          pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
+
+      - name: 'Verify environment-scoped credentials 🔐'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
+          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+        run: |
+          set -euo pipefail
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing environment-scoped credential ${name} for '${{ inputs.app }}'."
+              exit 1
+            fi
+          done
 
       - name: 'Install trusted dependencies 📦'
         uses: ./.github/actions/install-deps
@@ -111,92 +105,124 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: app-artifact-${{ inputs.app }}
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ fromJSON(inputs.binding).preview.runId }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/${{ inputs.app }}
+
+      - name: 'Revalidate route before deployment 🔎'
+        uses: ./.github/actions/revalidate-project-route
+        with:
+          app: ${{ inputs.app }}
+          operation: preview
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
+          workspace-root: .
+          run-id: ${{ fromJSON(inputs.binding).preview.runId }}
+          pr-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
 
       - name: 'Deploy ${{ inputs.app }} 🚀'
         id: deploy
         uses: ./.github/actions/deploy-app-artifact
         with:
           app: ${{ inputs.app }}
-          event: ${{ inputs.event }}
+          event: pull_request
           artifact-dir: ${{ runner.temp }}/${{ inputs.app }}
-          deploy-environment: ${{ inputs.deploy_environment }}
-          sha: ${{ inputs.sha }}
-          infrastructure-changed: ${{ inputs.infrastructure_changed }}
+          deploy-environment: ${{ fromJSON(inputs.binding).preview.deployEnvironment }}
+          sha: ${{ fromJSON(inputs.binding).preview.artifactSha }}
+          infrastructure-changed: ${{ fromJSON(inputs.binding).preview.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || secrets.azure-client-id }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || secrets.azure-tenant-id }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || secrets.azure-subscription-id }}
+          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
+          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
+          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
 
       - name: 'Comment preview URL ✍️'
-        if: inputs.operation == 'preview'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
-          number: ${{ inputs.pr_number }}
+          number: ${{ fromJSON(inputs.binding).preview.prNumber }}
           header: preview_${{ inputs.app }}
           message: |
             **${{ inputs.app }} preview:** ${{ steps.deploy.outputs.deployed_url }}
 
   cleanup:
-    name: PR cleanup
-    # Independent of CI and affected discovery; trusted close-event checks
-    # prevent runner, environment approval or credentials for stale events.
+    name: '${{ inputs.label }} · PR cleanup'
     if: |
-      inputs.authorized == true &&
-      inputs.operation == 'cleanup' &&
       inputs.app != '' &&
-      inputs.environment_name != '' &&
-      inputs.deploy_environment != '' &&
-      inputs.pr_number != '' &&
+      inputs.label != '' &&
+      (inputs.event == 'pull_request' || inputs.event == 'pull_request_closed') &&
+      fromJSON(inputs.binding).cleanup.authorized == true &&
+      fromJSON(inputs.binding).cleanup.environmentName != '' &&
+      format('{0}', github.event.pull_request.number) == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
       github.event_name == 'pull_request' &&
       github.event.action == 'closed' &&
       github.event.pull_request.state == 'closed' &&
       github.event.pull_request.base.ref == 'main' &&
-      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
-      format('{0}', github.event.pull_request.number) == inputs.pr_number
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace'
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment_name }}
+    environment: ${{ fromJSON(inputs.binding).cleanup.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ inputs.concurrency_key }}
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).cleanup.concurrencyKey }}
       cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
       pull-requests: read
     steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: 'Revalidate cleanup route before credentials 🔎'
         uses: ./.github/actions/revalidate-project-route
         with:
           app: ${{ inputs.app }}
           operation: cleanup
-          environment-name: ${{ inputs.environment_name }}
-          deploy-environment: ${{ inputs.deploy_environment }}
-          pr-number: ${{ inputs.pr_number }}
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
           workspace-root: .
+          pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
+
+      - name: 'Verify environment-scoped credentials 🔐'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
+          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+        run: |
+          set -euo pipefail
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing environment-scoped credential ${name} for '${{ inputs.app }}'."
+              exit 1
+            fi
+          done
 
       - name: 'Close preview for ${{ inputs.app }} 🚪'
         uses: ./.github/actions/cleanup-preview
         with:
           app: ${{ inputs.app }}
-          pr-number: ${{ inputs.pr_number }}
+          pr-number: ${{ fromJSON(inputs.binding).cleanup.prNumber }}
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || secrets.azure-client-id }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || secrets.azure-tenant-id }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || secrets.azure-subscription-id }}
+          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
+          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
+          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
 
   production:
-    name: Production deployment
+    name: '${{ inputs.label }} · Production deployment'
     if: |
-      inputs.authorized == true &&
-      inputs.operation == 'production' &&
       inputs.app != '' &&
-      inputs.environment_name != '' &&
-      inputs.deploy_environment != '' &&
-      inputs.run_id != '' &&
-      inputs.sha != '' &&
+      inputs.label != '' &&
+      inputs.event == 'push' &&
+      fromJSON(inputs.binding).production.authorized == true &&
+      fromJSON(inputs.binding).production.environmentName != '' &&
+      fromJSON(inputs.binding).production.runId == format('{0}', github.event.workflow_run.id) &&
+      fromJSON(inputs.binding).production.headSha == github.event.workflow_run.head_sha &&
       github.event_name == 'workflow_run' &&
       github.ref == 'refs/heads/main' &&
       github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
@@ -204,29 +230,49 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      inputs.run_id == format('{0}', github.event.workflow_run.id) &&
-      inputs.sha == github.event.workflow_run.head_sha
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment_name }}
+    environment: ${{ fromJSON(inputs.binding).production.environmentName }}
     concurrency:
-      group: cd-${{ inputs.app }}-${{ inputs.concurrency_key }}
+      group: cd-${{ inputs.app }}-${{ fromJSON(inputs.binding).production.concurrencyKey }}
       cancel-in-progress: false
     permissions:
       contents: read
       actions: read
       id-token: write
     steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: 'Revalidate route before credentials 🔎'
         uses: ./.github/actions/revalidate-project-route
         with:
           app: ${{ inputs.app }}
           operation: production
-          environment-name: ${{ inputs.environment_name }}
-          deploy-environment: ${{ inputs.deploy_environment }}
-          run-id: ${{ inputs.run_id }}
-          sha: ${{ inputs.sha }}
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
           workspace-root: .
+          run-id: ${{ fromJSON(inputs.binding).production.runId }}
+
+      - name: 'Verify environment-scoped credentials 🔐'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
+          AZURE_TENANT_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
+          AZURE_SUBSCRIPTION_ID: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}
+        run: |
+          set -euo pipefail
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing environment-scoped credential ${name} for '${{ inputs.app }}'."
+              exit 1
+            fi
+          done
 
       - name: 'Install trusted dependencies 📦'
         uses: ./.github/actions/install-deps
@@ -235,21 +281,31 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: app-artifact-${{ inputs.app }}
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ fromJSON(inputs.binding).production.runId }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/${{ inputs.app }}
+
+      - name: 'Revalidate route before deployment 🔎'
+        uses: ./.github/actions/revalidate-project-route
+        with:
+          app: ${{ inputs.app }}
+          operation: production
+          binding: ${{ inputs.binding }}
+          context-file: ${{ github.event_path }}
+          workspace-root: .
+          run-id: ${{ fromJSON(inputs.binding).production.runId }}
 
       - name: 'Deploy ${{ inputs.app }} 🚀'
         uses: ./.github/actions/deploy-app-artifact
         with:
           app: ${{ inputs.app }}
-          event: ${{ inputs.event }}
+          event: push
           artifact-dir: ${{ runner.temp }}/${{ inputs.app }}
-          deploy-environment: ${{ inputs.deploy_environment }}
-          sha: ${{ inputs.sha }}
-          infrastructure-changed: ${{ inputs.infrastructure_changed }}
+          deploy-environment: ${{ fromJSON(inputs.binding).production.deployEnvironment }}
+          sha: ${{ fromJSON(inputs.binding).production.artifactSha }}
+          infrastructure-changed: ${{ fromJSON(inputs.binding).production.infrastructureChanged }}
           resource-exists: unknown
           workspace-root: .
-          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || secrets.azure-client-id }}
-          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || secrets.azure-tenant-id }}
-          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || secrets.azure-subscription-id }}
+          azure-client-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-client-id || inputs.credential_profile == 'shared' && secrets.azure-client-id || '' }}
+          azure-tenant-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-tenant-id || inputs.credential_profile == 'shared' && secrets.azure-tenant-id || '' }}
+          azure-subscription-id: ${{ inputs.credential_profile == 'isolated' && secrets.family-quest-azure-subscription-id || inputs.credential_profile == 'shared' && secrets.azure-subscription-id || '' }}

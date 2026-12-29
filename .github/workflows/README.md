@@ -26,11 +26,13 @@ validating the originating successful CI manifest. CI publishes the manifest
 even when no application build is needed; failed or cancelled required jobs
 never authorize deployment. PR-close cleanup remains independent.
 
-CD expands a display-only matrix of affected isolated applications. Gated
-applications appear by name, but the reusable isolated deployment workflow
-skips its protected job before environment approval or credential access.
-The display matrix does not grant deployment authorization; only validated
-deployment intents do.
+CD calls one reusable project group per registry application with static job
+names (Blog, Baseball Score, Bullet Journal, Family Quest). Each project group
+exposes three conditional jobs — Staging / PR deployment, PR cleanup and
+Production deployment — declared inside `_deploy-project.yml`. Denied or
+unaffected operations skip before runner allocation, environment approval or
+credential access. Project bindings carry exact CI run/attempt and separate PR
+head versus artifact SHAs; only validated routing authorizes a job.
 
 CD's routing contract (`scripts/deployment/route-deployment.mjs`) maps each
 registered application and operation to an explicit allowlisted GitHub
