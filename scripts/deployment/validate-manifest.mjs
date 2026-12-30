@@ -1,7 +1,12 @@
 #!/usr/bin/env node
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { validateCiManifest } from '../ci/affected-manifest.mjs';
 import { parseFlags, runCliMain } from '../ci/cli-args.mjs';
+import {
+  compatibilityMatrixValues,
+  coreOutputValues,
+  writeResultOutput,
+} from '../ci/github-output.mjs';
 import { createDeploymentIntents, loadDeploymentConfig } from './config.mjs';
 
 const EXPECTED_REPOSITORY = 'peterjokumsen/peterjokumsen-nx-workspace';
@@ -72,6 +77,28 @@ function runCli(argv) {
     );
   }
 
+  const matrices = buildDisplayMatrices({ config, intents, manifest });
+
+  return output(options, {
+    validated: true,
+    eligible: intents.length > 0,
+    reason:
+      intents.length > 0
+        ? 'Eligible applications selected from the originating CI manifest.'
+        : 'No eligible applications for this event.',
+    event: manifest.source.event,
+    sha: manifest.source.sha,
+    headSha: manifest.source.headSha,
+    baseSha: manifest.source.baseSha,
+    runId: manifest.workflow.runId,
+    runAttempt: manifest.workflow.runAttempt,
+    prNumber: manifest.source.pr?.number ?? null,
+    matrix: intents,
+    ...matrices,
+  });
+}
+
+export function buildDisplayMatrices({ config, intents, manifest }) {
   const matrixShared = intents.filter(
     (intent) => intent.credentialProfile === 'shared',
   );
@@ -109,29 +136,10 @@ function runCli(argv) {
       infraChanged: false,
     });
   }
-
-  return output(options, {
-    validated: true,
-    eligible: intents.length > 0,
-    reason:
-      intents.length > 0
-        ? 'Eligible applications selected from the originating CI manifest.'
-        : 'No eligible applications for this event.',
-    event: manifest.source.event,
-    sha: manifest.source.sha,
-    headSha: manifest.source.headSha,
-    baseSha: manifest.source.baseSha,
-    runId: manifest.workflow.runId,
-    runAttempt: manifest.workflow.runAttempt,
-    prNumber: manifest.source.pr?.number ?? null,
-    matrix: intents,
-    matrixShared,
-    matrixIsolated,
-    matrixIsolatedDisplay,
-  });
+  return { matrixShared, matrixIsolated, matrixIsolatedDisplay };
 }
 
-function validateWorkflowContext(repository, run, manifest) {
+export function validateWorkflowContext(repository, run, manifest) {
   if (
     repository !== EXPECTED_REPOSITORY ||
     manifest.repository !== EXPECTED_REPOSITORY
@@ -159,7 +167,7 @@ function validateWorkflowContext(repository, run, manifest) {
   return null;
 }
 
-function resolvePullRequestState(run, manifest, options) {
+export function resolvePullRequestState(run, manifest, options) {
   const prNumber = run.pull_requests?.[0]?.number ?? manifest.source.pr?.number;
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
     return { reason: 'Originating CI run has no pull request context.' };
@@ -193,7 +201,7 @@ function resolvePullRequestState(run, manifest, options) {
   };
 }
 
-function validatePushContext(run, manifest, options) {
+export function validatePushContext(run, manifest, options) {
   if (manifest.source.ref !== 'refs/heads/main') {
     return 'Push manifest must target main.';
   }
@@ -219,32 +227,10 @@ function validatePushContext(run, manifest, options) {
 }
 
 function output(options, result) {
-  const json = JSON.stringify(result);
-  if (options.output) {
-    writeFileSync(options.output, `${json}\n`);
-  }
-  if (options.githubOutput) {
-    appendFileSync(
-      options.githubOutput,
-      [
-        `eligible=${result.eligible}`,
-        `validated=${result.validated}`,
-        `reason=${String(result.reason).replace(/\r?\n/g, ' ')}`,
-        `event=${result.event ?? ''}`,
-        `sha=${result.sha ?? ''}`,
-        `head_sha=${result.headSha ?? ''}`,
-        `base_sha=${result.baseSha ?? ''}`,
-        `run_id=${result.runId ?? ''}`,
-        `run_attempt=${result.runAttempt ?? ''}`,
-        `pr_number=${result.prNumber ?? ''}`,
-        `matrix=${JSON.stringify(result.matrix ?? [])}`,
-        `matrix_shared=${JSON.stringify(result.matrixShared ?? [])}`,
-        `matrix_isolated=${JSON.stringify(result.matrixIsolated ?? [])}`,
-        `matrix_isolated_display=${JSON.stringify(result.matrixIsolatedDisplay ?? [])}`,
-      ].join('\n') + '\n',
-    );
-  }
-  process.stdout.write(`${json}\n`);
+  writeResultOutput(options, result, {
+    ...coreOutputValues(result),
+    ...compatibilityMatrixValues(result),
+  });
   return result;
 }
 

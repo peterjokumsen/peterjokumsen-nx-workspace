@@ -14,6 +14,12 @@
       "subDomain": "blog",
       "enabled": true,
       "credentials": "shared",
+      "environments": {
+        "preview": "blog-preview",
+        "staging": "blog-staging",
+        "production": "blog-production",
+        "cleanup": "blog-cleanup"
+      },
       "build": {
         "pull_request": "staging",
         "push": "production"
@@ -29,6 +35,8 @@
       "production": {
         "enabled": true,
         "environment": "production",
+        "resourceName": "blog-static-web-app",
+        "resourceGroup": "blog-swa-rg",
         "provision": {
           "enabled": true
         }
@@ -43,6 +51,12 @@
       "subDomain": "bb-score",
       "enabled": true,
       "credentials": "shared",
+      "environments": {
+        "preview": "bb-score-preview",
+        "staging": "bb-score-staging",
+        "production": "bb-score-production",
+        "cleanup": "bb-score-cleanup"
+      },
       "build": {
         "pull_request": "production",
         "push": "production"
@@ -58,6 +72,8 @@
       "production": {
         "enabled": true,
         "environment": "production",
+        "resourceName": "bb-score-static-web-app",
+        "resourceGroup": "bb-score-swa-rg",
         "provision": {
           "enabled": true
         }
@@ -72,6 +88,12 @@
       "subDomain": "bullet-journal",
       "enabled": true,
       "credentials": "shared",
+      "environments": {
+        "preview": "bullet-journal-preview",
+        "staging": "bullet-journal-staging",
+        "production": "bullet-journal-production",
+        "cleanup": "bullet-journal-cleanup"
+      },
       "build": {
         "pull_request": "production",
         "push": "production"
@@ -87,6 +109,8 @@
       "production": {
         "enabled": true,
         "environment": "production",
+        "resourceName": "bullet-journal-static-web-app",
+        "resourceGroup": "bullet-journal-swa-rg",
         "provision": {
           "enabled": true
         }
@@ -102,6 +126,9 @@
       "enabled": true,
       "credentials": "isolated",
       "environment": {
+        "production": "family-quest-production"
+      },
+      "environments": {
         "production": "family-quest-production"
       },
       "build": {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export function parseFlags(argv) {
@@ -16,14 +17,23 @@ export function parseFlags(argv) {
   return options;
 }
 
+export function parseModeArgs(argv) {
+  const [mode, ...rest] = argv;
+  return { mode, options: parseFlags(rest) };
+}
+
+export function readJsonFile(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
 export function runCliMain(moduleUrl, handler) {
   if (process.argv[1] !== fileURLToPath(moduleUrl)) {
     return;
   }
-  try {
-    handler(process.argv.slice(2));
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
+  Promise.resolve()
+    .then(() => handler(process.argv.slice(2)))
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    });
 }

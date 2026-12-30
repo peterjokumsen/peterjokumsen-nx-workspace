@@ -1,4 +1,49 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createCiManifest } from '../ci/affected-manifest.mjs';
+
+export function writeScenario(dir, manifest, context, prState) {
+  writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
+  writeFileSync(join(dir, 'context.json'), `${JSON.stringify(context)}\n`);
+  if (prState) {
+    writeFileSync(join(dir, 'pr.json'), `${JSON.stringify(prState)}\n`);
+  }
+}
+
+export function pushManifest(overrides = {}) {
+  return createCiManifest({
+    runId: 99,
+    runAttempt: 1,
+    event: 'push',
+    sha: headSha,
+    baseSha,
+    headSha,
+    ref: 'refs/heads/main',
+    branch: 'main',
+    affectedProjects: ['blog'],
+    deployableProjects: ['blog'],
+    infrastructureChanged: false,
+    ...overrides,
+  });
+}
+
+export function pushContext(overrides = {}) {
+  return {
+    workflow_run: {
+      id: 99,
+      run_attempt: 1,
+      conclusion: 'success',
+      event: 'push',
+      head_sha: headSha,
+      head_branch: 'main',
+      head_repository: {
+        full_name: 'peterjokumsen/peterjokumsen-nx-workspace',
+      },
+    },
+    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
+    ...overrides,
+  };
+}
 
 export const baseSha = '1'.repeat(40);
 export const headSha = '2'.repeat(40);

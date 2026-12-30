@@ -3,44 +3,25 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createCiManifest } from '../ci/affected-manifest.mjs';
+import { parseGithubOutput } from '../ci/github-output.mjs';
 import {
   cleanupTempDir,
   makeTempDir,
   runNodeCli,
 } from '../ci/test-helpers.mjs';
-import { baseSha, headSha, prManifest } from './test-fixtures.mjs';
+import {
+  headSha,
+  prManifest,
+  pushContext,
+  pushManifest,
+  writeScenario,
+} from './test-fixtures.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptPath = `${workspaceRoot}/scripts/deployment/validate-manifest.mjs`;
 
 function runCli(args, env = {}) {
   return runNodeCli(scriptPath, args, env);
-}
-
-function pushManifest(overrides = {}) {
-  return createCiManifest({
-    runId: 99,
-    runAttempt: 1,
-    event: 'push',
-    sha: headSha,
-    baseSha,
-    headSha,
-    ref: 'refs/heads/main',
-    branch: 'main',
-    affectedProjects: ['blog'],
-    deployableProjects: ['blog'],
-    infrastructureChanged: false,
-    ...overrides,
-  });
-}
-
-function writeScenario(dir, manifest, context, prState) {
-  writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
-  writeFileSync(join(dir, 'context.json'), `${JSON.stringify(context)}\n`);
-  if (prState) {
-    writeFileSync(join(dir, 'pr.json'), `${JSON.stringify(prState)}\n`);
-  }
 }
 
 function validate(dir, extraArgs = []) {
@@ -57,21 +38,6 @@ function validate(dir, extraArgs = []) {
     args.push('--pr-state-file', join(dir, 'pr.json'));
   }
   return JSON.parse(runCli(args).stdout);
-}
-
-function pushContext(overrides = {}) {
-  return {
-    workflow_run: {
-      id: 99,
-      run_attempt: 1,
-      conclusion: 'success',
-      event: 'push',
-      head_sha: headSha,
-      head_branch: 'main',
-    },
-    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
-    ...overrides,
-  };
 }
 
 test('validate-manifest accepts a successful current push CI run', () => {
@@ -300,15 +266,7 @@ test('gated-only manifests are valid but authorize no deployment', () => {
       '--github-output',
       githubOutput,
     ]);
-    const output = Object.fromEntries(
-      readFileSync(githubOutput, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => [
-          line.slice(0, line.indexOf('=')),
-          line.slice(line.indexOf('=') + 1),
-        ]),
-    );
+    const output = parseGithubOutput(readFileSync(githubOutput, 'utf8'));
     assert.equal(output.validated, 'true');
     assert.equal(output.eligible, 'false');
     assert.deepEqual(JSON.parse(output.matrix_isolated), []);
