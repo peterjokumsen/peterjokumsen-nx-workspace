@@ -72,9 +72,24 @@ pnpm run test:ci-contracts
   successful trusted same-repository `main` push source runs. PR/failed/
   cancelled source runs never overwrite the published nightly site.
 - SonarCloud automatic analysis is configured on the repository as a GitHub
-  check rather than a workflow job; `ci-reporting` `v0.4.1` requires a workflow
-  job for `sonar` evidence, so it is not misattributed here and remains an
-  independent required-review signal.
+  check rather than a workflow job; the released `ci-reporting` `v0.4.1`
+  report schema requires a workflow job for `sonar` evidence, so automatic
+  results are not misattributed and remain an independent review signal.
+  `scripts/ci/report-config.mjs` supports an opt-in `sonar` section
+  (`--sonar-enabled true`) that emits
+  `{provider: "sonarcloud", job: "sonar", projectKey}` compatible with the
+  pinned `ci-reporting` `v0.4.1` schema. It is disabled by default
+  (`SONAR_REPORT_ENABLED` unchanged/unset). `publish_report_config` waits for
+  the gated `sonar` job and only enables the section when
+  `SONAR_REPORT_ENABLED=true`, `SONAR_CI_ENABLED=true` and the actual `sonar`
+  job result is `success`; skipped, failed, fork or stacked-PR runs never
+  attribute automatic analysis or missing scanner evidence to the workflow
+  job. Owner cutover/rollback and exact-head validation live in
+  `docs/sonar-migration.md`.
+- Local developer preflight uses the pinned released `ci-reporting v0.7.0`
+  standalone CLI via `pnpm sonar:local` (install with
+  `pnpm sonar:local:install`); results are advisory only and never replace
+  exact-head required checks or SonarCloud results (`docs/sonar-local.md`).
 - Cost remains R0: uses standard GitHub Actions artifacts with bounded 7–14 day
   retention and no paid services or Nx Cloud.
 

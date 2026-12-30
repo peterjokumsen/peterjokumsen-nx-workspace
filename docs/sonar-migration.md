@@ -28,9 +28,10 @@ owner must approve and perform the coordinated cutover below.
   `{provider: "sonarcloud", job, projectKey}` section when explicitly enabled
   after cutover.
 - Local developer tooling is the pinned released standalone CLI
-  `ci-reporting v0.7.0` behind `pnpm sonar:local` (see
-  [`sonar-local.md`](sonar-local.md)); it is never used for official
-  PR/main analyses.
+  `ci-reporting v0.7.0` behind `pnpm sonar:local` (install once with
+  `pnpm sonar:local:install`; see [`sonar-local.md`](sonar-local.md)). Its
+  default preflight is offline and advisory, capability is `not-evaluated`,
+  and it is never used for official PR/main analyses.
 
 ## Prepared CI scanner contract
 
@@ -165,6 +166,10 @@ Perform only after explicit owner approval, in this order:
    `SONAR_REPORT_ENABLED=true`, `SONAR_CI_ENABLED=true` and the `sonar` job
    succeeded, and `ci-reporting` still checks the source job status/evidence.
    Record the final evidence and approvals.
+8. Re-verify exact-head required CI checks (`Repository checks 🔎`,
+   `Nx project checks 🧪`) and exact-head SonarCloud results after every push;
+   advisory local preflight or stale/stacked evidence never substitutes for
+   exact-head validation.
 
 ## Rollback procedure
 

@@ -202,6 +202,16 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
 - **E2E:** `pnpm run e2e:blog:local` / `pnpm run e2e:bu-jo:local`
   (see project configs for CI variants)
 - **Linting docs/other files:** `pnpm run lint:repo`
+- **Sonar local preflight:** install the pinned released `ci-reporting`
+  `v0.7.0` standalone CLI with `pnpm sonar:local:install`, then run
+  `pnpm sonar:local` (read-only offline preflight by default; `--submit`
+  requires explicit owner/developer authorization, a clean committed candidate,
+  an isolated `local-<sha12>-<run-id>` target and an environment-only
+  `SONAR_TOKEN`). The wrapper verifies the pinned archive/binary checksums and
+  exact `sonar-local v0.7.0` version; validate results with the released
+  canonical v1 contract/evaluator. Use IDE Connected Mode when isolation is
+  unavailable (current `FREE` plan). `pnpm sonar:coverage` rebuilds full-scope
+  Nx LCOV. See `docs/sonar-local.md`.
 - **Bicep:** `az bicep build --file .biceps/main.bicep` and
   `az bicep lint --file .biceps/main.bicep` when infrastructure files change
 - **Dev servers:** `pnpm run serve:blog`, `pnpm run serve:bb-score`,
@@ -226,6 +236,18 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
   while skipping CI/non-Git/production contexts. For a new worktree, run the
   install/prepare step there to create `.husky/_`. See the README local
   development section for details.
+- **Before publishing Sonar analysis:** when the pinned `pnpm sonar:local`
+  preflight is available/authorized, run it on a clean committed candidate
+  before publishing. Report `preflight-ready`, `blocked`, or `unavailable`
+  status explicitly; offline preflight capability is `not-evaluated`, never
+  cloud evidence, and local output is advisory only. Never run live `--submit`
+  scans without explicit developer authorization and never treat local output
+  as authoritative PR evidence. Automatic analysis remains active and the
+  gated CI scanner job is skipped unless the owner sets `SONAR_CI_ENABLED=true`
+  after the documented cutover (`docs/sonar-migration.md`); reporting opt-in
+  (`SONAR_REPORT_ENABLED`, default off) only attributes actual successful
+  scanner-job evidence. Always verify exact-head required checks and
+  SonarCloud results after publishing. Keep full scans out of commit hooks.
 - Run any other applicable scope-specific checks as described in the
   [validation playbook](.agents/workflows/validate.md). These scripts do not
   replace required CI checks. Fix failures before proceeding. If a check
@@ -265,9 +287,13 @@ Run Nx through pnpm (`pnpm exec nx ...`) rather than a global CLI.
   This repository's current required checks on `main` are `Nx project checks 🧪`
   and `Repository checks 🔎` (both in `.github/workflows/ci-all.yml`). SonarCloud automatic
   analysis is configured for this repository but is not currently a required
-  ruleset check; if an owner-configured Sonar check appears on a PR, treat it as
-  authoritative and never bypass it. Keep `.github/workflows/` unchanged unless
-  the task explicitly asks for workflow changes.
+  ruleset check; a gated CI scanner job is prepared but disabled by default,
+  owner-only cutover/rollback is documented in `docs/sonar-migration.md`, and
+  local `v0.7.0` preflight is advisory only. If an owner-configured Sonar
+  check appears on a PR, treat it as authoritative and never bypass it; still
+  verify exact-head required checks and Sonar results after publishing. Keep
+  `.github/workflows/` unchanged unless the task explicitly asks for workflow
+  changes.
   For a planned stack, implement and locally validate each layer before
   blocking on remote CI; existing PR workflows trigger on PRs targeting
   `main`, so do not claim remote green for a child branch without observed

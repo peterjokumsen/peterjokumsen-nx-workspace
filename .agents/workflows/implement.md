@@ -34,6 +34,14 @@ creating new services/credentials/workflow automation.
   dependencies; base independent work on the latest `origin/main`.
 - Never merge, run `gh stack merge`, plain `--force` push or weaken
   ESLint/TypeScript/Jest/formatting/CI checks. Preserve human review/merge.
+- When the repository exposes a pinned local Sonar entry point such as
+  `pnpm sonar:local` (install with `pnpm sonar:local:install`), run its
+  read-only offline preflight before publishing when available and authorized.
+  Report preflight-ready, blocked or unavailable status honestly, distinguish
+  advisory preflight from actual findings/gate, use documented fallbacks such
+  as IDE Connected Mode when isolation is unavailable, never perform live
+  submission without explicit authorization, and still verify exact-head
+  CI/Sonar checks after publishing.
 
 ## Procedure
 
@@ -77,6 +85,14 @@ creating new services/credentials/workflow automation.
 
 ### 5. Commit, push and open/update PRs
 
+- Before publishing, run the repository's documented pinned local Sonar
+  preflight (for this workspace `pnpm sonar:local`, installed with
+  `pnpm sonar:local:install`) on the clean committed candidate when available
+  and authorized; validate its canonical result with the released evaluator,
+  record its advisory/blocked result and do not substitute it for exact-head CI
+  or Sonar evidence. Never submit a live scan without explicit developer
+  authorization. Only attribute Sonar reporting evidence from an actual
+  successful scanner job when reporting is explicitly enabled.
 - Commit with Conventional Commits (imperative, max 72 chars). Push with the
   stack tooling (`gh stack submit`/`push` or per-branch
   `--force-with-lease` after restacking), never plain force push.

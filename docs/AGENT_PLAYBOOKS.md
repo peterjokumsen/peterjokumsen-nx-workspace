@@ -62,7 +62,11 @@ unverified for other agents until tested in their environment.
   remediating an old candidate; current head/base SHAs are recorded.
 - **CI and attempts:** required checks on `main` are `Nx project checks 🧪` and
   `Repository checks 🔎`; SonarCloud automatic analysis is configured but not a required
-  check. Existing PR workflows target
+  check, pinned local Sonar preflight (`pnpm sonar:local`, installed with
+  `pnpm sonar:local:install`, online upload disabled by default) is advisory
+  only, and the gated CI scanner job stays disabled until owner cutover with
+  reporting opt-in attributing only actual successful scanner-job evidence.
+  Existing PR workflows target
   `main`, so child stack PRs may have no remote checks until they target `main`—this is
   reported honestly. Remediation is capped at three attempts per PR across
   commits and sessions, recorded in issue/PR handover comments; no gate

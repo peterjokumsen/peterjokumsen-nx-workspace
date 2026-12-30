@@ -97,6 +97,9 @@ export function buildCiReportConfig({
   coverageEntries = [],
   baseSha = null,
   headSha = null,
+  sonarEnabled = false,
+  sonarJob = 'sonar',
+  sonarProjectKey = SONAR_PROJECT_KEY,
 } = {}) {
   const affected = parseJsonProjectList(affectedProjects);
   const e2eProjects = parseJsonProjectList(ciE2eProjects);
@@ -178,6 +181,23 @@ export function buildCiReportConfig({
     },
   };
 
+  if (sonarEnabled) {
+    assert(
+      typeof sonarJob === 'string' && sonarJob.trim().length > 0,
+      'Sonar report job name is required when Sonar evidence is enabled.',
+    );
+    assert(
+      typeof sonarProjectKey === 'string' &&
+        /^[A-Za-z0-9_.:-]+$/.test(sonarProjectKey.trim()),
+      'Sonar report project key is invalid.',
+    );
+    config.sonar = {
+      provider: 'sonarcloud',
+      job: sonarJob.trim(),
+      projectKey: sonarProjectKey.trim(),
+    };
+  }
+
   if (e2eProjects.length > 0) {
     artifacts.push({
       name: VISUAL_ARTIFACT_NAME,
@@ -213,12 +233,23 @@ function runCli(argv) {
         affectedProjects,
       );
 
+  let sonarEnabled = false;
+  if (options.sonarEnabled !== undefined) {
+    if (options.sonarEnabled === 'true') {
+      sonarEnabled = true;
+    } else if (options.sonarEnabled !== 'false') {
+      throw new Error('--sonar-enabled must be true or false.');
+    }
+  }
+
   const config = buildCiReportConfig({
     affectedProjects,
     ciE2eProjects,
     coverageEntries,
     baseSha: options.baseSha ?? null,
     headSha: options.headSha ?? null,
+    sonarEnabled,
+    sonarJob: options.sonarJob ?? 'sonar',
   });
 
   if (options.output) {

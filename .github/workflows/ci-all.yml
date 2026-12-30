@@ -609,7 +609,7 @@ jobs:
 
   # Emit data-driven ci-reporting configuration and aggregated visual evidence
   publish_report_config:
-    needs: [prepare_affected, test_and_lint]
+    needs: [prepare_affected, test_and_lint, sonar]
     if: always() && !cancelled() && github.event.action != 'closed'
     runs-on: ubuntu-latest
     name: 'Publish CI report config 📊'
@@ -636,15 +636,23 @@ jobs:
           CI_E2E_PROJECTS: ${{ needs.prepare_affected.outputs.ci_e2e_projects || '[]' }}
           BASE_SHA: ${{ needs.prepare_affected.outputs.base_sha }}
           HEAD_SHA: ${{ needs.prepare_affected.outputs.head_sha }}
+          SONAR_REPORT_ENABLED: ${{ vars.SONAR_REPORT_ENABLED || 'false' }}
+          SONAR_CI_ENABLED: ${{ vars.SONAR_CI_ENABLED || 'false' }}
+          SONAR_JOB_RESULT: ${{ needs.sonar.result }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/report-config"
+          sonar_enabled=false
+          if [ "$SONAR_REPORT_ENABLED" = "true" ] && [ "$SONAR_CI_ENABLED" = "true" ] && [ "$SONAR_JOB_RESULT" = "success" ]; then
+            sonar_enabled=true
+          fi
           node scripts/ci/report-config.mjs \
             --workspace-root "$GITHUB_WORKSPACE" \
             --affected-projects "$AFFECTED_PROJECTS" \
             --ci-e2e-projects "$CI_E2E_PROJECTS" \
             --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA" \
+            --sonar-enabled "$sonar_enabled" \
             --output "$RUNNER_TEMP/report-config/ci-report-config.json"
 
       - name: 'Upload CI report config 📤'

@@ -124,6 +124,41 @@ test('discovers LCOV coverage entries from affected Jest projects generically', 
   assert.deepEqual(discoverCoverageEntries(workspaceRoot, []), []);
 });
 
+test('omits Sonar evidence by default and emits compatible opt-in config only when enabled', () => {
+  const base = {
+    affectedProjects: ['blog'],
+    coverageEntries: [{ project: 'blog', lcovPath: 'apps/blog/lcov.info' }],
+  };
+  assert.equal(buildCiReportConfig(base).sonar, undefined);
+
+  const enabled = buildCiReportConfig({ ...base, sonarEnabled: true });
+  assert.deepEqual(enabled.sonar, {
+    provider: 'sonarcloud',
+    job: 'sonar',
+    projectKey: SONAR_PROJECT_KEY,
+  });
+  assert.deepEqual(Object.keys(enabled.sonar).sort(), [
+    'job',
+    'projectKey',
+    'provider',
+  ]);
+  assert.match(enabled.sonar.projectKey, /^[A-Za-z0-9_.:-]+$/);
+
+  assert.throws(
+    () => buildCiReportConfig({ ...base, sonarEnabled: true, sonarJob: ' ' }),
+    /Sonar report job name is required/,
+  );
+  assert.throws(
+    () =>
+      buildCiReportConfig({
+        ...base,
+        sonarEnabled: true,
+        sonarProjectKey: 'bad key',
+      }),
+    /Sonar report project key is invalid/,
+  );
+});
+
 test('rejects unsafe coverage paths and invalid artifact names', () => {
   assert.throws(() =>
     buildCiReportConfig({

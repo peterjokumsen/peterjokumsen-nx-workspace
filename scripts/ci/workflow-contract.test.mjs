@@ -1160,8 +1160,26 @@ test('Sonar migration documentation preserves the owner gate and rollback proced
 
 test('report config publishing is project-agnostic and aggregates visual evidence safely', () => {
   const publish = jobBlock(ci, 'publish_report_config');
+  assert.match(publish, /needs: \[prepare_affected, test_and_lint, sonar\]/);
   assert.match(publish, /--workspace-root "\$GITHUB_WORKSPACE"/);
   assert.match(publish, /scripts\/ci\/report-config\.mjs/);
+  assert.match(
+    publish,
+    /SONAR_REPORT_ENABLED: \$\{\{ vars\.SONAR_REPORT_ENABLED \|\| 'false' \}\}/,
+  );
+  assert.match(
+    publish,
+    /SONAR_CI_ENABLED: \$\{\{ vars\.SONAR_CI_ENABLED \|\| 'false' \}\}/,
+  );
+  assert.match(publish, /SONAR_JOB_RESULT: \$\{\{ needs\.sonar\.result \}\}/);
+  assert.match(publish, /sonar_enabled=false/);
+  assert.match(
+    publish,
+    /\[ "\$SONAR_REPORT_ENABLED" = "true" \] && \[ "\$SONAR_CI_ENABLED" = "true" \] && \[ "\$SONAR_JOB_RESULT" = "success" \]/,
+  );
+  assert.match(publish, /--sonar-enabled "\$sonar_enabled"/);
+  assert.doesNotMatch(publish, /--sonar-enabled "?true/);
+  assert.doesNotMatch(publish, /--sonar-enabled "\$SONAR_REPORT_ENABLED"/);
   assert.match(publish, /patterns?: e2e-evidence-\*/);
   assert.match(publish, /scripts\/ci\/visual-evidence\.mjs stage/);
   assert.match(publish, /SHA: \$\{\{ github\.sha \}\}/);
