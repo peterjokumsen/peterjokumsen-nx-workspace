@@ -82,7 +82,9 @@ runs:
           exit 0
         fi
         if printf '%s' "$output" | grep -Eiq 'ResourceNotFound|ResourceGroupNotFound|StaticWebAppNotFound|NotFound'; then
-          echo "::error::${APP} existing SWA resource '${swa_name}' in '${resource_group}' is missing. Normal application deployments are app-only and never provision infrastructure. Run the trusted-main infrastructure what-if plan, dispatch the owner-approved infrastructure provisioning workflow, and redeploy the application."
+          echo "::error::${APP} existing SWA resource '${swa_name}' in '${resource_group}' is missing." \
+            "Normal application deployments are app-only and never provision infrastructure." \
+            "Run the trusted-main infrastructure what-if plan, dispatch the owner-approved infrastructure provisioning workflow, and redeploy the application."
         else
           echo "::error::Unable to verify ${APP} SWA resource '${swa_name}' in '${resource_group}': ${output}"
         fi
