@@ -416,6 +416,7 @@ jobs:
       contents: read
       actions: read
       id-token: write
+      pull-requests: write
     uses: ./.github/workflows/_deploy-project.yml
     with:
       app: family-quest
