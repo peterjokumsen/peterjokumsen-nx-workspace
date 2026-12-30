@@ -26,11 +26,31 @@ validating the originating successful CI manifest. CI publishes the manifest
 even when no application build is needed; failed or cancelled required jobs
 never authorize deployment. PR-close cleanup remains independent.
 
-CD expands a display-only matrix of affected isolated applications. Gated
-applications appear by name, but the reusable isolated deployment workflow
-skips its protected job before environment approval or credential access.
-The display matrix does not grant deployment authorization; only validated
-deployment intents do.
+CD calls one reusable project group per registry application with static job
+names (Blog, Baseball Score, Bullet Journal, Family Quest). Each project group
+exposes three conditional jobs — Staging / PR deployment, PR cleanup and
+Production deployment — declared inside `_deploy-project.yml`. Denied or
+unaffected operations skip before runner allocation, environment approval or
+credential access. Project bindings carry exact CI run/attempt and separate PR
+head versus artifact SHAs; only validated routing authorizes a job.
+
+Infrastructure changes are isolated from app deployments. Trusted-main CD calls
+the reusable `_infrastructure.yml` workflow for a read-only `azure-what-if`
+plan only when the CI manifest reports eligible changed infrastructure; it
+uploads a redacted plan artifact and summary (no-op, changed, missing, drifted,
+indeterminate, destructive/incomplete). Normal `_deploy-project.yml` app jobs
+never execute Bicep and verify the existing SWA before app-only deployment.
+Provisioning is manual via `provision-infrastructure.yml` (`workflow_dispatch`
+on `main` with `app`, `subscription` and `plan_run_id`); a credential-free
+preflight job first verifies the protected `azure-provisioning` environment has
+required reviewers and a custom branch policy allowing only exact `main`, then
+the credential-bearing job uses that protected environment, requires reviewer
+approval, rechecks environment protection and plan binding (keyed HMAC over
+normalized what-if values with the shared `INFRASTRUCTURE_PLAN_INTEGRITY_KEY`
+environment secret), skips verified no-ops, and revalidates a fresh Provider
+what-if before subscription-level incremental deployment (`az deployment sub
+create` has no `--mode` option). Both infrastructure identities remain
+least-privilege and environment-scoped.
 
 CD's routing contract (`scripts/deployment/route-deployment.mjs`) maps each
 registered application and operation to an explicit allowlisted GitHub
@@ -41,8 +61,9 @@ native pull-request environment on that same resource while production targets
 its production environment. Denied or unaffected routes never carry an
 environment, resource target, runner, approval or credential. See
 [docs/deployment/environments.md](../../docs/deployment/environments.md) for
-owner preconfiguration, OIDC subject changes, residual token-scope risk and
-rollback.
+owner preconfiguration, OIDC subject changes, residual token-scope risk,
+reusable `pnpm run deployment:setup -- --app <app>` onboarding (credential-free
+dry-run; explicit `--apply` for approved provisioning) and rollback.
 
 Badge links use workflow file paths, and descriptive job names remain
 unchanged for required checks. GitHub Actions runner dependencies support

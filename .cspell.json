@@ -106,7 +106,10 @@
     "xlink",
     "yamllint",
     "ChatGPT",
+    "HMAC",
     "revertible",
+    "resourcegroups",
+    "staticsites",
     "reconciliation",
     "reconcile",
     "reconciled",
@@ -115,6 +118,7 @@
     "backup",
     "backups",
     "unclaimable",
+    "unredacted",
     "viewports"
   ],
   "version": "0.2"

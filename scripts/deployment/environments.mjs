@@ -102,6 +102,18 @@ function countReviewers(environment) {
       `GitHub Environment '${environment.name}' has malformed required reviewer configuration; refusing deployment.`,
     );
   }
+  for (const reviewer of rule.reviewers) {
+    if (
+      !reviewer ||
+      typeof reviewer !== 'object' ||
+      typeof reviewer.type !== 'string' ||
+      reviewer.type.length === 0
+    ) {
+      throw new TypeError(
+        `GitHub Environment '${environment.name}' has malformed required reviewer configuration; refusing deployment.`,
+      );
+    }
+  }
   return rule.reviewers.length;
 }
 
@@ -134,21 +146,7 @@ function matchesBranchPattern(pattern, branch = 'main') {
   return new RegExp(`^${escaped}$`).test(branch);
 }
 
-async function validateBranchPolicy({
-  environment,
-  fetchImpl,
-  apiBase,
-  token,
-}) {
-  const policy = environment.deployment_branch_policy;
-  if (policy !== null && policy !== undefined && typeof policy !== 'object') {
-    throw new Error(
-      `GitHub Environment '${environment.name}' has a malformed deployment branch policy; refusing deployment.`,
-    );
-  }
-  if (!policy?.custom_branch_policies) {
-    return;
-  }
+async function fetchBranchPolicies({ environment, fetchImpl, apiBase, token }) {
   const url = `${apiBase}/repos/${EXPECTED_REPOSITORY}/environments/${encodeURIComponent(environment.name)}/deployment-branch-policies?per_page=100`;
   const payload = await fetchJson({ fetchImpl, url, token });
   if (!Array.isArray(payload?.branch_policies)) {
@@ -156,8 +154,73 @@ async function validateBranchPolicy({
       `GitHub Environment '${environment.name}' returned a malformed branch policy list; refusing deployment.`,
     );
   }
-  const branches = payload.branch_policies;
-  if (!branches.some((entry) => matchesBranchPattern(entry?.name))) {
+  for (const entry of payload.branch_policies) {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      typeof entry.name !== 'string' ||
+      entry.name.length === 0
+    ) {
+      throw new TypeError(
+        `GitHub Environment '${environment.name}' returned a malformed branch policy entry; refusing deployment.`,
+      );
+    }
+  }
+  return payload.branch_policies;
+}
+
+function assertExactMainBranchPolicies(environment, branches) {
+  const names = branches.map((entry) => entry.name);
+  if (names.length !== 1 || names[0] !== 'main') {
+    const found =
+      names.length > 0 ? names.map((name) => `'${name}'`).join(', ') : 'none';
+    throw new Error(
+      `GitHub Environment '${environment.name}' custom deployment branch policies must allow only exact 'main'; found ${found}.`,
+    );
+  }
+}
+
+async function validateBranchPolicy({
+  environment,
+  fetchImpl,
+  apiBase,
+  token,
+  requireExactMain = false,
+}) {
+  const policy = environment.deployment_branch_policy;
+  if (policy !== null && policy !== undefined && typeof policy !== 'object') {
+    throw new Error(
+      `GitHub Environment '${environment.name}' has a malformed deployment branch policy; refusing deployment.`,
+    );
+  }
+  if (requireExactMain) {
+    if (
+      policy?.custom_branch_policies !== true ||
+      policy?.protected_branches === true
+    ) {
+      throw new Error(
+        `GitHub Environment '${environment.name}' must restrict deployments to exact 'main' via custom deployment branch policies.`,
+      );
+    }
+    const branches = await fetchBranchPolicies({
+      environment,
+      fetchImpl,
+      apiBase,
+      token,
+    });
+    assertExactMainBranchPolicies(environment, branches);
+    return;
+  }
+  if (!policy?.custom_branch_policies) {
+    return;
+  }
+  const branches = await fetchBranchPolicies({
+    environment,
+    fetchImpl,
+    apiBase,
+    token,
+  });
+  if (!branches.some((entry) => matchesBranchPattern(entry.name))) {
     throw new Error(
       `GitHub Environment '${environment.name}' custom deployment branch policies do not allow 'main'.`,
     );
@@ -169,25 +232,100 @@ function collectProtectionErrors(requirement, environment) {
   const reviewers = countReviewers(environment);
   const waitTimer = waitTimerMinutes(environment);
   if (requirement.protection === 'automatic' && reviewers > 0) {
+    const label =
+      requirement.operation === 'cleanup'
+        ? 'Cleanup environment'
+        : 'Automatic environment';
     errors.push(
-      `Cleanup environment '${requirement.name}' must execute automatically; remove required reviewers so preview cleanup is not stranded.`,
+      `${label} '${requirement.name}' must execute automatically; remove required reviewers so automatic jobs are not stranded.`,
     );
   }
   if (requirement.protection === 'automatic' && waitTimer > 0) {
+    const label =
+      requirement.operation === 'cleanup'
+        ? 'Cleanup environment'
+        : 'Automatic environment';
     errors.push(
-      `Cleanup environment '${requirement.name}' must execute automatically; remove the wait timer.`,
+      `${label} '${requirement.name}' must execute automatically; remove the wait timer.`,
     );
   }
   if (requirement.protection === 'protected' && reviewers === 0) {
     errors.push(
-      `Protected production environment '${requirement.name}' must retain required reviewer protection.`,
+      `Protected environment '${requirement.name}' must retain required reviewer protection.`,
     );
   }
   return errors;
 }
 
 function missingEnvironmentError(name) {
-  return `GitHub Environment '${name}' is not configured in '${EXPECTED_REPOSITORY}'; create it in repository Settings > Environments before CD runs so jobs cannot implicitly create an unprotected environment.`;
+  return `GitHub Environment '${name}' is not configured in '${EXPECTED_REPOSITORY}'; create it in repository Settings > Environments with required protection before credential-bearing jobs run so jobs cannot implicitly create an unprotected environment.`;
+}
+
+export async function validateProvisioningEnvironment({
+  config,
+  fetchImpl = globalThis.fetch,
+  apiBase = 'https://api.github.com',
+  token,
+}) {
+  if (typeof fetchImpl !== 'function') {
+    throw new TypeError(
+      'A fetch implementation is required to validate provisioning environment protection.',
+    );
+  }
+  const requirements = getEnvironmentRequirements(config).filter(
+    (requirement) =>
+      requirement.app === 'infrastructure' &&
+      requirement.operation === 'provisioning',
+  );
+  if (requirements.length !== 1) {
+    throw new Error(
+      'Deployment registry must declare exactly one protected provisioning environment.',
+    );
+  }
+  const requirement = requirements[0];
+  if (requirement.protection !== 'protected') {
+    throw new Error(
+      `Provisioning environment '${requirement.name}' must be declared protected.`,
+    );
+  }
+  const environments = await listRepositoryEnvironments({
+    fetchImpl,
+    apiBase,
+    token,
+  });
+  const environment = environments.find(
+    (entry) => entry.name === requirement.name,
+  );
+  if (!environment) {
+    throw new Error(missingEnvironmentError(requirement.name));
+  }
+  const errors = collectProtectionErrors(requirement, environment);
+  if (errors.length > 0) {
+    throw new Error(errors.join(' '));
+  }
+  await validateBranchPolicy({
+    environment,
+    fetchImpl,
+    apiBase,
+    token,
+    requireExactMain: true,
+  });
+  return {
+    validated: true,
+    repository: EXPECTED_REPOSITORY,
+    environment: {
+      name: requirement.name,
+      app: requirement.app,
+      operation: requirement.operation,
+      protection: requirement.protection,
+      approvalRequired: countReviewers(environment) > 0,
+      waitTimerMinutes: waitTimerMinutes(environment),
+      branchPolicy: {
+        customBranchPolicies: true,
+        exactMainOnly: true,
+      },
+    },
+  };
 }
 
 // Validates the actual repository environments before any credential-bearing

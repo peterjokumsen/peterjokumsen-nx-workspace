@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getEnvironmentRequirements, loadDeploymentConfig } from './config.mjs';
-import { validateGitHubEnvironments } from './environments.mjs';
+import {
+  validateGitHubEnvironments,
+  validateProvisioningEnvironment,
+} from './environments.mjs';
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const config = loadDeploymentConfig(workspaceRoot);
@@ -47,17 +50,37 @@ function mockFetch(environments, { status = 200, branchPolicies = {} } = {}) {
   return { fetchImpl, requests };
 }
 
-test('environment requirements classify cleanup automatic and protected production', () => {
+test('environment requirements classify cleanup/what-if automatic and protected production/provisioning', () => {
   const requirements = getEnvironmentRequirements(config);
-  assert.equal(requirements.length, 10);
+  assert.equal(requirements.length, 12);
   for (const requirement of requirements) {
-    if (requirement.operation === 'cleanup') {
+    if (
+      requirement.operation === 'cleanup' ||
+      requirement.operation === 'what-if'
+    ) {
       assert.equal(requirement.protection, 'automatic');
     }
-    if (requirement.name === 'family-quest-production') {
+    if (
+      requirement.name === 'family-quest-production' ||
+      requirement.name === 'azure-provisioning'
+    ) {
       assert.equal(requirement.protection, 'protected');
     }
   }
+  assert.ok(
+    requirements.some(
+      (requirement) =>
+        requirement.name === 'azure-what-if' &&
+        requirement.app === 'infrastructure',
+    ),
+  );
+  assert.ok(
+    requirements.some(
+      (requirement) =>
+        requirement.name === 'azure-provisioning' &&
+        requirement.app === 'infrastructure',
+    ),
+  );
 });
 
 test('validates actual environment existence and protection before execution', async () => {
@@ -65,7 +88,7 @@ test('validates actual environment existence and protection before execution', a
   const { fetchImpl, requests } = mockFetch(conditionEnv(requirements));
   const result = await validateGitHubEnvironments({ config, fetchImpl });
   assert.equal(result.validated, true);
-  assert.equal(result.environments.length, 10);
+  assert.equal(result.environments.length, 12);
   assert.match(
     requests[0],
     /\/repos\/peterjokumsen\/peterjokumsen-nx-workspace\/environments/,
@@ -97,7 +120,7 @@ test('fails closed on unprotected required production or protection on cleanup',
       config,
       fetchImpl: mockFetch(unprotected).fetchImpl,
     }),
-    /Protected production environment 'family-quest-production' must retain required reviewer protection/,
+    /Protected environment 'family-quest-production' must retain required reviewer protection/,
   );
 
   const protectedCleanup = conditionEnv(requirements).map((env) =>
@@ -129,6 +152,35 @@ test('fails closed on unprotected required production or protection on cleanup',
       fetchImpl: mockFetch(delayedCleanup).fetchImpl,
     }),
     /Cleanup environment 'bullet-journal-cleanup' must execute automatically.*wait timer/,
+  );
+
+  const protectedWhatIf = conditionEnv(requirements).map((env) =>
+    env.name === 'azure-what-if'
+      ? {
+          ...env,
+          protection_rules: [
+            { type: 'required_reviewers', reviewers: [{ type: 'User' }] },
+          ],
+        }
+      : env,
+  );
+  await assert.rejects(
+    validateGitHubEnvironments({
+      config,
+      fetchImpl: mockFetch(protectedWhatIf).fetchImpl,
+    }),
+    /Automatic environment 'azure-what-if' must execute automatically/,
+  );
+
+  const unprotectedProvisioning = conditionEnv(requirements).map((env) =>
+    env.name === 'azure-provisioning' ? { ...env, protection_rules: [] } : env,
+  );
+  await assert.rejects(
+    validateGitHubEnvironments({
+      config,
+      fetchImpl: mockFetch(unprotectedProvisioning).fetchImpl,
+    }),
+    /Protected environment 'azure-provisioning' must retain required reviewer protection/,
   );
 });
 
@@ -216,6 +268,197 @@ test('preflight rejects malformed environment payloads instead of assuming absen
       }),
     }),
     /missing the environments list/,
+  );
+});
+
+function provisioningEnvironment(overrides = {}) {
+  return {
+    name: 'azure-provisioning',
+    protection_rules: [
+      { type: 'required_reviewers', reviewers: [{ type: 'User' }] },
+    ],
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+    ...overrides,
+  };
+}
+
+test('provisioning preflight requires protected environment with exact main branch policy', async () => {
+  const environment = provisioningEnvironment();
+  const { fetchImpl, requests } = mockFetch([environment], {
+    branchPolicies: { 'azure-provisioning': [{ name: 'main' }] },
+  });
+  const result = await validateProvisioningEnvironment({
+    config,
+    fetchImpl,
+    token: 'test-token',
+  });
+  assert.equal(result.validated, true);
+  assert.equal(result.repository, 'peterjokumsen/peterjokumsen-nx-workspace');
+  assert.equal(result.environment.name, 'azure-provisioning');
+  assert.equal(result.environment.protection, 'protected');
+  assert.equal(result.environment.approvalRequired, true);
+  assert.deepEqual(result.environment.branchPolicy, {
+    customBranchPolicies: true,
+    exactMainOnly: true,
+  });
+  assert.ok(
+    requests.some((url) =>
+      url.includes(
+        '/environments/azure-provisioning/deployment-branch-policies',
+      ),
+    ),
+  );
+});
+
+test('provisioning preflight fails closed on missing, malformed or weakened protection', async () => {
+  await assert.rejects(
+    validateProvisioningEnvironment({
+      config,
+      fetchImpl: mockFetch([]).fetchImpl,
+    }),
+    /GitHub Environment 'azure-provisioning' is not configured.*Settings > Environments/,
+  );
+
+  const badProtectionCases = [
+    {
+      overrides: { protection_rules: 'not-an-array' },
+      pattern: /malformed protection rules/,
+    },
+    {
+      overrides: { protection_rules: [] },
+      pattern: /must retain required reviewer protection/,
+    },
+    {
+      overrides: {
+        protection_rules: [
+          { type: 'required_reviewers', reviewers: [{ type: 'User' }] },
+        ],
+      },
+      branchPolicies: { 'azure-provisioning': [{ name: 'main' }] },
+      pattern: /must retain required reviewer protection/,
+      unprotected: true,
+    },
+    {
+      overrides: {
+        protection_rules: [
+          { type: 'required_reviewers', reviewers: 'not-an-array' },
+        ],
+      },
+      pattern: /malformed required reviewer/,
+    },
+    {
+      overrides: {
+        protection_rules: [{ type: 'required_reviewers', reviewers: [null] }],
+      },
+      pattern: /malformed required reviewer/,
+    },
+  ];
+  for (const entry of badProtectionCases) {
+    const environment =
+      entry.unprotected === true
+        ? provisioningEnvironment({ protection_rules: [] })
+        : provisioningEnvironment(entry.overrides);
+    await assert.rejects(
+      validateProvisioningEnvironment({
+        config,
+        fetchImpl: mockFetch([environment], {
+          branchPolicies: entry.branchPolicies ?? {
+            'azure-provisioning': [{ name: 'main' }],
+          },
+        }).fetchImpl,
+      }),
+      entry.pattern,
+    );
+  }
+
+  const policyCases = [
+    {
+      policy: null,
+      pattern: /must restrict deployments to exact 'main'/,
+    },
+    {
+      policy: { protected_branches: true, custom_branch_policies: false },
+      pattern: /must restrict deployments to exact 'main'/,
+    },
+    {
+      policy: { protected_branches: true, custom_branch_policies: true },
+      pattern: /must restrict deployments to exact 'main'/,
+    },
+  ];
+  for (const entry of policyCases) {
+    await assert.rejects(
+      validateProvisioningEnvironment({
+        config,
+        fetchImpl: mockFetch([
+          provisioningEnvironment({ deployment_branch_policy: entry.policy }),
+        ]).fetchImpl,
+      }),
+      entry.pattern,
+    );
+  }
+
+  const branchCases = [
+    { branches: [], pattern: /must allow only exact 'main'; found none/ },
+    { branches: [{ name: '*' }], pattern: /must allow only exact 'main'/ },
+    {
+      branches: [{ name: 'main' }, { name: 'feature/*' }],
+      pattern: /must allow only exact 'main'/,
+    },
+    {
+      branches: [{ name: 'release' }],
+      pattern: /must allow only exact 'main'/,
+    },
+  ];
+  for (const entry of branchCases) {
+    await assert.rejects(
+      validateProvisioningEnvironment({
+        config,
+        fetchImpl: mockFetch([provisioningEnvironment()], {
+          branchPolicies: { 'azure-provisioning': entry.branches },
+        }).fetchImpl,
+      }),
+      entry.pattern,
+    );
+  }
+});
+
+test('provisioning preflight fails closed on malformed or inaccessible GitHub API responses', async () => {
+  await assert.rejects(
+    validateProvisioningEnvironment({
+      config,
+      fetchImpl: mockFetch([provisioningEnvironment()], {
+        branchPolicies: { 'azure-provisioning': 'not-an-array' },
+      }).fetchImpl,
+    }),
+    /malformed branch policy list/,
+  );
+  await assert.rejects(
+    validateProvisioningEnvironment({
+      config,
+      fetchImpl: mockFetch([provisioningEnvironment()], {
+        branchPolicies: { 'azure-provisioning': [null] },
+      }).fetchImpl,
+    }),
+    /malformed branch policy entry/,
+  );
+  await assert.rejects(
+    validateProvisioningEnvironment({
+      config,
+      fetchImpl: mockFetch([], { status: 403 }).fetchImpl,
+    }),
+    /HTTP 403; refusing deployment/,
+  );
+  await assert.rejects(
+    validateProvisioningEnvironment({
+      config,
+      fetchImpl: async () => {
+        throw new Error('network down');
+      },
+    }),
+    /GitHub Environments API request failed: network down/,
   );
 });
 

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { getEnvironmentSecretNames } from '../deployment/identities.mjs';
 import {
   CI_WORKFLOW_PATH,
   MANIFEST_ARTIFACT_NAME,
@@ -15,13 +16,24 @@ const deploy = readFileSync(
   join(workspaceRoot, '.github/workflows/deploy.yml'),
   'utf8',
 );
-const deployIsolated = readFileSync(
-  join(workspaceRoot, '.github/workflows/_deploy-isolated.yml'),
+const deployProject = readFileSync(
+  join(workspaceRoot, '.github/workflows/_deploy-project.yml'),
+  'utf8',
+);
+const infrastructureWorkflow = readFileSync(
+  join(workspaceRoot, '.github/workflows/_infrastructure.yml'),
+  'utf8',
+);
+const provisionWorkflow = readFileSync(
+  join(workspaceRoot, '.github/workflows/provision-infrastructure.yml'),
   'utf8',
 );
 const cleanup = readFileSync(
   join(workspaceRoot, '.github/workflows/cleanup-previews.yml'),
   'utf8',
+);
+const registry = JSON.parse(
+  readFileSync(join(workspaceRoot, '.github/deployment/apps.json'), 'utf8'),
 );
 const packageJson = JSON.parse(
   readFileSync(join(workspaceRoot, 'package.json'), 'utf8'),
@@ -178,85 +190,631 @@ test('CD trigger uses the exact stable CI workflow name, not a trigger pattern',
   assert.doesNotMatch(cleanup, /workflow_run:/);
 });
 
-test('CD run names identify the originating CI run', () => {
+test('CD run names identify the originating CI run and cleanup event', () => {
   assert.match(deploy, /^name: CD$/m);
+  assert.match(deploy, /^run-name: >-/m);
+  assert.match(deploy, /github\.event\.workflow_run\.display_title/);
   assert.match(
     deploy,
-    /^run-name: >-\n  Deploy: \$\{\{ github\.event\.workflow_run\.display_title \}\}\n  \(CI #\$\{\{ github\.event\.workflow_run\.run_number \}\}\)$/m,
+    /format\('\(CI #\{0\}\)', github\.event\.workflow_run\.run_number\)/,
+  );
+  assert.match(deploy, /Cleanup: PR #/);
+});
+
+test('CD calls one reusable project group per registry application without matrices', () => {
+  const projects = [
+    ['deploy_blog', 'blog', 'Blog', 'shared', 'project_blog'],
+    [
+      'deploy_bb_score',
+      'bb-score',
+      'Baseball Score',
+      'shared',
+      'project_bb_score',
+    ],
+    [
+      'deploy_bullet_journal',
+      'bullet-journal',
+      'Bullet Journal',
+      'shared',
+      'project_bullet_journal',
+    ],
+    [
+      'deploy_family_quest',
+      'family-quest',
+      'Family Quest',
+      'isolated',
+      'project_family_quest',
+    ],
+  ];
+  assert.doesNotMatch(deploy, /^    strategy:/m);
+  assert.doesNotMatch(deploy, /matrix\./);
+  for (const [jobId, app, label, profile, output] of projects) {
+    const caller = jobBlock(deploy, jobId);
+    assert.match(caller, new RegExp(`^    name: '${label}'$`, 'm'));
+    assert.match(caller, /uses: \.\/\.github\/workflows\/_deploy-project\.yml/);
+    assert.match(caller, new RegExp(`app: ${app}\n`));
+    assert.match(caller, new RegExp(`label: ${label}\n`));
+    assert.match(caller, new RegExp(`credential_profile: ${profile}\n`));
+    assert.ok(
+      caller.includes(
+        `binding: \${{ needs.prepare_deployment.outputs.${output} }}`,
+      ),
+    );
+    assert.match(
+      caller,
+      /needs\.prepare_deployment\.outputs\.validated == 'true'/,
+    );
+    assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps):/m);
+    assert.doesNotMatch(caller, /^\s+secrets: inherit$/m);
+    assert.doesNotMatch(caller, /^    secrets:/m);
+    const appConfig = registry.applications.find((entry) => entry.name === app);
+    const operations =
+      profile === 'isolated'
+        ? ['production']
+        : ['preview', 'cleanup', 'production'];
+    for (const operation of operations) {
+      const environment =
+        appConfig.environments[operation === 'preview' ? 'preview' : operation];
+      const names = getEnvironmentSecretNames(environment);
+      const prefix = `${operation}_azure`;
+      assert.match(
+        caller,
+        new RegExp(`${prefix}_client_id_secret: ${names.clientId}(?=\n)`),
+      );
+      assert.match(
+        caller,
+        new RegExp(`${prefix}_tenant_id_secret: ${names.tenantId}(?=\n)`),
+      );
+      assert.match(
+        caller,
+        new RegExp(
+          `${prefix}_subscription_id_secret: ${names.subscriptionId}(?=\n)`,
+        ),
+      );
+    }
+  }
+  assert.doesNotMatch(
+    deploy,
+    /secrets\.(?:AZURE_|FAMILY_QUEST_|[A-Z0-9_]+_AZURE_)/,
+  );
+  assert.doesNotMatch(deploy, /secrets:/);
+  const familyQuestCaller = jobBlock(deploy, 'deploy_family_quest');
+  assert.match(
+    familyQuestCaller,
+    /production_azure_client_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID(?=\n)/,
+  );
+  assert.match(
+    familyQuestCaller,
+    /production_azure_tenant_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID(?=\n)/,
+  );
+  assert.match(
+    familyQuestCaller,
+    /production_azure_subscription_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID(?=\n)/,
+  );
+  assert.doesNotMatch(familyQuestCaller, /preview_azure_|cleanup_azure_/);
+  for (const jobId of [
+    'deploy_blog',
+    'deploy_bb_score',
+    'deploy_bullet_journal',
+  ]) {
+    assert.doesNotMatch(jobBlock(deploy, jobId), /FAMILY_QUEST/);
+  }
+});
+
+test('reusable project workflow exposes three conditional stage jobs with trusted checkout first', () => {
+  assert.match(deployProject, /on:\n  workflow_call:/);
+  assert.doesNotMatch(deployProject, /^\s+secrets: inherit$/m);
+  assert.doesNotMatch(deployProject, /matrix:/);
+  assert.doesNotMatch(deployProject, /^    secrets:/m);
+  for (const prefix of ['preview', 'cleanup', 'production']) {
+    for (const slot of ['client_id', 'tenant_id', 'subscription_id']) {
+      const inputName = `${prefix}_azure_${slot}_secret`;
+      assert.match(
+        deployProject,
+        new RegExp(
+          `^      ${inputName}:\n        type: string\n        required: false\n        default: ''$`,
+          'm',
+        ),
+      );
+    }
+  }
+  const stages = [
+    ['staging_or_pr', 'Staging / PR deployment', 'preview'],
+    ['cleanup', 'PR cleanup', 'cleanup'],
+    ['production', 'Production deployment', 'production'],
+  ];
+  for (const [jobId, stageName, operation] of stages) {
+    const block = jobBlock(deployProject, jobId);
+    assert.match(
+      block,
+      new RegExp(
+        `^    name: '\\$\\{\\{ inputs\\.label \\}\\} · ${stageName}'$`,
+        'm',
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `fromJSON\\(inputs\\.binding\\)\\.${operation}\\.authorized == true`,
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `fromJSON\\(inputs\\.binding\\)\\.${operation}\\.credentialProfile == inputs\\.credential_profile`,
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `environment: \\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.environmentName \\}\\}`,
+      ),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `group: cd-\\$\\{\\{ inputs\\.app \\}\\}-\\$\\{\\{ fromJSON\\(inputs\\.binding\\)\\.${operation}\\.concurrencyKey \\}\\}\n      cancel-in-progress: false`,
+      ),
+    );
+    assert.match(block, /id-token: write/);
+    assert.match(
+      block,
+      new RegExp(`secrets\\[inputs\\.${operation}_azure_client_id_secret\\]`),
+    );
+    assert.match(
+      block,
+      new RegExp(`secrets\\[inputs\\.${operation}_azure_tenant_id_secret\\]`),
+    );
+    assert.match(
+      block,
+      new RegExp(
+        `secrets\\[inputs\\.${operation}_azure_subscription_id_secret\\]`,
+      ),
+    );
+    assert.match(block, /scripts\/deployment\/credentials\.mjs/);
+    assert.match(
+      block,
+      new RegExp(
+        `binding: \\$\\{\\{ toJSON\\(fromJSON\\(inputs\\.binding\\)\\.${operation}\\) \\}\\}`,
+      ),
+    );
+    assert.doesNotMatch(block, /binding: \$\{\{ inputs\.binding \}\}/);
+    for (const other of ['preview', 'cleanup', 'production'].filter(
+      (prefix) => prefix !== operation,
+    )) {
+      assert.doesNotMatch(
+        block,
+        new RegExp(`secrets\\[inputs\\.${other}_azure_`),
+      );
+    }
+    const checkoutIndex = block.indexOf(
+      "name: 'Checkout trusted workspace 📥'",
+    );
+    const firstLocalAction = block.indexOf('uses: ./.github/actions/');
+    assert.ok(
+      checkoutIndex !== -1,
+      `${jobId} must check out trusted workspace`,
+    );
+    assert.ok(
+      checkoutIndex < firstLocalAction,
+      `${jobId} must check out before invoking local composite actions`,
+    );
+    assert.match(
+      block,
+      /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
+    );
+    assert.match(block, /Revalidate .*before credentials/);
+  }
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /Revalidate route before deployment/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'production'),
+    /github\.event\.workflow_run\.head_branch == 'main'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.deployEnvironment != 'production'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.deployEnvironment == format\('\{0\}', fromJSON\(inputs\.binding\)\.preview\.prNumber\)/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.swaName != ''/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'production'),
+    /fromJSON\(inputs\.binding\)\.production\.deployEnvironment == 'production'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /fromJSON\(inputs\.binding\)\.cleanup\.deployEnvironment != 'production'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /fromJSON\(inputs\.binding\)\.cleanup\.deployEnvironment == format\('\{0\}', fromJSON\(inputs\.binding\)\.cleanup\.prNumber\)/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /pull-request-number: \$\{\{ fromJSON\(inputs\.binding\)\.preview\.prNumber \}\}/,
+  );
+  assert.doesNotMatch(deployProject, /resource-exists: unknown/);
+  assert.doesNotMatch(deployProject, /preview-static-web-app|preview-swa-rg/);
+  assert.equal(
+    existsSync(join(workspaceRoot, '.biceps', 'preview-swa.bicep')),
+    false,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.headSha == github\.event\.workflow_run\.head_sha/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.runAttempt == format\('\{0\}', github\.event\.workflow_run\.run_attempt\)/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /sha: \$\{\{ fromJSON\(inputs\.binding\)\.preview\.artifactSha \}\}/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
   );
 });
 
-test('CD matrix job names identify the application without matrix metadata', () => {
-  assert.match(
-    jobBlock(deploy, 'deploy_shared'),
-    /^    name: '🚀 Deploy \$\{\{ matrix\.app \}\}'$/m,
+test('deployment action is app-only, verifies the existing SWA and never runs Bicep', () => {
+  const action = readFileSync(
+    join(workspaceRoot, '.github/actions/deploy-app-artifact/action.yml'),
+    'utf8',
   );
-  assert.match(
-    jobBlock(deploy, 'deploy_isolated'),
-    /^    name: '🔐 \$\{\{ matrix\.label \}\}'$/m,
+  assert.match(action, /pull-request-number:/);
+  assert.doesNotMatch(action, /provisioning-authorized:/);
+  assert.doesNotMatch(action, /infrastructure-changed:/);
+  assert.match(action, /Verify existing SWA resource/);
+  assert.match(action, /Normal application deployments are app-only/);
+  assert.match(action, /Run the trusted-main infrastructure what-if plan/);
+  assert.match(action, /az staticwebapp show --name "\$swa_name"/);
+  assert.match(action, /az staticwebapp environment show/);
+  assert.doesNotMatch(
+    action,
+    /az deployment sub create|az deployment sub what-if/,
   );
+  assert.doesNotMatch(action, /preview-static-web-app|preview-swa-rg/);
+  assert.match(action, /refusing to report a production link/);
 });
 
-test('isolated display rows cannot start a protected job without trusted authorization', () => {
-  const caller = jobBlock(deploy, 'deploy_isolated');
-  assert.match(caller, /outputs\.validated == 'true'/);
-  assert.match(caller, /matrix_isolated_display != '\[\]'/);
+test('CD wires trusted-main infrastructure what-if only for changed infrastructure with what-if secret names', () => {
+  const prepare = jobBlock(deploy, 'prepare_deployment');
+  assert.match(
+    prepare,
+    /infrastructure_changed: \$\{\{ steps\.route\.outputs\.infrastructure_changed \}\}/,
+  );
+  const caller = jobBlock(deploy, 'infrastructure_what_if');
   assert.match(
     caller,
-    /fromJSON\(needs\.prepare_deployment\.outputs\.matrix_isolated_display\)/,
+    /needs\.prepare_deployment\.outputs\.infrastructure_changed == 'true'/,
   );
-  assert.match(caller, /deploy_enabled: \$\{\{ matrix\.deployEnabled \}\}/);
-  assert.match(caller, /uses: \.\/\.github\/workflows\/_deploy-isolated\.yml/);
-  assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps|secrets):/m);
+  assert.match(caller, /needs\.prepare_deployment\.outputs\.event == 'push'/);
+  assert.match(
+    caller,
+    /needs\.prepare_deployment\.outputs\.validated == 'true'/,
+  );
+  assert.match(caller, /uses: \.\/\.github\/workflows\/_infrastructure\.yml/);
+  assert.match(caller, /operation: what-if/);
+  assert.match(
+    caller,
+    /commit_sha: \$\{\{ needs\.prepare_deployment\.outputs\.sha \}\}/,
+  );
+  assert.match(
+    caller,
+    /ci_run_id: \$\{\{ needs\.prepare_deployment\.outputs\.run_id \}\}/,
+  );
+  assert.match(
+    caller,
+    /what_if_azure_client_id_secret: AZURE_WHAT_IF_AZURE_CLIENT_ID/,
+  );
+  assert.match(
+    caller,
+    /what_if_azure_tenant_id_secret: AZURE_WHAT_IF_AZURE_TENANT_ID/,
+  );
+  assert.match(
+    caller,
+    /what_if_azure_subscription_id_secret: AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID/,
+  );
+  assert.match(
+    caller,
+    /what_if_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY/,
+  );
+  assert.match(caller, /provisioning_plan_integrity_key_secret: ''/);
+  assert.doesNotMatch(caller, /AZURE_PROVISIONING_/);
+  assert.doesNotMatch(caller, /secrets:/);
+});
 
-  assert.match(deployIsolated, /on:\n  workflow_call:/);
+test('reusable infrastructure workflow isolates read-only what-if and approved provisioning identities', () => {
+  assert.match(infrastructureWorkflow, /on:\n  workflow_call:/);
+  assert.doesNotMatch(infrastructureWorkflow, /^\s+secrets: inherit$/m);
+  assert.doesNotMatch(infrastructureWorkflow, /^    secrets:/m);
+  const whatIf = jobBlock(infrastructureWorkflow, 'what_if');
+  assert.match(whatIf, /environment: azure-what-if/);
+  assert.doesNotMatch(whatIf, /environment: azure-provisioning/);
   assert.match(
-    deployIsolated,
-    /deploy_enabled:\n        type: boolean\n        required: true/,
-  );
-  const protectedJob = jobBlock(deployIsolated, 'deploy');
-  const condition = protectedJob
-    .split('    if: |\n')[1]
-    .split('    runs-on:')[0]
-    .trim()
-    .replace(/\s+/g, ' ');
-  assert.equal(
-    condition,
-    "inputs.deploy_enabled == true && inputs.app != '' && " +
-      "inputs.environment_name != '' && inputs.deploy_environment != '' && " +
-      "inputs.event == 'push' && github.event_name == 'workflow_run' && " +
-      "github.ref == 'refs/heads/main' && " +
-      "github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) && " +
-      "github.event.workflow_run.conclusion == 'success' && " +
-      "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && " +
-      'github.event.workflow_run.repository.full_name == github.repository && ' +
-      'github.event.workflow_run.head_repository.full_name == github.repository && ' +
-      "inputs.run_id == format('{0}', github.event.workflow_run.id) && " +
-      'inputs.sha == github.event.workflow_run.head_sha',
+    whatIf,
+    /inputs\.what_if_azure_client_id_secret == 'AZURE_WHAT_IF_AZURE_CLIENT_ID'/,
   );
   assert.match(
-    protectedJob,
-    /environment: \$\{\{ inputs\.environment_name \}\}/,
+    whatIf,
+    /inputs\.what_if_azure_tenant_id_secret == 'AZURE_WHAT_IF_AZURE_TENANT_ID'/,
   );
-  assert.match(protectedJob, /id-token: write/);
-  assert.match(protectedJob, /run-id: \$\{\{ inputs\.run_id \}\}/);
+  assert.match(
+    whatIf,
+    /inputs\.what_if_azure_subscription_id_secret == 'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID'/,
+  );
+  assert.match(
+    whatIf,
+    /inputs\.what_if_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY'/,
+  );
+  assert.match(whatIf, /inputs\.provisioning_plan_integrity_key_secret == ''/);
+  assert.match(whatIf, /github\.event_name == 'workflow_run'/);
+  assert.match(whatIf, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(whatIf, /github\.event\.workflow_run\.head_branch == 'main'/);
+  assert.match(
+    whatIf,
+    /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/,
+  );
+  assert.match(
+    whatIf,
+    /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
+  );
+  assert.match(whatIf, /scripts\/deployment\/infrastructure\.mjs check-cli/);
+  assert.match(whatIf, /scripts\/deployment\/infrastructure\.mjs plan/);
+  assert.match(whatIf, /--commit-sha "\$COMMIT_SHA"/);
+  assert.match(whatIf, /secrets\[inputs\.what_if_azure_client_id_secret\]/);
+  assert.match(whatIf, /secrets\[inputs\.what_if_azure_tenant_id_secret\]/);
+  assert.match(
+    whatIf,
+    /secrets\[inputs\.what_if_azure_subscription_id_secret\]/,
+  );
+  assert.match(whatIf, /secrets\[inputs\.what_if_plan_integrity_key_secret\]/);
+  assert.match(whatIf, /INFRASTRUCTURE_PLAN_INTEGRITY_KEY/);
+  assert.match(whatIf, /Verify plan integrity key/);
+  assert.doesNotMatch(whatIf, /secrets\[inputs\.provisioning_/);
+  assert.doesNotMatch(
+    whatIf,
+    /az deployment sub create|infrastructure\.mjs provision/,
+  );
+  assert.match(whatIf, /name: infrastructure-plan/);
+  assert.match(whatIf, /if: always\(\) && \(steps\.plan\.outcome != 'success'/);
+
+  const provision = jobBlock(infrastructureWorkflow, 'provision');
+  assert.match(provision, /environment: azure-provisioning/);
+  assert.doesNotMatch(provision, /environment: azure-what-if/);
+  assert.match(provision, /github\.event_name == 'workflow_dispatch'/);
+  assert.match(provision, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    provision,
+    /github\.workflow_ref == format\('\{0\}\/\.github\/workflows\/provision-infrastructure\.yml@refs\/heads\/main', github\.repository\)/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_azure_client_id_secret == 'AZURE_PROVISIONING_AZURE_CLIENT_ID'/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_azure_tenant_id_secret == 'AZURE_PROVISIONING_AZURE_TENANT_ID'/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_azure_subscription_id_secret == 'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID'/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY'/,
+  );
+  assert.match(provision, /inputs\.what_if_plan_integrity_key_secret == ''/);
+  assert.match(
+    provision,
+    /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
+  );
+  assert.match(
+    provision,
+    /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
+  );
+  assert.match(
+    provision,
+    /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8/,
+  );
+  assert.match(provision, /run-id: \$\{\{ inputs\.plan_run_id \}\}/);
+  assert.match(provision, /name: infrastructure-plan/);
+  assert.match(provision, /actions\/runs\/\$\{PLAN_RUN_ID\}/);
+  assert.match(provision, /run\.path === "\.github\/workflows\/deploy\.yml"/);
+  assert.match(provision, /run\.head_sha === process\.argv\[2\]/);
+  assert.match(provision, /scripts\/deployment\/infrastructure\.mjs validate/);
+  assert.match(provision, /scripts\/deployment\/infrastructure\.mjs provision/);
+  assert.match(provision, /route-deployment\.mjs preflight-provisioning/);
+  assert.match(provision, /Verify plan integrity key/);
+  assert.match(provision, /Revalidate provisioning environment protection/);
+  assert.match(
+    provision,
+    /if: steps\.validate\.outputs\.action == 'provision'/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_azure_client_id_secret\]/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_azure_tenant_id_secret\]/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_azure_subscription_id_secret\]/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_plan_integrity_key_secret\]/,
+  );
+  assert.doesNotMatch(provision, /secrets\[inputs\.what_if_/);
+  const validateIndex = provision.indexOf(
+    'scripts/deployment/infrastructure.mjs validate',
+  );
+  const revalidateIndex = provision.indexOf(
+    'Revalidate provisioning environment protection',
+  );
+  const credentialsIndex = provision.indexOf(
+    'Verify environment-scoped credentials',
+  );
+  const loginIndex = provision.indexOf("name: 'AZ CLI login 🔑'");
+  assert.ok(
+    validateIndex !== -1 &&
+      validateIndex < revalidateIndex &&
+      revalidateIndex < credentialsIndex &&
+      credentialsIndex < loginIndex,
+  );
+  assert.match(
+    provision,
+    /EXPLICIT_SUBSCRIPTION: \$\{\{ inputs\.subscription \}\}/,
+  );
+  assert.match(
+    provision,
+    /if \[ "\$AZURE_SUBSCRIPTION_ID" != "\$EXPLICIT_SUBSCRIPTION" \]/,
+  );
+  assert.match(
+    provision,
+    /--plan-file "\$RUNNER_TEMP\/approved-plan\/\$APP\.json"/,
+  );
+  assert.match(provision, /--app "\$APP"/);
+  assert.match(provision, /--plan-run-id "\$PLAN_RUN_ID"/);
+});
+
+test('manual provisioning workflow is trusted-main dispatch only and never exposes what-if credentials', () => {
+  assert.match(provisionWorkflow, /^name: Provision infrastructure$/m);
+  assert.match(provisionWorkflow, /on:\n  workflow_dispatch:\n/);
+  assert.doesNotMatch(provisionWorkflow, /pull_request:|workflow_run:/);
+  for (const input of ['app', 'subscription', 'plan_run_id']) {
+    assert.match(
+      provisionWorkflow,
+      new RegExp(
+        `      ${input}:\\n        description:[^\\n]*\\n        required: true`,
+      ),
+    );
+  }
+  const preflight = jobBlock(provisionWorkflow, 'preflight');
+  assert.match(
+    preflight,
+    /github\.repository == 'peterjokumsen\/peterjokumsen-nx-workspace'/,
+  );
+  assert.match(preflight, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    preflight,
+    /permissions:\n      contents: read\n      actions: read\n    steps:/,
+  );
+  assert.doesNotMatch(preflight, /environment:/);
+  assert.doesNotMatch(preflight, /id-token:\s*write/);
+  assert.doesNotMatch(preflight, /secrets\[/);
+  assert.match(
+    preflight,
+    /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
+  );
+  assert.match(preflight, /route-deployment\.mjs preflight-provisioning/);
+  assert.match(preflight, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
+
+  const caller = jobBlock(provisionWorkflow, 'provision');
+  assert.match(caller, /needs: preflight/);
+  assert.match(caller, /needs\.preflight\.result == 'success'/);
+  assert.match(
+    caller,
+    /github\.repository == 'peterjokumsen\/peterjokumsen-nx-workspace'/,
+  );
+  assert.match(caller, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    caller,
+    /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
+  );
+  assert.match(caller, /uses: \.\/\.github\/workflows\/_infrastructure\.yml/);
+  assert.match(caller, /operation: provisioning/);
+  assert.match(
+    caller,
+    /provisioning_azure_client_id_secret: AZURE_PROVISIONING_AZURE_CLIENT_ID/,
+  );
+  assert.match(
+    caller,
+    /provisioning_azure_tenant_id_secret: AZURE_PROVISIONING_AZURE_TENANT_ID/,
+  );
+  assert.match(
+    caller,
+    /provisioning_azure_subscription_id_secret: AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID/,
+  );
+  assert.match(
+    caller,
+    /provisioning_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY/,
+  );
+  assert.match(caller, /what_if_plan_integrity_key_secret: ''/);
+  assert.doesNotMatch(caller, /AZURE_WHAT_IF_/);
+  assert.doesNotMatch(provisionWorkflow, /secrets:/);
+});
+
+test('prepare job validates actual environments and exposes per-project bindings', () => {
+  const prepare = jobBlock(deploy, 'prepare_deployment');
+  assert.match(prepare, /route-deployment\.mjs preflight/);
+  assert.match(prepare, /route-deployment\.mjs route/);
+  assert.match(
+    prepare,
+    /project_blog: \$\{\{ steps\.route\.outputs\.project_blog \}\}/,
+  );
+  assert.match(
+    prepare,
+    /project_bb_score: \$\{\{ steps\.route\.outputs\.project_bb_score \}\}/,
+  );
+  assert.match(
+    prepare,
+    /project_bullet_journal: \$\{\{ steps\.route\.outputs\.project_bullet_journal \}\}/,
+  );
+  assert.match(
+    prepare,
+    /project_family_quest: \$\{\{ steps\.route\.outputs\.project_family_quest \}\}/,
+  );
+  assert.match(
+    prepare,
+    /authorized_routes: \$\{\{ steps\.route\.outputs\.authorized_routes \}\}/,
+  );
+  assert.match(
+    prepare,
+    /repository: peterjokumsen\/peterjokumsen-nx-workspace/,
+  );
 });
 
 test('cross-run downloads have explicit read permissions and runtime-compatible pins', () => {
   for (const block of [
     jobBlock(deploy, 'prepare_deployment'),
-    jobBlock(deploy, 'deploy_shared'),
-    jobBlock(deployIsolated, 'deploy'),
+    jobBlock(deployProject, 'staging_or_pr'),
+    jobBlock(deployProject, 'production'),
   ]) {
     assert.match(
       block,
       /permissions:\n      contents: read\n      actions: read/,
     );
+  }
+  const revalidateAction = readFileSync(
+    join(workspaceRoot, '.github/actions/revalidate-project-route/action.yml'),
+    'utf8',
+  );
+  for (const content of [
+    jobBlock(deploy, 'prepare_deployment'),
+    revalidateAction,
+    jobBlock(deployProject, 'staging_or_pr'),
+    jobBlock(deployProject, 'production'),
+  ]) {
     assert.match(
-      block,
+      content,
       /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8/,
     );
-    assert.match(block, /github-token: \$\{\{ secrets.GITHUB_TOKEN \}\}/);
   }
   assert.match(jobBlock(deploy, 'prepare_deployment'), /pull-requests: read/);
   assert.match(

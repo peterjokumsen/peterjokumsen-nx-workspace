@@ -5,6 +5,10 @@
     "location": "westeurope",
     "commonParameters": {
       "location": "westeurope"
+    },
+    "environments": {
+      "whatIf": "azure-what-if",
+      "provisioning": "azure-provisioning"
     }
   },
   "applications": [

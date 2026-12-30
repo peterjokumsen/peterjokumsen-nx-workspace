@@ -1,0 +1,92 @@
+name: 'Revalidate Project Route 🔎'
+description: 'Revalidate a project operation binding against trusted live state before credential access'
+inputs:
+  app:
+    description: 'Registered application name'
+    required: true
+  operation:
+    description: 'preview, staging, cleanup or production'
+    required: true
+  binding:
+    description: 'JSON binding produced by trusted deployment routing'
+    required: true
+  context-file:
+    description: 'Path to the trusted GitHub event payload'
+    required: true
+  workspace-root:
+    description: 'Workspace root containing trusted deployment scripts'
+    required: false
+    default: '.'
+  run-id:
+    description: 'Originating successful CI run id (empty for cleanup)'
+    required: false
+    default: ''
+  pr-number:
+    description: 'Pull request number (empty for production)'
+    required: false
+    default: ''
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Download originating CI manifest 📥'
+      if: inputs.operation != 'cleanup'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ci-affected-manifest
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/ci-manifest
+
+    - name: 'Fetch current main SHA 🌿'
+      if: inputs.operation == 'production'
+      id: main_sha
+      shell: bash
+      run: |
+        set -euo pipefail
+        sha=$(git ls-remote https://github.com/peterjokumsen/peterjokumsen-nx-workspace.git refs/heads/main | awk '{print $1}')
+        test -n "$sha"
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+    - name: 'Fetch live pull request state 📋'
+      if: inputs.operation == 'preview' || inputs.operation == 'staging' || inputs.operation == 'cleanup'
+      id: pr_state
+      shell: bash
+      env:
+        PR_NUMBER: ${{ inputs.pr-number }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        gh api "repos/peterjokumsen/peterjokumsen-nx-workspace/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr-state.json"
+        echo "path=$RUNNER_TEMP/pr-state.json" >> "$GITHUB_OUTPUT"
+
+    - name: 'Revalidate trusted route 🔎'
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        OPERATION: ${{ inputs.operation }}
+        BINDING: ${{ inputs.binding }}
+        CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+        PR_STATE_FILE: ${{ steps.pr_state.outputs.path }}
+        EVENT_PATH: ${{ inputs.context-file }}
+        MANIFEST: ${{ runner.temp }}/ci-manifest/ci-affected-manifest.json
+        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
+      run: |
+        set -euo pipefail
+        args=(
+          --app "$APP" --operation "$OPERATION" --binding "$BINDING"
+          --context-file "$EVENT_PATH" --workspace-root "$WORKSPACE_ROOT"
+        )
+        if [ "$OPERATION" = "cleanup" ]; then
+          mode=cleanup
+          args+=(--pr-state-file "$PR_STATE_FILE")
+        else
+          mode=route
+          args+=(--manifest "$MANIFEST")
+          if [ -n "${CURRENT_MAIN_SHA:-}" ]; then
+            args+=(--current-main-sha "$CURRENT_MAIN_SHA")
+          fi
+          if [ -n "${PR_STATE_FILE:-}" ]; then
+            args+=(--pr-state-file "$PR_STATE_FILE")
+          fi
+        fi
+        node scripts/deployment/revalidate-route.mjs "$mode" "${args[@]}"

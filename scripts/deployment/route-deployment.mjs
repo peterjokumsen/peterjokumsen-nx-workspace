@@ -1,11 +1,7 @@
 #!/usr/bin/env node
 import { validateCiManifest } from '../ci/affected-manifest.mjs';
 import { parseModeArgs, readJsonFile, runCliMain } from '../ci/cli-args.mjs';
-import {
-  compatibilityMatrixValues,
-  coreOutputValues,
-  writeResultOutput,
-} from '../ci/github-output.mjs';
+import { coreOutputValues, writeResultOutput } from '../ci/github-output.mjs';
 import { isRecord } from '../ci/validation.mjs';
 import {
   ENVIRONMENT_OPERATIONS,
@@ -19,9 +15,12 @@ import {
   getSwaResource,
   loadDeploymentConfig,
 } from './config.mjs';
-import { validateGitHubEnvironments } from './environments.mjs';
 import {
-  buildDisplayMatrices,
+  validateGitHubEnvironments,
+  validateProvisioningEnvironment,
+} from './environments.mjs';
+import { validateIdentityMatrix } from './identities.mjs';
+import {
   resolvePullRequestState,
   validatePushContext,
   validateWorkflowContext,
@@ -65,10 +64,7 @@ function fail(reason) {
     authorizedRoutes: [],
     bindingsByOperation: emptyBindings(),
     projectBindings: {},
-    matrix: [],
-    matrixShared: [],
-    matrixIsolated: [],
-    matrixIsolatedDisplay: [],
+    infrastructureChanged: false,
     summary: { registered: 0, authorized: 0, skipped: 0 },
   };
 }
@@ -343,6 +339,7 @@ function deniedProjectBinding(operation, route) {
     deployEnvironment: '',
     swaName: '',
     resourceGroup: '',
+    artifactName: '',
     runId: '',
     runAttempt: '',
     headSha: '',
@@ -367,6 +364,7 @@ function projectOperationBinding(route, operation) {
     deployEnvironment: route.deployEnvironment,
     swaName: route.swaName ?? '',
     resourceGroup: route.resourceGroup ?? '',
+    artifactName: route.artifactName ?? '',
     runId: route.runId ?? '',
     runAttempt: route.runAttempt ?? '',
     headSha: route.headSha ?? '',
@@ -438,12 +436,7 @@ function successResult({ result, manifest, routes, config, intents }) {
     authorizedRoutes,
     bindingsByOperation,
     projectBindings,
-    matrix: intents,
-    ...buildDisplayMatrices({
-      config,
-      intents,
-      manifest,
-    }),
+    infrastructureChanged: manifest.infrastructureChanged === true,
     summary: {
       registered: routes.length,
       authorized: authorizedRoutes.length,
@@ -689,6 +682,7 @@ function buildCleanupRoute({ app, prNumber }) {
 export function preflightEnvironmentRegistry(config) {
   const allowlisted = getAllowlistedEnvironments(config);
   const required = getRequiredEnvironments(config);
+  const identityMatrix = validateIdentityMatrix(config);
   const bindings = config.applications.map((app) => ({
     app: app.name,
     environments: { ...app.environments },
@@ -704,6 +698,7 @@ export function preflightEnvironmentRegistry(config) {
       (name) => !required.includes(name),
     ),
     bindings,
+    identityMatrix,
   };
 }
 
@@ -724,7 +719,7 @@ function githubOutputValues(result) {
     bindings_cleanup: JSON.stringify(bindings.cleanup ?? {}),
     bindings_production: JSON.stringify(bindings.production ?? {}),
     ...projectOutputs,
-    ...compatibilityMatrixValues(result),
+    infrastructure_changed: result.infrastructureChanged ? 'true' : 'false',
     summary: JSON.stringify(result.summary ?? {}),
   };
 }
@@ -732,6 +727,17 @@ function githubOutputValues(result) {
 function writeOutput(options, result) {
   writeResultOutput(options, result, githubOutputValues(result));
   return result;
+}
+
+function githubApiConfiguration(options) {
+  return {
+    fetchImpl: globalThis.fetch,
+    apiBase:
+      options.githubApiBase ??
+      process.env.DEPLOYMENT_GITHUB_API_BASE ??
+      'https://api.github.com',
+    token: options.githubToken ?? process.env.GITHUB_TOKEN,
+  };
 }
 
 async function runCli(argv) {
@@ -766,15 +772,22 @@ async function runCli(argv) {
       const registry = preflightEnvironmentRegistry(config);
       const environments = await validateGitHubEnvironments({
         config,
-        fetchImpl: globalThis.fetch,
-        apiBase:
-          options.githubApiBase ??
-          process.env.DEPLOYMENT_GITHUB_API_BASE ??
-          'https://api.github.com',
-        token: options.githubToken ?? process.env.GITHUB_TOKEN,
+        ...githubApiConfiguration(options),
       });
       result = { ...registry, ...environments };
       break;
+    }
+    case 'preflight-provisioning': {
+      result = await validateProvisioningEnvironment({
+        config,
+        ...githubApiConfiguration(options),
+      });
+      writeResultOutput(options, result, {
+        validated: 'true',
+        environment: result.environment.name,
+        protection: result.environment.protection,
+      });
+      return result;
     }
     default:
       throw new Error(`Unknown mode: ${mode ?? '(missing)'}`);

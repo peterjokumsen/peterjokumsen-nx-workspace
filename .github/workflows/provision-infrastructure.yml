@@ -1,0 +1,84 @@
+name: Provision infrastructure
+# Manual trusted-main provisioning entry point. The credential-free preflight
+# job verifies azure-provisioning exists with required reviewers and a custom
+# branch policy allowing only main before the protected reusable workflow job
+# is scheduled. The reusable job rechecks plan bindings and environment
+# protection after approval and before any Azure login or mutation.
+run-name: >-
+  Provision infrastructure: ${{ inputs.app }}
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'Registered eligible application to provision'
+        required: true
+        type: string
+      subscription:
+        description: 'Explicit subscription id matching the provisioning identity'
+        required: true
+        type: string
+      plan_run_id:
+        description: 'Trusted main CD what-if workflow run id containing the approved plan'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    name: 'Validate provisioning environment 🔐'
+    if: |
+      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/provision-infrastructure.yml@refs/heads/main', github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 'Validate azure-provisioning environment 🔐'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WORKSPACE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          node scripts/deployment/route-deployment.mjs preflight-provisioning \
+            --workspace-root "$WORKSPACE_ROOT"
+
+  provision:
+    name: 'Infrastructure provisioning'
+    needs: preflight
+    if: |
+      needs.preflight.result == 'success' &&
+      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/provision-infrastructure.yml@refs/heads/main', github.repository)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_infrastructure.yml
+    with:
+      operation: provisioning
+      commit_sha: ''
+      ci_run_id: ''
+      plan_run_id: ${{ inputs.plan_run_id }}
+      app: ${{ inputs.app }}
+      subscription: ${{ inputs.subscription }}
+      what_if_azure_client_id_secret: ''
+      what_if_azure_tenant_id_secret: ''
+      what_if_azure_subscription_id_secret: ''
+      provisioning_azure_client_id_secret: AZURE_PROVISIONING_AZURE_CLIENT_ID
+      provisioning_azure_tenant_id_secret: AZURE_PROVISIONING_AZURE_TENANT_ID
+      provisioning_azure_subscription_id_secret: AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID
+      what_if_plan_integrity_key_secret: ''
+      provisioning_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY

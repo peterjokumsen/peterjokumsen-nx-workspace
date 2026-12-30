@@ -1,0 +1,398 @@
+name: Infrastructure plan and provisioning
+# Reusable trusted-main infrastructure workflow. What-if is read-only under
+# azure-what-if with ProviderNoRbac and a version-gated Azure CLI. Provisioning
+# runs only after protected azure-provisioning approval on the credential-bearing
+# job, validates the exact approved plan artifact, revalidates live state with a
+# fresh what-if, then applies Incremental and verifies the existing SWA target.
+on:
+  workflow_call:
+    inputs:
+      operation:
+        description: 'what-if or provisioning'
+        type: string
+        required: true
+      commit_sha:
+        description: 'Exact trusted main commit from validated CD routing'
+        type: string
+        required: false
+        default: ''
+      ci_run_id:
+        description: 'Originating successful CI run id for manifest provenance'
+        type: string
+        required: false
+        default: ''
+      plan_run_id:
+        description: 'Trusted what-if workflow run id containing the approved plan'
+        type: string
+        required: false
+        default: ''
+      app:
+        description: 'Registered eligible application for provisioning'
+        type: string
+        required: false
+        default: ''
+      subscription:
+        description: 'Explicit subscription id matching the provisioning identity'
+        type: string
+        required: false
+        default: ''
+      what_if_azure_client_id_secret:
+        type: string
+        required: false
+        default: ''
+      what_if_azure_tenant_id_secret:
+        type: string
+        required: false
+        default: ''
+      what_if_azure_subscription_id_secret:
+        type: string
+        required: false
+        default: ''
+      provisioning_azure_client_id_secret:
+        type: string
+        required: false
+        default: ''
+      provisioning_azure_tenant_id_secret:
+        type: string
+        required: false
+        default: ''
+      provisioning_azure_subscription_id_secret:
+        type: string
+        required: false
+        default: ''
+      what_if_plan_integrity_key_secret:
+        type: string
+        required: false
+        default: ''
+      provisioning_plan_integrity_key_secret:
+        type: string
+        required: false
+        default: ''
+
+jobs:
+  what_if:
+    name: 'Infrastructure what-if'
+    if: |
+      inputs.operation == 'what-if' &&
+      inputs.commit_sha != '' &&
+      inputs.ci_run_id != '' &&
+      inputs.plan_run_id == '' &&
+      inputs.app == '' &&
+      inputs.subscription == '' &&
+      inputs.what_if_azure_client_id_secret == 'AZURE_WHAT_IF_AZURE_CLIENT_ID' &&
+      inputs.what_if_azure_tenant_id_secret == 'AZURE_WHAT_IF_AZURE_TENANT_ID' &&
+      inputs.what_if_azure_subscription_id_secret == 'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID' &&
+      inputs.provisioning_azure_client_id_secret == '' &&
+      inputs.provisioning_azure_tenant_id_secret == '' &&
+      inputs.provisioning_azure_subscription_id_secret == '' &&
+      inputs.what_if_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY' &&
+      inputs.provisioning_plan_integrity_key_secret == '' &&
+      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: azure-what-if
+    concurrency:
+      group: infrastructure-what-if-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 'Download originating CI manifest 📥'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ci-affected-manifest
+          run-id: ${{ inputs.ci_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ci-manifest
+
+      - name: 'Fetch current main SHA 🌿'
+        id: main_sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote https://github.com/peterjokumsen/peterjokumsen-nx-workspace.git refs/heads/main | awk '{print $1}')
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: 'Verify plan integrity key 🔐'
+        shell: bash
+        env:
+          PLAN_INTEGRITY_KEY: ${{ secrets[inputs.what_if_plan_integrity_key_secret] }}
+        run: |
+          set -euo pipefail
+          if [ "${#PLAN_INTEGRITY_KEY}" -lt 32 ]; then
+            echo "::error::Missing or short INFRASTRUCTURE_PLAN_INTEGRITY_KEY secret; configure a high-entropy value in the azure-what-if environment."
+            exit 1
+          fi
+
+      - name: 'Verify environment-scoped credentials 🔐'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets[inputs.what_if_azure_client_id_secret] }}
+          AZURE_TENANT_ID: ${{ secrets[inputs.what_if_azure_tenant_id_secret] }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets[inputs.what_if_azure_subscription_id_secret] }}
+        run: node scripts/deployment/credentials.mjs
+
+      - name: 'Verify supported Azure CLI version 🧪'
+        shell: bash
+        run: node scripts/deployment/infrastructure.mjs check-cli
+
+      - name: 'AZ CLI login 🔑'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ secrets[inputs.what_if_azure_client_id_secret] }}
+          tenant-id: ${{ secrets[inputs.what_if_azure_tenant_id_secret] }}
+          subscription-id: ${{ secrets[inputs.what_if_azure_subscription_id_secret] }}
+
+      - name: 'Run infrastructure what-if plan 🏗️'
+        id: plan
+        continue-on-error: true
+        shell: bash
+        env:
+          MANIFEST: ${{ runner.temp }}/ci-manifest/ci-affected-manifest.json
+          EVENT_PATH: ${{ github.event_path }}
+          CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          SUBSCRIPTION: ${{ secrets[inputs.what_if_azure_subscription_id_secret] }}
+          INFRASTRUCTURE_PLAN_INTEGRITY_KEY: ${{ secrets[inputs.what_if_plan_integrity_key_secret] }}
+          WORKSPACE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/infrastructure-plan"
+          node scripts/deployment/infrastructure.mjs plan \
+            --manifest "$MANIFEST" \
+            --context-file "$EVENT_PATH" \
+            --current-main-sha "$CURRENT_MAIN_SHA" \
+            --commit-sha "$COMMIT_SHA" \
+            --subscription "$SUBSCRIPTION" \
+            --workspace-root "$WORKSPACE_ROOT" \
+            --output-dir "$RUNNER_TEMP/infrastructure-plan" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: 'Upload redacted infrastructure plan 📤'
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: infrastructure-plan
+          path: ${{ runner.temp }}/infrastructure-plan
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 'Fail on rejected or incomplete infrastructure plan 🛑'
+        if: always() && (steps.plan.outcome != 'success' || steps.plan.outputs.rejected == 'true')
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::error::Infrastructure what-if failed or was rejected. Review the redacted plan summary; destructive, incomplete, indeterminate or stale plans must not be provisioned."
+          exit 1
+
+  provision:
+    name: 'Infrastructure provisioning'
+    if: |
+      inputs.operation == 'provisioning' &&
+      inputs.commit_sha == '' &&
+      inputs.ci_run_id == '' &&
+      inputs.plan_run_id != '' &&
+      inputs.app != '' &&
+      inputs.subscription != '' &&
+      inputs.what_if_azure_client_id_secret == '' &&
+      inputs.what_if_azure_tenant_id_secret == '' &&
+      inputs.what_if_azure_subscription_id_secret == '' &&
+      inputs.provisioning_azure_client_id_secret == 'AZURE_PROVISIONING_AZURE_CLIENT_ID' &&
+      inputs.provisioning_azure_tenant_id_secret == 'AZURE_PROVISIONING_AZURE_TENANT_ID' &&
+      inputs.provisioning_azure_subscription_id_secret == 'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID' &&
+      inputs.what_if_plan_integrity_key_secret == '' &&
+      inputs.provisioning_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY' &&
+      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/provision-infrastructure.yml@refs/heads/main', github.repository)
+    runs-on: ubuntu-latest
+    environment: azure-provisioning
+    concurrency:
+      group: infrastructure-provisioning
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: 'Checkout trusted workspace 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 'Fetch current main SHA 🌿'
+        id: main_sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote https://github.com/peterjokumsen/peterjokumsen-nx-workspace.git refs/heads/main | awk '{print $1}')
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: 'Verify plan integrity key 🔐'
+        shell: bash
+        env:
+          PLAN_INTEGRITY_KEY: ${{ secrets[inputs.provisioning_plan_integrity_key_secret] }}
+        run: |
+          set -euo pipefail
+          if [ "${#PLAN_INTEGRITY_KEY}" -lt 32 ]; then
+            echo "::error::Missing or short INFRASTRUCTURE_PLAN_INTEGRITY_KEY secret; configure a matching high-entropy value in the azure-provisioning environment."
+            exit 1
+          fi
+
+      - name: 'Validate dispatch inputs 🧭'
+        shell: bash
+        env:
+          APP: ${{ inputs.app }}
+          SUBSCRIPTION: ${{ inputs.subscription }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+        run: |
+          set -euo pipefail
+          case "$APP" in
+            ""|*[!a-z0-9-]*) echo "::error::Invalid app input."; exit 1 ;;
+            *) ;;
+          esac
+          case "$SUBSCRIPTION" in
+            ""|*[!A-Za-z0-9._-]*) echo "::error::Invalid subscription input."; exit 1 ;;
+            *) ;;
+          esac
+          case "$PLAN_RUN_ID" in
+            ""|*[!0-9]*) echo "::error::Invalid plan run id input."; exit 1 ;;
+            *) ;;
+          esac
+
+      - name: 'Verify plan workflow run provenance 🔎'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/peterjokumsen/peterjokumsen-nx-workspace/actions/runs/${PLAN_RUN_ID}" > "$RUNNER_TEMP/plan-run.json"
+          node -e '
+            const fs = require("node:fs");
+            const run = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const valid =
+              run.repository?.full_name === "peterjokumsen/peterjokumsen-nx-workspace" &&
+              run.path === ".github/workflows/deploy.yml" &&
+              run.event === "workflow_run" &&
+              run.head_branch === "main" &&
+              run.head_sha === process.argv[2] &&
+              run.conclusion === "success";
+            if (!valid) {
+              console.error("Plan workflow run provenance is not a trusted successful main CD run for the current commit.");
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/plan-run.json" "$CURRENT_MAIN_SHA"
+
+      - name: 'Download approved infrastructure plan 📥'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: infrastructure-plan
+          run-id: ${{ inputs.plan_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/approved-plan
+
+      - name: 'Validate approved plan binding 🔎'
+        id: validate
+        shell: bash
+        env:
+          APP: ${{ inputs.app }}
+          SUBSCRIPTION: ${{ inputs.subscription }}
+          CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          INFRASTRUCTURE_PLAN_INTEGRITY_KEY: ${{ secrets[inputs.provisioning_plan_integrity_key_secret] }}
+          WORKSPACE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          node scripts/deployment/infrastructure.mjs validate \
+            --plan-file "$RUNNER_TEMP/approved-plan/$APP.json" \
+            --app "$APP" \
+            --subscription "$SUBSCRIPTION" \
+            --current-main-sha "$CURRENT_MAIN_SHA" \
+            --plan-run-id "$PLAN_RUN_ID" \
+            --workspace-root "$WORKSPACE_ROOT" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: 'Revalidate provisioning environment protection 🔎'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WORKSPACE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          node scripts/deployment/route-deployment.mjs preflight-provisioning \
+            --workspace-root "$WORKSPACE_ROOT"
+
+      - name: 'Verify environment-scoped credentials 🔐'
+        if: steps.validate.outputs.action == 'provision'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets[inputs.provisioning_azure_client_id_secret] }}
+          AZURE_TENANT_ID: ${{ secrets[inputs.provisioning_azure_tenant_id_secret] }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets[inputs.provisioning_azure_subscription_id_secret] }}
+          EXPLICIT_SUBSCRIPTION: ${{ inputs.subscription }}
+        run: |
+          set -euo pipefail
+          node scripts/deployment/credentials.mjs
+          if [ "$AZURE_SUBSCRIPTION_ID" != "$EXPLICIT_SUBSCRIPTION" ]; then
+            echo "::error::Explicit subscription input does not match the environment-scoped provisioning identity subscription."
+            exit 1
+          fi
+
+      - name: 'Verify supported Azure CLI version 🧪'
+        if: steps.validate.outputs.action == 'provision'
+        shell: bash
+        run: node scripts/deployment/infrastructure.mjs check-cli
+
+      - name: 'AZ CLI login 🔑'
+        if: steps.validate.outputs.action == 'provision'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ secrets[inputs.provisioning_azure_client_id_secret] }}
+          tenant-id: ${{ secrets[inputs.provisioning_azure_tenant_id_secret] }}
+          subscription-id: ${{ secrets[inputs.provisioning_azure_subscription_id_secret] }}
+
+      - name: 'Revalidate and provision infrastructure 🚀'
+        if: steps.validate.outputs.action == 'provision'
+        shell: bash
+        env:
+          APP: ${{ inputs.app }}
+          SUBSCRIPTION: ${{ inputs.subscription }}
+          CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          INFRASTRUCTURE_PLAN_INTEGRITY_KEY: ${{ secrets[inputs.provisioning_plan_integrity_key_secret] }}
+          WORKSPACE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          node scripts/deployment/infrastructure.mjs provision \
+            --plan-file "$RUNNER_TEMP/approved-plan/$APP.json" \
+            --app "$APP" \
+            --subscription "$SUBSCRIPTION" \
+            --current-main-sha "$CURRENT_MAIN_SHA" \
+            --plan-run-id "$PLAN_RUN_ID" \
+            --workspace-root "$WORKSPACE_ROOT" \
+            --github-output "$GITHUB_OUTPUT"

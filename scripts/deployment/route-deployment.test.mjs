@@ -16,10 +16,14 @@ import {
   createCleanupRoutes,
   createDeploymentRoutes,
   preflightEnvironmentRegistry,
+  projectOutputKey,
 } from './route-deployment.mjs';
 import {
   baseSha,
+  closeEvent,
   headSha,
+  openPrState,
+  prContext,
   prManifest,
   pushContext,
   pushManifest,
@@ -29,51 +33,6 @@ import {
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const scriptPath = `${workspaceRoot}/scripts/deployment/route-deployment.mjs`;
 const config = loadDeploymentConfig(workspaceRoot);
-
-function prContext(overrides = {}) {
-  return {
-    workflow_run: {
-      id: 77,
-      run_attempt: 1,
-      conclusion: 'success',
-      event: 'pull_request',
-      head_sha: headSha,
-      head_branch: 'feature-branch',
-      pull_requests: [{ number: 42 }],
-      head_repository: {
-        full_name: 'peterjokumsen/peterjokumsen-nx-workspace',
-      },
-    },
-    repository: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
-    ...overrides,
-  };
-}
-
-function openPrState(overrides = {}) {
-  return {
-    number: 42,
-    state: 'OPEN',
-    base: { ref: 'main' },
-    head: { sha: headSha },
-    ...overrides,
-  };
-}
-
-function closeEvent(overrides = {}) {
-  const repository = 'peterjokumsen/peterjokumsen-nx-workspace';
-  return {
-    action: 'closed',
-    repository: { full_name: repository },
-    pull_request: {
-      number: 42,
-      state: 'closed',
-      merged: false,
-      base: { ref: 'main', repo: { full_name: repository } },
-      head: { repo: { full_name: repository } },
-    },
-    ...overrides,
-  };
-}
 
 function runCliAsync(args) {
   return new Promise((resolve) => {
@@ -118,6 +77,8 @@ test('registry preflight declares explicit allowlisted and required environments
   const preflight = preflightEnvironmentRegistry(config);
   assert.equal(preflight.validated, true);
   assert.deepEqual(preflight.requiredEnvironments, [
+    'azure-provisioning',
+    'azure-what-if',
     'bb-score-cleanup',
     'bb-score-preview',
     'bb-score-production',
@@ -148,7 +109,7 @@ test('registry preflight declares explicit allowlisted and required environments
   const environments = [...preflight.requiredEnvironments].map((name) => ({
     name,
     protection_rules:
-      name === 'family-quest-production'
+      name === 'family-quest-production' || name === 'azure-provisioning'
         ? [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }]
         : [],
     deployment_branch_policy: null,
@@ -187,10 +148,87 @@ test('registry preflight declares explicit allowlisted and required environments
       assert.equal(output.validated, 'true');
       assert.deepEqual(JSON.parse(output.authorized_routes), []);
       const body = JSON.parse(parsed.stdout);
-      assert.equal(body.environments.length, 10);
+      assert.equal(body.environments.length, 12);
     } finally {
       cleanupTempDir(dir);
     }
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('provisioning preflight CLI verifies protected environment and exact main branch policy', async () => {
+  const state = {
+    protection_rules: [
+      { type: 'required_reviewers', reviewers: [{ type: 'User' }] },
+    ],
+    branchPolicies: [{ name: 'main' }],
+  };
+  const server = createServer((request, response) => {
+    if (request.url.includes('/deployment-branch-policies')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ branch_policies: state.branchPolicies }));
+      return;
+    }
+    if (request.url.includes('/environments')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          total_count: 1,
+          environments: [
+            {
+              name: 'azure-provisioning',
+              protection_rules: state.protection_rules,
+              deployment_branch_policy: {
+                protected_branches: false,
+                custom_branch_policies: true,
+              },
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    response.writeHead(404);
+    response.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const args = [
+      'preflight-provisioning',
+      '--workspace-root',
+      workspaceRoot,
+      '--github-api-base',
+      `http://127.0.0.1:${port}`,
+      '--github-token',
+      'test-token',
+    ];
+    const valid = await runCliAsync(args);
+    assert.equal(valid.status, 0, valid.stderr);
+    const body = JSON.parse(valid.stdout);
+    assert.equal(body.validated, true);
+    assert.equal(body.environment.name, 'azure-provisioning');
+    assert.equal(body.environment.approvalRequired, true);
+    assert.deepEqual(body.environment.branchPolicy, {
+      customBranchPolicies: true,
+      exactMainOnly: true,
+    });
+
+    state.branchPolicies = [{ name: '*' }];
+    const wildcard = await runCliAsync(args);
+    assert.notEqual(wildcard.status, 0);
+    assert.match(wildcard.stderr, /must allow only exact 'main'/);
+
+    state.branchPolicies = [{ name: 'main' }];
+    state.protection_rules = [];
+    const unprotected = await runCliAsync(args);
+    assert.notEqual(unprotected.status, 0);
+    assert.match(
+      unprotected.stderr,
+      /must retain required reviewer protection/,
+    );
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
@@ -270,11 +308,10 @@ test('push routes authorize only affected shared production apps with exact bind
     assert.equal(result.validated, true);
     assert.equal(result.eligible, true);
     assert.deepEqual(result.authorizedRoutes, ['blog:production']);
-    assert.deepEqual(
-      result.matrixShared.map((item) => item.app),
-      ['blog'],
-    );
-    assert.deepEqual(result.matrixIsolated, []);
+    assert.equal(Object.hasOwn(result, 'matrix'), false);
+    assert.equal(Object.hasOwn(result, 'matrixShared'), false);
+    assert.equal(Object.hasOwn(result, 'matrixIsolated'), false);
+    assert.equal(Object.hasOwn(result, 'matrixIsolatedDisplay'), false);
     const blog = result.bindingsByOperation.production.blog;
     assert.equal(blog.environmentName, 'blog-production');
     assert.equal(blog.deployEnvironment, 'production');
@@ -730,6 +767,7 @@ test('PR route bindings preserve both PR head SHA and exact CI artifact SHA', ()
       'deployEnvironment',
       'swaName',
       'resourceGroup',
+      'artifactName',
       'runId',
       'runAttempt',
       'headSha',
@@ -963,13 +1001,13 @@ test('preview, cleanup and production bindings target the same existing SWA with
   }
 });
 
-test('route github outputs preserve PR head and exact artifact SHA provenance', () => {
+test('project binding outputs preserve PR head and exact artifact SHA provenance', () => {
   const dir = makeTempDir('route-');
   try {
     const githubOutput = join(dir, 'github-output.txt');
     const manifest = prManifest({ runId: 77 });
     writeScenario(dir, manifest, prContext(), openPrState());
-    const result = runCli([
+    const parsed = runCli([
       'route',
       '--manifest',
       join(dir, 'manifest.json'),
@@ -982,12 +1020,37 @@ test('route github outputs preserve PR head and exact artifact SHA provenance', 
       '--github-output',
       githubOutput,
     ]);
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(parsed.status, 0, parsed.stderr);
     const output = parseGithubOutput(readFileSync(githubOutput, 'utf8'));
     assert.equal(output.head_sha, manifest.source.headSha);
     assert.equal(output.artifact_sha, manifest.source.sha);
     assert.equal(output.sha, manifest.source.sha);
     assert.notEqual(output.head_sha, output.artifact_sha);
+    const projectKeys = Object.keys(output).filter((key) =>
+      key.startsWith('project_'),
+    );
+    assert.deepEqual(projectKeys.sort(), [
+      'project_bb_score',
+      'project_blog',
+      'project_bullet_journal',
+      'project_family_quest',
+    ]);
+    assert.equal(projectOutputKey('bb-score'), 'project_bb_score');
+    const blog = JSON.parse(output.project_blog);
+    assert.equal(blog.preview.authorized, true);
+    assert.equal(blog.preview.environmentName, 'blog-preview');
+    assert.equal(blog.preview.artifactSha, manifest.source.sha);
+    assert.equal(blog.preview.headSha, manifest.source.headSha);
+    assert.equal(blog.production.authorized, false);
+    assert.equal(blog.production.environmentName, '');
+    assert.equal(blog.cleanup.authorized, false);
+    assert.equal(blog.cleanup.environmentName, '');
+    const familyQuest = JSON.parse(output.project_family_quest);
+    assert.equal(familyQuest.preview.authorized, false);
+    assert.equal(familyQuest.preview.environmentName, '');
+    assert.equal(familyQuest.production.authorized, false);
+    assert.equal(familyQuest.production.environmentName, '');
+    assert.equal(familyQuest.cleanup.authorized, false);
   } finally {
     cleanupTempDir(dir);
   }

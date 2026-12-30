@@ -1,27 +1,29 @@
 name: CD
 run-name: >-
-  Deploy: ${{ github.event.workflow_run.display_title }}
-  (CI #${{ github.event.workflow_run.run_number }})
-# CD is triggered exclusively by successful CI completion. Preview cleanup remains
-# independently triggered when a pull request is closed.
+  ${{ github.event_name == 'pull_request' && 'Cleanup: PR #' || 'Deploy: ' }}${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.workflow_run.display_title }}
+  ${{ github.event_name == 'workflow_run' && format('(CI #{0})', github.event.workflow_run.run_number) || '' }}
+# CD owns CI-triggered deployment. PR-close cleanup is routed independently
+# through the same project groups (activated by #354).
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
 concurrency:
-  group: deploy-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: cd-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  # Validate manifest provenance and select eligible applications without
-  # recalculating affected projects in CD.
+  # Validate exact CI manifest provenance and derive trusted project/operation
+  # routes without recalculating affected projects in CD.
   prepare_deployment:
     if: |
       github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
@@ -32,21 +34,29 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      eligible: ${{ steps.validate.outputs.eligible }}
-      validated: ${{ steps.validate.outputs.validated }}
-      event: ${{ steps.validate.outputs.event }}
-      sha: ${{ steps.validate.outputs.sha }}
-      head_sha: ${{ steps.validate.outputs.head_sha }}
-      base_sha: ${{ steps.validate.outputs.base_sha }}
-      run_id: ${{ steps.validate.outputs.run_id }}
-      run_attempt: ${{ steps.validate.outputs.run_attempt }}
-      pr_number: ${{ steps.validate.outputs.pr_number }}
-      matrix_shared: ${{ steps.validate.outputs.matrix_shared }}
-      matrix_isolated_display: ${{ steps.validate.outputs.matrix_isolated_display }}
+      validated: ${{ steps.route.outputs.validated }}
+      eligible: ${{ steps.route.outputs.eligible }}
+      reason: ${{ steps.route.outputs.reason }}
+      event: ${{ steps.route.outputs.event }}
+      sha: ${{ steps.route.outputs.sha }}
+      head_sha: ${{ steps.route.outputs.head_sha }}
+      artifact_sha: ${{ steps.route.outputs.artifact_sha }}
+      base_sha: ${{ steps.route.outputs.base_sha }}
+      run_id: ${{ steps.route.outputs.run_id }}
+      run_attempt: ${{ steps.route.outputs.run_attempt }}
+      pr_number: ${{ steps.route.outputs.pr_number }}
+      infrastructure_changed: ${{ steps.route.outputs.infrastructure_changed }}
+      authorized_routes: ${{ steps.route.outputs.authorized_routes }}
+      project_blog: ${{ steps.route.outputs.project_blog }}
+      project_bb_score: ${{ steps.route.outputs.project_bb_score }}
+      project_bullet_journal: ${{ steps.route.outputs.project_bullet_journal }}
+      project_family_quest: ${{ steps.route.outputs.project_family_quest }}
+      summary: ${{ steps.route.outputs.summary }}
     steps:
       - name: 'Checkout trusted workspace 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          repository: peterjokumsen/peterjokumsen-nx-workspace
           ref: main
           fetch-depth: 0
           persist-credentials: false
@@ -64,7 +74,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sha=$(git ls-remote https://github.com/${{ github.repository }}.git refs/heads/main | awk '{print $1}')
+          sha=$(git ls-remote https://github.com/peterjokumsen/peterjokumsen-nx-workspace.git refs/heads/main | awk '{print $1}')
           test -n "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
@@ -77,11 +87,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr-state.json"
+          gh api "repos/peterjokumsen/peterjokumsen-nx-workspace/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr-state.json"
           echo "path=$RUNNER_TEMP/pr-state.json" >> "$GITHUB_OUTPUT"
 
-      - name: 'Validate manifest and select eligible applications 🧭'
-        id: validate
+      - name: 'Preflight GitHub Environments 🔐'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/deployment/route-deployment.mjs preflight
+
+      - name: 'Route project operations 🧭'
+        id: route
         shell: bash
         env:
           MANIFEST: ${{ runner.temp }}/ci-manifest/ci-affected-manifest.json
@@ -94,101 +110,192 @@ jobs:
           if [ -n "${PR_STATE_FILE:-}" ]; then
             args+=(--pr-state-file "$PR_STATE_FILE")
           fi
-          node scripts/deployment/validate-manifest.mjs "${args[@]}" --github-output "$GITHUB_OUTPUT"
+          node scripts/deployment/route-deployment.mjs route "${args[@]}" --github-output "$GITHUB_OUTPUT"
 
-  # Shared-credential applications (existing apps) use the least-privilege preview
-  # path and protected production behavior already established for those apps.
-  deploy_shared:
+      - name: 'Summarize deployment routes 📊'
+        shell: bash
+        env:
+          ROUTES: ${{ steps.route.outputs.routes }}
+          SUMMARY: ${{ steps.route.outputs.summary }}
+          REASON: ${{ steps.route.outputs.reason }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Deployment routing 🧭"
+            echo ""
+            echo "- ${REASON}"
+            echo "- Summary: ${SUMMARY}"
+            echo ""
+            echo "| Project / operation | Decision | Reason | Environment |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          node -e '
+            for (const r of JSON.parse(process.argv[1])) {
+              const decision = r.authorized ? "deploy" : "skip";
+              const env = r.environmentName || "—";
+              console.log("| " + r.label + " · " + r.operation + " | " + decision + " | " + r.reason + " | " + env + " |");
+            }
+          ' "$ROUTES" >> "$GITHUB_STEP_SUMMARY"
+
+  # Trusted-main infrastructure what-if only for affected infrastructure
+  # changes. PR validation remains credential-free and no PR content executes
+  # with subscription credentials.
+  infrastructure_what_if:
     needs: prepare_deployment
     if: |
-      needs.prepare_deployment.outputs.eligible == 'true' &&
-      needs.prepare_deployment.outputs.matrix_shared != '[]' &&
+      needs.prepare_deployment.result == 'success' &&
+      needs.prepare_deployment.outputs.validated == 'true' &&
+      needs.prepare_deployment.outputs.event == 'push' &&
+      needs.prepare_deployment.outputs.infrastructure_changed == 'true' &&
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
-    name: '🚀 Deploy ${{ matrix.app }}'
+    name: 'Infrastructure what-if'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_infrastructure.yml
+    with:
+      operation: what-if
+      commit_sha: ${{ needs.prepare_deployment.outputs.sha }}
+      ci_run_id: ${{ needs.prepare_deployment.outputs.run_id }}
+      plan_run_id: ''
+      app: ''
+      subscription: ''
+      what_if_azure_client_id_secret: AZURE_WHAT_IF_AZURE_CLIENT_ID
+      what_if_azure_tenant_id_secret: AZURE_WHAT_IF_AZURE_TENANT_ID
+      what_if_azure_subscription_id_secret: AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID
+      provisioning_azure_client_id_secret: ''
+      provisioning_azure_tenant_id_secret: ''
+      provisioning_azure_subscription_id_secret: ''
+      what_if_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY
+      provisioning_plan_integrity_key_secret: ''
+
+  # Project group: Blog. Static project calls avoid operation matrices and
+  # unresolved display expressions; child jobs skip before runners/credentials.
+  deploy_blog:
+    needs: prepare_deployment
+    if: |
+      needs.prepare_deployment.result == 'success' &&
+      needs.prepare_deployment.outputs.validated == 'true' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    name: 'Blog'
     permissions:
       contents: read
       actions: read
       id-token: write
       pull-requests: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_shared) }}
-    steps:
-      - name: 'Checkout trusted workspace 📥'
-        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: main
-          fetch-depth: 1
-          persist-credentials: false
+    uses: ./.github/workflows/_deploy-project.yml
+    with:
+      app: blog
+      label: Blog
+      credential_profile: shared
+      event: ${{ needs.prepare_deployment.outputs.event }}
+      binding: ${{ needs.prepare_deployment.outputs.project_blog }}
+      preview_azure_client_id_secret: BLOG_PREVIEW_AZURE_CLIENT_ID
+      preview_azure_tenant_id_secret: BLOG_PREVIEW_AZURE_TENANT_ID
+      preview_azure_subscription_id_secret: BLOG_PREVIEW_AZURE_SUBSCRIPTION_ID
+      cleanup_azure_client_id_secret: BLOG_CLEANUP_AZURE_CLIENT_ID
+      cleanup_azure_tenant_id_secret: BLOG_CLEANUP_AZURE_TENANT_ID
+      cleanup_azure_subscription_id_secret: BLOG_CLEANUP_AZURE_SUBSCRIPTION_ID
+      production_azure_client_id_secret: BLOG_PRODUCTION_AZURE_CLIENT_ID
+      production_azure_tenant_id_secret: BLOG_PRODUCTION_AZURE_TENANT_ID
+      production_azure_subscription_id_secret: BLOG_PRODUCTION_AZURE_SUBSCRIPTION_ID
 
-      - name: 'Install trusted dependencies 📦'
-        uses: ./.github/actions/install-deps
-
-      - name: 'Download originating artifact 📥'
-        if: github.event.workflow_run.repository.full_name == github.repository && github.event.workflow_run.head_repository.full_name == github.repository
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: app-artifact-${{ matrix.app }}
-          run-id: ${{ needs.prepare_deployment.outputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: ${{ runner.temp }}/${{ matrix.app }}
-
-      - name: 'Deploy ${{ matrix.app }} 🚀'
-        id: deploy
-        uses: ./.github/actions/deploy-app-artifact
-        with:
-          app: ${{ matrix.app }}
-          event: ${{ needs.prepare_deployment.outputs.event }}
-          artifact-dir: ${{ runner.temp }}/${{ matrix.app }}
-          deploy-environment: ${{ matrix.deployEnvironment }}
-          sha: ${{ needs.prepare_deployment.outputs.sha }}
-          infrastructure-changed: ${{ matrix.infraChanged }}
-          resource-exists: unknown
-          workspace-root: .
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: 'Comment preview URL ✍️'
-        if: |
-          needs.prepare_deployment.outputs.event == 'pull_request' &&
-          matrix.previewEnabled == true
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
-        with:
-          number: ${{ needs.prepare_deployment.outputs.pr_number }}
-          header: preview_${{ matrix.app }}
-          message: |
-            **${{ matrix.app }} preview:** ${{ steps.deploy.outputs.deployed_url }}
-
-  # Expand isolated candidates for visibility even when deployment is gated.
-  # The called workflow's job condition is evaluated before environment approval.
-  deploy_isolated:
+  # Project group: Baseball Score.
+  deploy_bb_score:
     needs: prepare_deployment
     if: |
+      needs.prepare_deployment.result == 'success' &&
       needs.prepare_deployment.outputs.validated == 'true' &&
-      needs.prepare_deployment.outputs.matrix_isolated_display != '[]' &&
+      github.event_name == 'workflow_run' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    name: '🔐 ${{ matrix.label }}'
+    name: 'Baseball Score'
     permissions:
       contents: read
       actions: read
       id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.prepare_deployment.outputs.matrix_isolated_display) }}
-    uses: ./.github/workflows/_deploy-isolated.yml
+      pull-requests: write
+    uses: ./.github/workflows/_deploy-project.yml
     with:
-      app: ${{ matrix.app }}
-      deploy_enabled: ${{ matrix.deployEnabled }}
-      environment_name: ${{ matrix.environmentName }}
-      deploy_environment: ${{ matrix.deployEnvironment }}
+      app: bb-score
+      label: Baseball Score
+      credential_profile: shared
       event: ${{ needs.prepare_deployment.outputs.event }}
-      run_id: ${{ needs.prepare_deployment.outputs.run_id }}
-      sha: ${{ needs.prepare_deployment.outputs.sha }}
-      infrastructure_changed: ${{ matrix.infraChanged }}
+      binding: ${{ needs.prepare_deployment.outputs.project_bb_score }}
+      preview_azure_client_id_secret: BB_SCORE_PREVIEW_AZURE_CLIENT_ID
+      preview_azure_tenant_id_secret: BB_SCORE_PREVIEW_AZURE_TENANT_ID
+      preview_azure_subscription_id_secret: BB_SCORE_PREVIEW_AZURE_SUBSCRIPTION_ID
+      cleanup_azure_client_id_secret: BB_SCORE_CLEANUP_AZURE_CLIENT_ID
+      cleanup_azure_tenant_id_secret: BB_SCORE_CLEANUP_AZURE_TENANT_ID
+      cleanup_azure_subscription_id_secret: BB_SCORE_CLEANUP_AZURE_SUBSCRIPTION_ID
+      production_azure_client_id_secret: BB_SCORE_PRODUCTION_AZURE_CLIENT_ID
+      production_azure_tenant_id_secret: BB_SCORE_PRODUCTION_AZURE_TENANT_ID
+      production_azure_subscription_id_secret: BB_SCORE_PRODUCTION_AZURE_SUBSCRIPTION_ID
+
+  # Project group: Bullet Journal.
+  deploy_bullet_journal:
+    needs: prepare_deployment
+    if: |
+      needs.prepare_deployment.result == 'success' &&
+      needs.prepare_deployment.outputs.validated == 'true' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    name: 'Bullet Journal'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      pull-requests: write
+    uses: ./.github/workflows/_deploy-project.yml
+    with:
+      app: bullet-journal
+      label: Bullet Journal
+      credential_profile: shared
+      event: ${{ needs.prepare_deployment.outputs.event }}
+      binding: ${{ needs.prepare_deployment.outputs.project_bullet_journal }}
+      preview_azure_client_id_secret: BULLET_JOURNAL_PREVIEW_AZURE_CLIENT_ID
+      preview_azure_tenant_id_secret: BULLET_JOURNAL_PREVIEW_AZURE_TENANT_ID
+      preview_azure_subscription_id_secret: BULLET_JOURNAL_PREVIEW_AZURE_SUBSCRIPTION_ID
+      cleanup_azure_client_id_secret: BULLET_JOURNAL_CLEANUP_AZURE_CLIENT_ID
+      cleanup_azure_tenant_id_secret: BULLET_JOURNAL_CLEANUP_AZURE_TENANT_ID
+      cleanup_azure_subscription_id_secret: BULLET_JOURNAL_CLEANUP_AZURE_SUBSCRIPTION_ID
+      production_azure_client_id_secret: BULLET_JOURNAL_PRODUCTION_AZURE_CLIENT_ID
+      production_azure_tenant_id_secret: BULLET_JOURNAL_PRODUCTION_AZURE_TENANT_ID
+      production_azure_subscription_id_secret: BULLET_JOURNAL_PRODUCTION_AZURE_SUBSCRIPTION_ID
+
+  # Project group: Family Quest. Protected production and isolated credential
+  # profile are preserved; live PR previews/cleanup remain disabled.
+  deploy_family_quest:
+    needs: prepare_deployment
+    if: |
+      needs.prepare_deployment.result == 'success' &&
+      needs.prepare_deployment.outputs.validated == 'true' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    name: 'Family Quest'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_deploy-project.yml
+    with:
+      app: family-quest
+      label: Family Quest
+      credential_profile: isolated
+      event: ${{ needs.prepare_deployment.outputs.event }}
+      binding: ${{ needs.prepare_deployment.outputs.project_family_quest }}
+      production_azure_client_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID
+      production_azure_tenant_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID
+      production_azure_subscription_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID

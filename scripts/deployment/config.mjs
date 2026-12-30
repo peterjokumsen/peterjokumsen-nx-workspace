@@ -39,7 +39,7 @@ export function loadDeploymentConfig(workspaceRoot = process.cwd()) {
   );
   assertAllowedKeys(
     config.infrastructure,
-    ['template', 'location', 'commonParameters'],
+    ['template', 'location', 'commonParameters', 'environments'],
     'config.infrastructure',
   );
   assert(
@@ -56,6 +56,7 @@ export function loadDeploymentConfig(workspaceRoot = process.cwd()) {
     isRecord(config.infrastructure.commonParameters),
     'config.infrastructure.commonParameters must be an object.',
   );
+  validateInfrastructureEnvironments(config.infrastructure);
   assert(
     Array.isArray(config.applications),
     'config.applications must be an array.',
@@ -100,7 +101,50 @@ export const ENVIRONMENT_OPERATIONS = [
   'production',
 ];
 
+export const INFRASTRUCTURE_ENVIRONMENT_OPERATIONS = [
+  'what-if',
+  'provisioning',
+];
+
 export const SWA_OPERATIONS = ['preview', 'cleanup', 'production'];
+
+export const EXPECTED_INFRASTRUCTURE_ENVIRONMENTS = Object.freeze({
+  whatIf: 'azure-what-if',
+  provisioning: 'azure-provisioning',
+});
+
+function validateInfrastructureEnvironments(infrastructure) {
+  assertAllowedKeys(
+    infrastructure.environments,
+    ['whatIf', 'provisioning'],
+    'config.infrastructure.environments',
+    ['whatIf', 'provisioning'],
+  );
+  assert(
+    infrastructure.environments.whatIf ===
+      EXPECTED_INFRASTRUCTURE_ENVIRONMENTS.whatIf &&
+      infrastructure.environments.provisioning ===
+        EXPECTED_INFRASTRUCTURE_ENVIRONMENTS.provisioning,
+    `config.infrastructure.environments must be '${EXPECTED_INFRASTRUCTURE_ENVIRONMENTS.whatIf}' and '${EXPECTED_INFRASTRUCTURE_ENVIRONMENTS.provisioning}'.`,
+  );
+}
+
+export function getInfrastructureEnvironmentRequirements(config) {
+  return [
+    {
+      name: config.infrastructure.environments.whatIf,
+      app: 'infrastructure',
+      operation: 'what-if',
+      protection: 'automatic',
+    },
+    {
+      name: config.infrastructure.environments.provisioning,
+      app: 'infrastructure',
+      operation: 'provisioning',
+      protection: 'protected',
+    },
+  ];
+}
 
 // jscpd:ignore-start
 function validateApplicationKeysAndIdentity(app, names) {
@@ -235,6 +279,9 @@ export function getAllowlistedEnvironments(config) {
       }
     }
   }
+  for (const requirement of getInfrastructureEnvironmentRequirements(config)) {
+    names.add(requirement.name);
+  }
   return [...names].sort((left, right) => left.localeCompare(right));
 }
 
@@ -266,6 +313,7 @@ export function getEnvironmentRequirements(config) {
       });
     }
   }
+  requirements.push(...getInfrastructureEnvironmentRequirements(config));
   return requirements.sort((left, right) =>
     left.name.localeCompare(right.name),
   );
@@ -428,45 +476,6 @@ export function getApplication(config, name) {
 export function getBuildConfiguration(app, event) {
   assert(event === 'pull_request' || event === 'push', 'Unsupported event.');
   return app.build[event];
-}
-
-export function getProvisioningPlan(
-  config,
-  app,
-  event,
-  { infrastructureChanged = false, resourceExists } = {},
-) {
-  if (event !== 'push' || !app.production.provision.enabled) {
-    return {
-      run: false,
-      reason: 'Provisioning only runs for enabled production applications.',
-    };
-  }
-  if (resourceExists === false) {
-    return {
-      run: true,
-      reason:
-        'Required Azure resource is missing; idempotent provisioning required.',
-    };
-  }
-  if (resourceExists !== true) {
-    return {
-      run: true,
-      reason:
-        'Azure resource existence was not verified; run idempotent provisioning rather than assuming a cache hit.',
-    };
-  }
-  if (infrastructureChanged) {
-    return {
-      run: true,
-      reason: 'Infrastructure files changed; apply the Bicep template.',
-    };
-  }
-  return {
-    run: false,
-    reason:
-      'Infrastructure unchanged and required resource verified; app-only redeploy.',
-  };
 }
 
 export function canonicalPullRequestNumber(prNumber) {
@@ -645,10 +654,6 @@ function createDeploymentIntent({
     prNumber: isPullRequest ? manifest.source.pr.number : undefined,
   });
   const environmentName = getEnvironmentName(app, operation);
-  const provision = getProvisioningPlan(config, app, event, {
-    infrastructureChanged: manifest.infrastructureChanged,
-    resourceExists: authorization[`resourceExists:${app.name}`],
-  });
   return {
     app: app.name,
     project: app.project,
@@ -665,12 +670,10 @@ function createDeploymentIntent({
     requiresResourceReadiness:
       app.production.requiresResourceReadiness === true,
     infraChanged: manifest.infrastructureChanged,
-    provision,
     resource: {
       swaName: target.swaName,
       resourceGroup: target.resourceGroup,
     },
-    bicep: buildBicepParameters(config, app, manifest.source.sha),
     cleanupEnabled: app.cleanup.enabled,
   };
 }
@@ -711,6 +714,10 @@ function runCli(argv) {
       break;
     }
     case 'provisioning-plan': {
+      assert(
+        options.event === 'pull_request' || options.event === 'push',
+        'Deployment target requires a valid event.',
+      );
       const app = getApplication(config, options.app);
       const operation =
         options.event === 'pull_request' ? 'preview' : 'production';
@@ -719,14 +726,8 @@ function runCli(argv) {
       });
       result = {
         app: app.name,
-        ...getProvisioningPlan(config, app, options.event, {
-          infrastructureChanged: options.infrastructureChanged === 'true',
-          resourceExists:
-            options.resourceExists === undefined
-              ? undefined
-              : options.resourceExists === 'true',
-        }),
-        ...buildBicepParameters(config, app, options.sha ?? '0000000'),
+        appOnly: true,
+        infrastructureProvisioning: false,
         swaName: target.swaName,
         resourceGroup: target.resourceGroup,
         deployEnvironment: target.deployEnvironment,

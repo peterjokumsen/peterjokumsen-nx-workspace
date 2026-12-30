@@ -170,16 +170,7 @@ test('validate-manifest handles an empty eligible manifest', () => {
     assert.equal(parsed.validated, true);
     assert.deepEqual(parsed.matrix, []);
     assert.deepEqual(parsed.matrixIsolated, []);
-    assert.deepEqual(parsed.matrixIsolatedDisplay, [
-      {
-        app: '',
-        label: 'No affected isolated applications',
-        deployEnabled: false,
-        environmentName: '',
-        deployEnvironment: '',
-        infraChanged: false,
-      },
-    ]);
+    assert.deepEqual(parsed.matrixIsolatedDisplay, []);
   } finally {
     cleanupTempDir(dir);
   }

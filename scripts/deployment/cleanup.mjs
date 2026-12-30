@@ -1,9 +1,20 @@
 import { appendFileSync } from 'node:fs';
 import { parseFlags, runCliMain } from '../ci/cli-args.mjs';
-import { getApplication, loadDeploymentConfig } from './config.mjs';
+import {
+  canonicalPullRequestNumber,
+  getApplication,
+  getSwaResource,
+  loadDeploymentConfig,
+} from './config.mjs';
 
 export function buildPreviewCleanupPlan({ app, prNumber }) {
-  const number = Number(prNumber);
+  if (!app.enabled) {
+    return {
+      skip: true,
+      action: 'none',
+      reason: `Application '${app.name}' is disabled.`,
+    };
+  }
   if (!app.cleanup.enabled) {
     return {
       skip: true,
@@ -11,15 +22,14 @@ export function buildPreviewCleanupPlan({ app, prNumber }) {
       reason: `Preview cleanup is disabled for '${app.name}'.`,
     };
   }
-  if (!Number.isInteger(number) || number <= 0) {
-    throw new Error('A positive pull request number is required for cleanup.');
-  }
+  const number = canonicalPullRequestNumber(prNumber);
+  const resource = getSwaResource(app, 'cleanup');
   return {
     skip: false,
     action: 'check',
     app: app.name,
-    swaName: `${app.name}-static-web-app`,
-    resourceGroup: `${app.name}-swa-rg`,
+    swaName: resource.swaName,
+    resourceGroup: resource.resourceGroup,
     environmentName: String(number),
   };
 }
