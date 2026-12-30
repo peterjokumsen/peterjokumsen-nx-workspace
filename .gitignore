@@ -73,3 +73,5 @@ Thumbs.db
 .nx/polygraph
 .nx/self-healing
 .cache/sonar-scanner
+
+.cache/sonar-local

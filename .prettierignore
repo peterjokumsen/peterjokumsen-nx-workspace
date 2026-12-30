@@ -9,3 +9,6 @@ pnpm-lock.yaml
 
 .nx/self-healing
 ts-libs/family-quest-sheets/schema.json
+
+/schemas/sonar-local/v1
+/scripts/sonar/fixtures

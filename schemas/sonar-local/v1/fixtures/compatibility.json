@@ -1,0 +1,104 @@
+{
+  "contract": "sonar-local-result",
+  "version": 1,
+  "note": "Single canonical pre-v1 result contract. Runtime validation additionally rejects semantically invalid evidence.",
+  "cases": [
+    {
+      "file": "invalid-findings-without-task.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-language-relabel.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-malformed-task-revision.json",
+      "schema": "../result.schema.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-semantic-advisory.json",
+      "schema": "../result.schema.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-semantic-capability.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-semantic-coverage-digest.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-semantic-coverage-status.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-semantic-findings-total.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-semantic-status-exit.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-task-revision-mismatch.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": false
+    },
+    {
+      "file": "invalid-unknown-field.json",
+      "schema": "../result.schema.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-unknown-language.json",
+      "schema": "../result.schema.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-unknown-version.json",
+      "schema": "../result.schema.json",
+      "valid": false
+    },
+    {
+      "file": "valid-mixed.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": true
+    },
+    {
+      "file": "valid-python-coverage.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": true
+    },
+    {
+      "file": "valid-submit.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": true
+    },
+    {
+      "file": "valid-typescript-coverage.json",
+      "schema": "../result.schema.json",
+      "valid": true,
+      "runtimeValid": true
+    }
+  ]
+}

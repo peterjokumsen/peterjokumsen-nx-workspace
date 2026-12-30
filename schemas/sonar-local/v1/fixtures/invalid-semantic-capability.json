@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "contract": "sonar-local-result",
+  "mode": "submit",
+  "status": "findings",
+  "exitCode": 5,
+  "advisory": true,
+  "generatedAt": "2026-12-30T12:00:00Z",
+  "candidate": {
+    "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "feat/152-sonar-local",
+    "clean": true,
+    "baseline": {
+      "branch": "main",
+      "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "project": {
+    "key": "example_project",
+    "organization": "example-org",
+    "hostUrl": "https://sonarcloud.io",
+    "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
+    "namespacePrefix": "local-"
+  },
+  "submission": {
+    "requested": true,
+    "uploadAttempted": true,
+    "authConfigured": true
+  },
+  "scope": {
+    "coverage": "full",
+    "reports": [
+      {
+        "language": "go",
+        "format": "go-coverprofile",
+        "path": "coverage/go/coverage.out",
+        "status": "available",
+        "bytes": 321,
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "language": "python",
+        "format": "cobertura",
+        "path": "coverage/python/coverage.xml",
+        "status": "available",
+        "bytes": 512,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    ]
+  },
+  "capability": {
+    "plan": "FREE",
+    "projectVisibility": "public",
+    "analysisMode": "ci-based",
+    "branchAnalysis": "eligible"
+  },
+  "task": {
+    "id": "AY1234567890",
+    "status": "SUCCESS",
+    "analysisId": "an-123456",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "gate": {
+    "status": "passed",
+    "rawStatus": "OK",
+    "conditions": [
+      {
+        "metricKey": "new_coverage",
+        "status": "OK",
+        "actualValue": "88.5",
+        "errorThreshold": "80",
+        "comparator": "LT"
+      }
+    ]
+  },
+  "findingsStatus": "available",
+  "findingsTotal": 1,
+  "findings": [
+    {
+      "key": "AY-issue-1",
+      "rule": "python:S1481",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "impacts": [
+        {
+          "softwareQuality": "MAINTAINABILITY",
+          "severity": "LOW"
+        }
+      ],
+      "file": "src/app.py",
+      "line": 42,
+      "message": "Remove the unused local variable.",
+      "link": "https://sonarcloud.io/project/issues?branch=local-aaaaaaaaaaaa-0123456789abcdef&id=example_project&issues=AY-issue-1"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "findings-present",
+      "severity": "error",
+      "message": "1 actionable analyzer finding(s) were reported for target local-aaaaaaaaaaaa-0123456789abcdef."
+    }
+  ],
+  "limitations": [
+    "Advisory local preflight only: required CI jobs and exact-head SonarCloud checks remain the authoritative merge evidence.",
+    "Isolated branch analysis differs from pull-request analysis and does not establish PR decoration, new-code or coverage parity.",
+    "Coverage is generated for the declared full repository scope; partial or affected-only coverage is never reported as full parity.",
+    "A local analysis never creates projects, changes settings, deletes branches/analyses or changes authentication."
+  ]
+}

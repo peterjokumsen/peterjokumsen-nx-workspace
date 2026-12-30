@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "contract": "sonar-local-result",
+  "mode": "preflight",
+  "status": "passed",
+  "exitCode": 0,
+  "advisory": true,
+  "generatedAt": "2026-12-30T12:00:00Z",
+  "candidate": {
+    "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "feat/152-sonar-local",
+    "clean": true,
+    "baseline": {
+      "branch": "main",
+      "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "project": {
+    "key": "example_project",
+    "organization": "example-org",
+    "hostUrl": "https://sonarcloud.io",
+    "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
+    "namespacePrefix": "local-"
+  },
+  "submission": {
+    "requested": false,
+    "uploadAttempted": false,
+    "authConfigured": false
+  },
+  "scope": {
+    "coverage": "full",
+    "reports": [
+      {
+        "language": "python",
+        "format": "lcov",
+        "path": "coverage/python/coverage.xml",
+        "status": "available",
+        "bytes": 512,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    ]
+  },
+  "capability": {
+    "plan": "not-evaluated",
+    "projectVisibility": "not-evaluated",
+    "analysisMode": "not-evaluated",
+    "branchAnalysis": "not-evaluated"
+  },
+  "task": null,
+  "gate": {
+    "status": "not-evaluated",
+    "rawStatus": "",
+    "conditions": []
+  },
+  "findingsStatus": "not-evaluated",
+  "findingsTotal": 0,
+  "findings": [],
+  "diagnostics": [],
+  "limitations": [
+    "Advisory local preflight only: required CI jobs and exact-head SonarCloud checks remain the authoritative merge evidence.",
+    "Isolated branch analysis differs from pull-request analysis and does not establish PR decoration, new-code or coverage parity.",
+    "Coverage is generated for the declared full repository scope; partial or affected-only coverage is never reported as full parity.",
+    "A local analysis never creates projects, changes settings, deletes branches/analyses or changes authentication."
+  ]
+}

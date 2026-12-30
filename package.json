@@ -20,6 +20,8 @@
     "family-quest:check:staging": "node -r @swc-node/register ts-libs/family-quest-local-dev/src/cli/local-staging.ts --check",
     "family-quest:dev:staging": "node scripts/family-quest-dev.mjs",
     "sonar:coverage": "node scripts/sonar/prepare-coverage.mjs",
+    "sonar:local": "node scripts/sonar/local.mjs",
+    "sonar:local:install": "node scripts/sonar/install-local.mjs",
     "format": "nx format:write",
     "format:check": "nx format:check",
     "prep-commit": "nx format:write && nx affected --uncommitted -t lint test --parallel=5",

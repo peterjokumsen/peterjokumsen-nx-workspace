@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "contract": "sonar-local-result",
+  "mode": "submit",
+  "status": "gate-failed",
+  "exitCode": 4,
+  "advisory": true,
+  "generatedAt": "2026-12-31T12:00:00Z",
+  "candidate": {
+    "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "feat/consumer-change",
+    "clean": true,
+    "baseline": {
+      "branch": "main",
+      "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "project": {
+    "key": "example_project",
+    "organization": "example-org",
+    "hostUrl": "https://sonar.example",
+    "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
+    "namespacePrefix": "local-"
+  },
+  "submission": {
+    "requested": true,
+    "uploadAttempted": true,
+    "authConfigured": true
+  },
+  "scope": {
+    "coverage": "full",
+    "reports": [
+      {
+        "language": "python",
+        "format": "cobertura",
+        "path": "coverage/python/coverage.xml",
+        "status": "available",
+        "bytes": 512,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+        "language": "typescript",
+        "format": "lcov",
+        "path": "coverage/ts/lcov.info",
+        "status": "available",
+        "bytes": 700,
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    ]
+  },
+  "capability": {
+    "plan": "PAID",
+    "projectVisibility": "private",
+    "analysisMode": "ci-based",
+    "branchAnalysis": "eligible"
+  },
+  "task": {
+    "id": "task-1",
+    "status": "SUCCESS",
+    "analysisId": "analysis-1",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "gate": {
+    "status": "failed",
+    "rawStatus": "ERROR",
+    "conditions": [
+      {
+        "metricKey": "new_coverage",
+        "status": "ERROR",
+        "actualValue": "42.0",
+        "errorThreshold": "80",
+        "comparator": "LT"
+      }
+    ]
+  },
+  "findingsStatus": "available",
+  "findingsTotal": 1,
+  "findings": [
+    {
+      "key": "issue-1",
+      "rule": "python:S1481",
+      "type": "CODE_SMELL",
+      "severity": "MINOR",
+      "impacts": [
+        {
+          "softwareQuality": "MAINTAINABILITY",
+          "severity": "LOW"
+        }
+      ],
+      "file": "src/app.py",
+      "line": 42,
+      "message": "Remove the unused local variable.",
+      "link": "https://sonar.example/project/issues?issues=issue-1"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "gate-failed",
+      "severity": "error",
+      "message": "Quality gate failed for the exact isolated analysis."
+    }
+  ],
+  "limitations": [
+    "Advisory local preflight only; required CI jobs and exact-head checks remain authoritative.",
+    "Isolated branch analysis differs from pull-request analysis."
+  ]
+}

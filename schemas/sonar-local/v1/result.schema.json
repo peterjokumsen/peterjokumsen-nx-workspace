@@ -1,0 +1,487 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peterjokumsen.github.io/ci-reporting/contracts/sonar-local/v1/result.schema.json",
+  "title": "ci-reporting local Sonar preflight result",
+  "description": "Canonical advisory contract for isolated local SonarCloud preflight and optional isolated branch analysis, supporting Python, Go and JavaScript/TypeScript coverage evidence.",
+  "x-contract": {
+    "name": "sonar-local result",
+    "schemaVersion": 1,
+    "stability": "stable"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "contract",
+    "mode",
+    "status",
+    "exitCode",
+    "advisory",
+    "generatedAt",
+    "candidate",
+    "project",
+    "submission",
+    "scope",
+    "capability",
+    "task",
+    "gate",
+    "findingsStatus",
+    "findingsTotal",
+    "findings",
+    "diagnostics",
+    "limitations"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "contract": {
+      "const": "sonar-local-result"
+    },
+    "mode": {
+      "enum": [
+        "preflight",
+        "submit"
+      ]
+    },
+    "status": {
+      "enum": [
+        "passed",
+        "invalid",
+        "blocked",
+        "unavailable",
+        "gate-failed",
+        "findings"
+      ]
+    },
+    "exitCode": {
+      "enum": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    "advisory": {
+      "const": true
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commitSha",
+        "branch",
+        "clean",
+        "baseline"
+      ],
+      "properties": {
+        "commitSha": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "clean": {
+          "type": "boolean"
+        },
+        "baseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "branch",
+            "commitSha"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "commitSha": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "organization",
+        "hostUrl",
+        "targetBranch",
+        "namespacePrefix"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "organization": {
+          "type": "string"
+        },
+        "hostUrl": {
+          "type": "string"
+        },
+        "targetBranch": {
+          "type": "string"
+        },
+        "namespacePrefix": {
+          "type": "string"
+        }
+      }
+    },
+    "submission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requested",
+        "uploadAttempted",
+        "authConfigured"
+      ],
+      "properties": {
+        "requested": {
+          "type": "boolean"
+        },
+        "uploadAttempted": {
+          "type": "boolean"
+        },
+        "authConfigured": {
+          "type": "boolean"
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coverage",
+        "reports"
+      ],
+      "properties": {
+        "coverage": {
+          "enum": [
+            "full",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "reports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "language",
+              "format",
+              "path",
+              "status",
+              "bytes",
+              "sha256"
+            ],
+            "properties": {
+              "language": {
+                "enum": [
+                  "go",
+                  "javascript",
+                  "typescript",
+                  "python"
+                ]
+              },
+              "format": {
+                "enum": [
+                  "go-coverprofile",
+                  "lcov",
+                  "cobertura"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\\\/].*$",
+                "not": {
+                  "pattern": "(^|/)\\.\\.(/|$)"
+                }
+              },
+              "status": {
+                "enum": [
+                  "available",
+                  "missing",
+                  "invalid",
+                  "stale"
+                ]
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^(|[a-f0-9]{64})$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "task": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "status",
+            "analysisId"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "analysisId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            }
+          }
+        }
+      ]
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "rawStatus",
+        "conditions"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "not-evaluated",
+            "passed",
+            "failed",
+            "warning",
+            "unknown"
+          ]
+        },
+        "rawStatus": {
+          "type": "string"
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "metricKey",
+              "status",
+              "actualValue",
+              "errorThreshold",
+              "comparator"
+            ],
+            "properties": {
+              "metricKey": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "actualValue": {
+                "type": "string"
+              },
+              "errorThreshold": {
+                "type": "string"
+              },
+              "comparator": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "findingsStatus": {
+      "enum": [
+        "not-evaluated",
+        "available",
+        "unavailable"
+      ]
+    },
+    "findingsTotal": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "rule",
+          "type",
+          "severity",
+          "file",
+          "line",
+          "message",
+          "link"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "BUG",
+              "VULNERABILITY",
+              "CODE_SMELL",
+              "SECURITY_HOTSPOT"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "INFO",
+              "MINOR",
+              "MAJOR",
+              "CRITICAL",
+              "BLOCKER"
+            ]
+          },
+          "impacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "softwareQuality",
+                "severity"
+              ],
+              "properties": {
+                "softwareQuality": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "message": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "severity",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan",
+        "projectVisibility",
+        "analysisMode",
+        "branchAnalysis"
+      ],
+      "properties": {
+        "plan": {
+          "enum": [
+            "not-evaluated",
+            "unknown",
+            "FREE",
+            "OSS",
+            "PAID",
+            "TEAM",
+            "ENTERPRISE"
+          ]
+        },
+        "projectVisibility": {
+          "enum": [
+            "not-evaluated",
+            "unknown",
+            "public",
+            "private"
+          ]
+        },
+        "analysisMode": {
+          "enum": [
+            "not-evaluated",
+            "unknown",
+            "ci-based",
+            "automatic"
+          ]
+        },
+        "branchAnalysis": {
+          "enum": [
+            "not-evaluated",
+            "unknown",
+            "eligible",
+            "ineligible"
+          ]
+        }
+      }
+    }
+  }
+}

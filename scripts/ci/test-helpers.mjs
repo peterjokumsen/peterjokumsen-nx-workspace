@@ -17,3 +17,19 @@ export function runNodeCli(scriptPath, args, env = {}) {
 export function cleanupTempDir(dir) {
   rmSync(dir, { recursive: true, force: true });
 }
+
+export function createGitRunner(repoRoot) {
+  return (args) => {
+    const result = spawnSync('git', ['-C', repoRoot, ...args], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: '/usr/local/bin:/usr/bin:/bin',
+      },
+    });
+    if (result.status !== 0) {
+      throw new Error(result.stderr || `git ${args.join(' ')} failed`);
+    }
+    return result.stdout.trim();
+  };
+}

@@ -22,7 +22,9 @@
     "**/jest.config.ts",
     "**/playwright.config.ts",
     "**/index.html",
-    "**/game-store.ts"
+    "**/game-store.ts",
+    "**/fixtures/**",
+    "schemas/sonar-local/v1/**"
   ],
   "ignorePattern": ["import.*from\\s*'.*'"]
 }

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "version": "v0.7.0",
+  "repository": "peterjokumsen/ci-reporting",
+  "commit": "c2014d80f5bc549ba07cd660356cb2de6ef3c029",
+  "baseUrl": "https://github.com/peterjokumsen/ci-reporting/releases/download/v0.7.0",
+  "contractSchema": {
+    "path": "schemas/sonar-local/v1/result.schema.json",
+    "sourcePath": "contracts/sonar-local/v1/result.schema.json",
+    "sha256": "6eb3077a184098e0c6155ca8b6e12188e979164142269e1774a08dfa373d5294"
+  },
+  "assets": {
+    "linux-amd64": {
+      "archive": "sonar-local-v0.7.0-linux-amd64.tar.gz",
+      "archiveSha256": "23124c57f95a35481383629581b7bc206b70e9727e1ec24151bfa2bd515c1fe8",
+      "binary": "sonar-local",
+      "binarySha256": "f79ae335b2e6da643b601d1f9e35c61866408b8224d672d3d52a723168ee205a"
+    },
+    "linux-arm64": {
+      "archive": "sonar-local-v0.7.0-linux-arm64.tar.gz",
+      "archiveSha256": "97bf9e67d978b6ada3ebefd97ec0fac41b1721fcc6b88a322896fe54341c0d52",
+      "binary": "sonar-local",
+      "binarySha256": "c49bec244d4afe361683c91b317b0ec3b8191ab21c474961f83f437ea64f1c20"
+    },
+    "darwin-amd64": {
+      "archive": "sonar-local-v0.7.0-darwin-amd64.tar.gz",
+      "archiveSha256": "c888d1705acfbff2cadd953c701f8190f0a2bd032c8253bc4c315ab9e42a97be",
+      "binary": "sonar-local",
+      "binarySha256": "75ffa9d7ae11b8215379b7a5f86ded8b12462168e55dc0e2f65a4459c1c56bd0"
+    },
+    "darwin-arm64": {
+      "archive": "sonar-local-v0.7.0-darwin-arm64.tar.gz",
+      "archiveSha256": "376275ebfdadfa19b8e9d3a63057625afd453a12dad6696b79a7a668d8cc0351",
+      "binary": "sonar-local",
+      "binarySha256": "89db9c928c2aaf2bd6b495cc24a86fd2ebd7ed352b65c4c4ebdc1ccd6654789e"
+    },
+    "windows-amd64": {
+      "archive": "sonar-local-v0.7.0-windows-amd64.tar.gz",
+      "archiveSha256": "f33942068cc95fe6a45c111246e77afa4e00b631c1b4373ece09c00b6c0d8416",
+      "binary": "sonar-local.exe",
+      "binarySha256": "f8acd8f7d54a0d091f6b4f55f64078592929be85866d9ed2e0061489e3ffb746"
+    }
+  }
+}

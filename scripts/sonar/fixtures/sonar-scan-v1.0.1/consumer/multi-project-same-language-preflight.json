@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "contract": "sonar-local-result",
+  "mode": "preflight",
+  "status": "passed",
+  "exitCode": 0,
+  "advisory": true,
+  "generatedAt": "2026-12-31T12:00:00Z",
+  "candidate": {
+    "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "feat/consumer-change",
+    "clean": true,
+    "baseline": {
+      "branch": "main",
+      "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "project": {
+    "key": "example_project",
+    "organization": "example-org",
+    "hostUrl": "https://sonar.example",
+    "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
+    "namespacePrefix": "local-"
+  },
+  "submission": {
+    "requested": false,
+    "uploadAttempted": false,
+    "authConfigured": false
+  },
+  "scope": {
+    "coverage": "full",
+    "reports": [
+      {
+        "language": "typescript",
+        "format": "lcov",
+        "path": "apps/app-a/coverage/lcov.info",
+        "status": "available",
+        "bytes": 700,
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      {
+        "language": "typescript",
+        "format": "lcov",
+        "path": "apps/app-b/coverage/lcov.info",
+        "status": "available",
+        "bytes": 900,
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      {
+        "language": "python",
+        "format": "cobertura",
+        "path": "services/api/coverage.xml",
+        "status": "available",
+        "bytes": 512,
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      {
+        "language": "python",
+        "format": "cobertura",
+        "path": "services/worker/coverage.xml",
+        "status": "available",
+        "bytes": 600,
+        "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+      }
+    ]
+  },
+  "capability": {
+    "plan": "not-evaluated",
+    "projectVisibility": "not-evaluated",
+    "analysisMode": "not-evaluated",
+    "branchAnalysis": "not-evaluated"
+  },
+  "task": null,
+  "gate": {
+    "status": "not-evaluated",
+    "rawStatus": "",
+    "conditions": []
+  },
+  "findingsStatus": "not-evaluated",
+  "findingsTotal": 0,
+  "findings": [],
+  "diagnostics": [],
+  "limitations": [
+    "Advisory local preflight only; required CI jobs and exact-head checks remain authoritative.",
+    "Isolated branch analysis differs from pull-request analysis."
+  ]
+}
