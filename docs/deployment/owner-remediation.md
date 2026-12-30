@@ -62,8 +62,11 @@ The canonical matrix is `.github/deployment/apps.json` plus
 `node scripts/deployment/identities.mjs matrix`. Current live drift found by
 the audit:
 
-- `PJ Nx CD SWA preview v1` and `PJ Nx CD SWA cleanup v1` lack
-  `Microsoft.Web/staticSites/builds/operationResults/read`.
+- The canonical preview/cleanup action set previously included the unsupported
+  `Microsoft.Web/staticSites/builds/operationResults/read`; the provider only
+  supports `Microsoft.Web/staticSites/builds/read` and
+  `Microsoft.Web/staticSites/builds/delete`. The canonical matrix/script now
+  uses only supported actions.
 - `PJ Nx Infra what-if 2b50374b v1` and `PJ Nx Infra provisioning 2b50374b v1`
   use wildcard `*/read` instead of the explicit canonical read action lists.
 - `nx-azure-provisioning` has no separately authorized provider roles on the

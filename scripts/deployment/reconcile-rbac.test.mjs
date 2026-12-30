@@ -37,8 +37,15 @@ test('RBAC remediation plan matches canonical operations and excludes FQ provide
     assert.ok(
       roles
         .get(name)
-        .actions.includes(
-          'Microsoft.Web/staticSites/builds/operationResults/read',
+        .actions.includes('Microsoft.Web/staticSites/builds/delete'),
+    );
+    assert.ok(
+      roles
+        .get(name)
+        .actions.every(
+          (action) =>
+            !action.includes('operationResults') &&
+            action.startsWith('Microsoft.Web/staticSites/'),
         ),
     );
   }

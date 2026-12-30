@@ -271,12 +271,10 @@ nothing in this stack authorizes Family Quest staging or preview activation.
    - preview: `Microsoft.Web/staticSites/read`,
      `Microsoft.Web/staticSites/listSecrets/action`,
      `Microsoft.Web/staticSites/builds/read`,
-     `Microsoft.Web/staticSites/builds/delete` and operation-results read
-     required by preview environment reconciliation/deletion;
+     `Microsoft.Web/staticSites/builds/delete`;
    - cleanup: `Microsoft.Web/staticSites/read`,
      `Microsoft.Web/staticSites/builds/read`,
-     `Microsoft.Web/staticSites/builds/delete` and operation-results read;
-     never `listSecrets`;
+     `Microsoft.Web/staticSites/builds/delete`; never `listSecrets`;
    - production: `Microsoft.Web/staticSites/read` and
      `Microsoft.Web/staticSites/listSecrets/action`; no environment delete and
      no subscription provisioning permissions.
