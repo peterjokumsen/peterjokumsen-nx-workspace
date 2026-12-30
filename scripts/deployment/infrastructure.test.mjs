@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,14 +16,17 @@ import {
   computePlanFingerprint,
   createInfrastructurePlan,
   getInfrastructureTargets,
+  PLAN_INTEGRITY_KEY_ENV,
   provisionInfrastructurePlan,
+  readPlanIntegrityKeyFromEnvironment,
+  renderInfrastructureSummary,
   validateInfrastructurePlan,
 } from './infrastructure.mjs';
 import { createCliOnboardingAdapter } from './onboarding-adapters.mjs';
 import {
+  createFakeOnboardingAdapter,
   TEST_REPOSITORY,
   TEST_SUBSCRIPTION,
-  createFakeOnboardingAdapter,
 } from './onboarding-fixtures.mjs';
 import {
   headSha,
@@ -235,9 +239,46 @@ test('infrastructure plan binds exact trusted commit, app, subscription, paramet
   assert.equal(plan.workflow.runId, '101');
   assert.equal(plan.classification, 'changed');
   assert.equal(plan.planFingerprint, computePlanFingerprint(plan));
+  assert.match(plan.changeIntegrity, /^[0-9a-f]{64}$/);
+  assert.match(plan.planFingerprint, /^[0-9a-f]{64}$/);
   assert.equal(plan.redacted, true);
-  assert.equal(JSON.stringify(plan).includes('sensitive-'), false);
-  assert.equal(JSON.stringify(plan).includes('must-not-leak'), false);
+  const serialized = JSON.stringify(plan);
+  for (const sensitive of [
+    'sensitive-before',
+    'sensitive-after',
+    'must-not-leak',
+  ]) {
+    assert.equal(serialized.includes(sensitive), false);
+    assert.equal(
+      serialized.includes(createHash('sha256').update(sensitive).digest('hex')),
+      false,
+    );
+  }
+  const summary = renderInfrastructureSummary({
+    source: plan.source,
+    target: plan.target,
+    plans: [
+      {
+        app: 'blog',
+        classification: plan.classification,
+        incomplete: plan.incomplete,
+        destructive: plan.destructive,
+        changeCount: plan.changeSummary.length,
+        plan,
+      },
+    ],
+    skipped: [],
+    hasChanges: true,
+    rejected: false,
+  });
+  assert.equal(summary.includes('sensitive-before'), false);
+  assert.equal(summary.includes('sensitive-after'), false);
+  assert.equal(
+    summary.includes(
+      createHash('sha256').update('sensitive-before').digest('hex'),
+    ),
+    false,
+  );
 
   const validated = validateInfrastructurePlan({
     plan,
@@ -532,7 +573,201 @@ test('infrastructure what-if plan generation requires trusted main push context 
   );
 });
 
-test('provisioning revalidates fresh plan after approval and applies Incremental only when unchanged', async () => {
+test('plan fingerprint binds normalized what-if values and full provenance without exposing secrets', () => {
+  const key = 'k'.repeat(64);
+  const basePayload = {
+    status: 'Succeeded',
+    changes: [
+      {
+        changeType: 'Modify',
+        resourceId: primarySwaId(),
+        resourceType: 'Microsoft.Web/staticSites',
+        before: { b: 2, a: 'unchanged-secret' },
+        after: { z: [1, 2], a: true },
+        delta: [
+          {
+            path: 'properties.tags',
+            propertyChangeType: 'Modify',
+            before: 'old-secret',
+            after: 'new-secret',
+          },
+          { path: 'properties.sku', before: 1, after: 2 },
+        ],
+      },
+    ],
+  };
+  const plan = createInfrastructurePlan({
+    binding: binding(),
+    payload: basePayload,
+    integrityKey: key,
+  });
+  const equivalentPayload = {
+    changes: [
+      {
+        delta: [
+          { after: 2, before: 1, path: 'properties.sku' },
+          {
+            after: 'new-secret',
+            before: 'old-secret',
+            propertyChangeType: 'Modify',
+            path: 'properties.tags',
+          },
+        ],
+        after: { a: true, z: [1, 2] },
+        before: { a: 'unchanged-secret', b: 2 },
+        resourceType: 'Microsoft.Web/staticSites',
+        resourceId: primarySwaId(),
+        changeType: 'modify',
+      },
+    ],
+    status: 'Succeeded',
+  };
+  const equivalent = createInfrastructurePlan({
+    binding: binding(),
+    payload: equivalentPayload,
+    integrityKey: key,
+  });
+  assert.equal(plan.changeIntegrity, equivalent.changeIntegrity);
+  assert.equal(plan.planFingerprint, equivalent.planFingerprint);
+
+  const differentValuePayload = structuredClone(basePayload);
+  differentValuePayload.changes[0].delta[0].after = 'other-secret';
+  const differentValue = createInfrastructurePlan({
+    binding: binding(),
+    payload: differentValuePayload,
+    integrityKey: key,
+  });
+  assert.notEqual(differentValue.changeIntegrity, plan.changeIntegrity);
+  assert.notEqual(differentValue.planFingerprint, plan.planFingerprint);
+
+  const differentTypePayload = structuredClone(basePayload);
+  differentTypePayload.changes[0].delta[1].before = '1';
+  const differentType = createInfrastructurePlan({
+    binding: binding(),
+    payload: differentTypePayload,
+    integrityKey: key,
+  });
+  assert.notEqual(differentType.changeIntegrity, plan.changeIntegrity);
+
+  const differentKey = createInfrastructurePlan({
+    binding: binding(),
+    payload: basePayload,
+    integrityKey: 's'.repeat(64),
+  });
+  assert.notEqual(differentKey.planFingerprint, plan.planFingerprint);
+
+  const serialized = JSON.stringify(plan);
+  const summary = renderInfrastructureSummary({
+    source: plan.source,
+    target: plan.target,
+    plans: [
+      {
+        app: 'blog',
+        classification: plan.classification,
+        incomplete: plan.incomplete,
+        destructive: plan.destructive,
+        changeCount: plan.changeSummary.length,
+        plan,
+      },
+    ],
+    skipped: [],
+    hasChanges: true,
+    rejected: false,
+  });
+  for (const sensitive of [
+    'unchanged-secret',
+    'old-secret',
+    'new-secret',
+    'other-secret',
+  ]) {
+    assert.equal(serialized.includes(sensitive), false);
+    assert.equal(summary.includes(sensitive), false);
+    assert.equal(
+      serialized.includes(createHash('sha256').update(sensitive).digest('hex')),
+      false,
+    );
+  }
+
+  const variations = [
+    (entry) => {
+      entry.source.commitSha = 'a'.repeat(40);
+    },
+    (entry) => {
+      entry.source.baseSha = 'b'.repeat(40);
+    },
+    (entry) => {
+      entry.source.ciRunId = '100';
+    },
+    (entry) => {
+      entry.source.ciRunAttempt = '2';
+    },
+    (entry) => {
+      entry.workflow.runId = '202';
+    },
+    (entry) => {
+      entry.workflow.runAttempt = '2';
+    },
+    (entry) => {
+      entry.templateDigest = 'c'.repeat(64);
+    },
+    (entry) => {
+      entry.bicep.parameters.subDomain = 'other';
+    },
+    (entry) => {
+      entry.application.name = 'bb-score';
+    },
+    (entry) => {
+      entry.target.subscriptionId = 'other-sub';
+    },
+  ];
+  for (const varyBinding of variations) {
+    const variantBinding = binding();
+    varyBinding(variantBinding);
+    const variantPlan = createInfrastructurePlan({
+      binding: variantBinding,
+      payload: basePayload,
+      integrityKey: key,
+    });
+    assert.notEqual(variantPlan.planFingerprint, plan.planFingerprint);
+  }
+
+  const validated = validateInfrastructurePlan({
+    plan,
+    config,
+    workspaceRoot,
+    integrityKey: key,
+  });
+  assert.equal(validated.valid, true);
+  assert.throws(
+    () =>
+      validateInfrastructurePlan({
+        plan,
+        config,
+        workspaceRoot,
+        integrityKey: 's'.repeat(64),
+      }),
+    /fingerprint does not match/,
+  );
+  assert.throws(
+    () => readPlanIntegrityKeyFromEnvironment({}),
+    /Missing or short INFRASTRUCTURE_PLAN_INTEGRITY_KEY/,
+  );
+  assert.throws(
+    () =>
+      readPlanIntegrityKeyFromEnvironment({
+        [PLAN_INTEGRITY_KEY_ENV]: 'too-short',
+      }),
+    /Missing or short INFRASTRUCTURE_PLAN_INTEGRITY_KEY/,
+  );
+  assert.equal(
+    readPlanIntegrityKeyFromEnvironment({
+      [PLAN_INTEGRITY_KEY_ENV]: 'z'.repeat(64),
+    }),
+    'z'.repeat(64),
+  );
+});
+
+test('provisioning revalidates fresh plan after approval and deploys only when unchanged', async () => {
   const approved = planFor({ payload: modifyPayload });
   const freshPayload = {
     status: 'Succeeded',
@@ -577,7 +812,7 @@ test('provisioning revalidates fresh plan after approval and applies Incremental
   const whatIfCall = calls.find((call) => call.method === 'runBicepWhatIf');
   assert.equal(whatIfCall.args.validationLevel, 'Provider');
   const deployCall = calls.find((call) => call.method === 'deployBicep');
-  assert.equal(deployCall.args.mode, 'Incremental');
+  assert.equal(Object.hasOwn(deployCall.args, 'mode'), false);
   assert.equal(
     deployCall.args.bicep.deploymentName,
     approved.bicep.deploymentName,
@@ -625,6 +860,42 @@ test('provisioning revalidates fresh plan after approval and applies Incremental
   );
   assert.equal(
     staleChanges.calls.some((call) => call.method === 'deployBicep'),
+    false,
+  );
+
+  const samePathDifferentValue = setupHarness({
+    fresh: {
+      status: 'Succeeded',
+      changes: [
+        {
+          changeType: 'Modify',
+          resourceId: primarySwaId(),
+          delta: [
+            {
+              path: 'properties.stagingEnvironmentPolicy',
+              before: 'Enabled',
+              after: 'Custom',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await assert.rejects(
+    () =>
+      provisionInfrastructurePlan({
+        plan: approved,
+        config,
+        workspaceRoot,
+        subscriptionId: TEST_SUBSCRIPTION,
+        currentMainSha: headSha,
+        planRunId: '101',
+        adapter: samePathDifferentValue.harness.adapter,
+      }),
+    /changed after approval/,
+  );
+  assert.equal(
+    samePathDifferentValue.calls.some((call) => call.method === 'deployBicep'),
     false,
   );
 
@@ -724,7 +995,7 @@ test('fresh plan comparison rejects approve-time changes and stale fingerprints'
   );
 });
 
-test('CLI adapter executes read-only ProviderNoRbac what-if and Incremental deployment commands only', async () => {
+test('CLI adapter generates exact supported Azure CLI arguments for what-if and subscription deployment', async () => {
   const calls = [];
   const adapter = createCliOnboardingAdapter({
     runCommand: (command, args) => {
@@ -743,28 +1014,53 @@ test('CLI adapter executes read-only ProviderNoRbac what-if and Incremental depl
     subscriptionId: TEST_SUBSCRIPTION,
     validationLevel: 'ProviderNoRbac',
   });
-  const whatIfArgs = calls[0].args;
   assert.equal(calls[0].command, 'az');
-  assert.deepEqual(whatIfArgs.slice(0, 3), ['deployment', 'sub', 'what-if']);
-  assert.ok(whatIfArgs.includes('--no-pretty-print'));
-  assert.equal(
-    whatIfArgs[whatIfArgs.indexOf('--validation-level') + 1],
-    'ProviderNoRbac',
-  );
-  assert.equal(
-    whatIfArgs[whatIfArgs.indexOf('--subscription') + 1],
+  assert.deepEqual(calls[0].args, [
+    'deployment',
+    'sub',
+    'what-if',
+    '--name',
+    bicep.deploymentName,
+    '--location',
+    bicep.location,
+    '--template-file',
+    bicep.template,
+    '--subscription',
     TEST_SUBSCRIPTION,
-  );
-  assert.equal(whatIfArgs.includes('create'), false);
+    '--validation-level',
+    'ProviderNoRbac',
+    '--no-pretty-print',
+    '--parameters',
+    'appName=blog',
+    'subDomain=blog',
+    '--output',
+    'json',
+  ]);
 
   await adapter.deployBicep({
     bicep,
     subscriptionId: TEST_SUBSCRIPTION,
-    mode: 'Incremental',
   });
-  const deployArgs = calls[1].args;
-  assert.deepEqual(deployArgs.slice(0, 3), ['deployment', 'sub', 'create']);
-  assert.equal(deployArgs[deployArgs.indexOf('--mode') + 1], 'Incremental');
+  assert.equal(calls[1].command, 'az');
+  assert.deepEqual(calls[1].args, [
+    'deployment',
+    'sub',
+    'create',
+    '--name',
+    bicep.deploymentName,
+    '--location',
+    bicep.location,
+    '--template-file',
+    bicep.template,
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--parameters',
+    'appName=blog',
+    'subDomain=blog',
+    '--output',
+    'json',
+  ]);
+  assert.equal(calls[1].args.includes('--mode'), false);
 });
 
 test('Azure CLI version gate requires 2.76.0 or later and CLI check is enforced', () => {

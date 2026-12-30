@@ -174,6 +174,8 @@ jobs:
       provisioning_azure_client_id_secret: ''
       provisioning_azure_tenant_id_secret: ''
       provisioning_azure_subscription_id_secret: ''
+      what_if_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY
+      provisioning_plan_integrity_key_secret: ''
 
   # Project group: Blog. Static project calls avoid operation matrices and
   # unresolved display expressions; child jobs skip before runners/credentials.

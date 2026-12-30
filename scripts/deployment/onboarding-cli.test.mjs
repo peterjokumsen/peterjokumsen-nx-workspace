@@ -47,6 +47,7 @@ if (tool === 'az') {
     const swa = state.staticWebApp;
     out({ id: swa.id, name: swa.name, sku: { name: swa.skuName, tier: swa.skuTier }, properties: { stagingEnvironmentPolicy: swa.stagingEnvironmentPolicy } });
   } else if (args[0] === 'deployment' && args[1] === 'sub' && args[2] === 'create') {
+    if (args.includes('--mode')) fail('az deployment sub create does not support --mode');
     const parameters = {};
     const parameterIndex = args.indexOf('--parameters');
     for (let index = parameterIndex + 1; index < args.length && !args[index].startsWith('--'); index += 1) {

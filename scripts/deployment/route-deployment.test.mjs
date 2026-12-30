@@ -158,6 +158,83 @@ test('registry preflight declares explicit allowlisted and required environments
   }
 });
 
+test('provisioning preflight CLI verifies protected environment and exact main branch policy', async () => {
+  const state = {
+    protection_rules: [
+      { type: 'required_reviewers', reviewers: [{ type: 'User' }] },
+    ],
+    branchPolicies: [{ name: 'main' }],
+  };
+  const server = createServer((request, response) => {
+    if (request.url.includes('/deployment-branch-policies')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ branch_policies: state.branchPolicies }));
+      return;
+    }
+    if (request.url.includes('/environments')) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          total_count: 1,
+          environments: [
+            {
+              name: 'azure-provisioning',
+              protection_rules: state.protection_rules,
+              deployment_branch_policy: {
+                protected_branches: false,
+                custom_branch_policies: true,
+              },
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    response.writeHead(404);
+    response.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const args = [
+      'preflight-provisioning',
+      '--workspace-root',
+      workspaceRoot,
+      '--github-api-base',
+      `http://127.0.0.1:${port}`,
+      '--github-token',
+      'test-token',
+    ];
+    const valid = await runCliAsync(args);
+    assert.equal(valid.status, 0, valid.stderr);
+    const body = JSON.parse(valid.stdout);
+    assert.equal(body.validated, true);
+    assert.equal(body.environment.name, 'azure-provisioning');
+    assert.equal(body.environment.approvalRequired, true);
+    assert.deepEqual(body.environment.branchPolicy, {
+      customBranchPolicies: true,
+      exactMainOnly: true,
+    });
+
+    state.branchPolicies = [{ name: '*' }];
+    const wildcard = await runCliAsync(args);
+    assert.notEqual(wildcard.status, 0);
+    assert.match(wildcard.stderr, /must allow only exact 'main'/);
+
+    state.branchPolicies = [{ name: 'main' }];
+    state.protection_rules = [];
+    const unprotected = await runCliAsync(args);
+    assert.notEqual(unprotected.status, 0);
+    assert.match(
+      unprotected.stderr,
+      /must retain required reviewer protection/,
+    );
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('registry rejects unknown or arbitrary environment names and missing required mappings', () => {
   const dir = makeTempDir('route-');
   try {

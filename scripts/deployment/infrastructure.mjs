@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -36,6 +36,17 @@ export const EXPECTED_REPOSITORY = 'peterjokumsen/peterjokumsen-nx-workspace';
 export const MINIMUM_AZURE_CLI_VERSION =
   INFRASTRUCTURE_MINIMUM_AZURE_CLI_VERSION;
 export const WHAT_IF_VALIDATION_LEVEL = INFRASTRUCTURE_WHAT_IF_VALIDATION_LEVEL;
+export const PLAN_INTEGRITY_KEY_ENV = 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY';
+export const MINIMUM_PLAN_INTEGRITY_KEY_LENGTH = 32;
+const PROCESS_PLAN_INTEGRITY_KEY = randomBytes(32).toString('hex');
+const CHANGE_SUMMARY_KEYS = new Set([
+  'changeType',
+  'resourceId',
+  'resourceType',
+  'symbolicName',
+  'propertyPaths',
+]);
+const HMAC_HEX_PATTERN = /^[0-9a-f]{64}$/;
 
 const CHANGE_TYPES = new Map(
   [
@@ -59,21 +70,60 @@ function assert(condition, message) {
   }
 }
 
+function compareStrings(left, right) {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
 function canonicalJson(value) {
   if (Array.isArray(value)) {
-    return `[${value.map(canonicalJson).join(',')}]`;
+    return `[${value
+      .map((entry) => (entry === undefined ? 'null' : canonicalJson(entry)))
+      .join(',')}]`;
   }
   if (isRecord(value)) {
     return `{${Object.keys(value)
-      .sort((left, right) => left.localeCompare(right))
+      .filter((key) => value[key] !== undefined)
+      .sort(compareStrings)
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
       .join(',')}}`;
   }
-  return JSON.stringify(value);
+  const serialized = JSON.stringify(value);
+  return serialized === undefined ? 'null' : serialized;
 }
 
-function sha256(value) {
-  return createHash('sha256').update(value).digest('hex');
+function resolveIntegrityKey(integrityKey) {
+  if (integrityKey === undefined || integrityKey === null) {
+    return PROCESS_PLAN_INTEGRITY_KEY;
+  }
+  assert(
+    typeof integrityKey === 'string' &&
+      integrityKey.trim().length >= MINIMUM_PLAN_INTEGRITY_KEY_LENGTH,
+    `Infrastructure plan integrity key must be at least ${MINIMUM_PLAN_INTEGRITY_KEY_LENGTH} characters.`,
+  );
+  return integrityKey.trim();
+}
+
+export function readPlanIntegrityKeyFromEnvironment(environment = process.env) {
+  const key = environment[PLAN_INTEGRITY_KEY_ENV];
+  if (
+    typeof key !== 'string' ||
+    key.trim().length < MINIMUM_PLAN_INTEGRITY_KEY_LENGTH
+  ) {
+    throw new Error(
+      `Missing or short ${PLAN_INTEGRITY_KEY_ENV}; configure a high-entropy shared secret of at least ${MINIMUM_PLAN_INTEGRITY_KEY_LENGTH} characters in the relevant infrastructure environment.`,
+    );
+  }
+  return key.trim();
+}
+
+function hmacHex(key, purpose, value) {
+  return createHmac('sha256', key).update(`${purpose}\n${value}`).digest('hex');
 }
 
 function listBicepFiles(root, directory) {
@@ -198,8 +248,74 @@ function extractPropertyPaths(change) {
         .filter((path) => typeof path === 'string' && path.length > 0),
     ),
   ]
-    .sort((left, right) => left.localeCompare(right))
+    .sort(compareStrings)
     .slice(0, 25);
+}
+
+function normalizedIntegrityValue(source, key) {
+  if (isRecord(source) && Object.hasOwn(source, key)) {
+    return source[key];
+  }
+  if (isRecord(source?.properties) && Object.hasOwn(source.properties, key)) {
+    return source.properties[key];
+  }
+  return undefined;
+}
+
+function normalizeDeltaIntegrity(change) {
+  return extractArray(change, 'delta')
+    .map((entry) => {
+      if (!isRecord(entry)) {
+        return entry;
+      }
+      return Object.fromEntries(
+        Object.keys(entry)
+          .sort(compareStrings)
+          .filter((key) => entry[key] !== undefined)
+          .map((key) => [key, entry[key]]),
+      );
+    })
+    .map((entry) => ({ entry, canonical: canonicalJson(entry) }))
+    .sort((left, right) => compareStrings(left.canonical, right.canonical))
+    .map(({ entry }) => entry);
+}
+
+function normalizeChangeIntegrity(rawChange) {
+  if (!isRecord(rawChange)) {
+    return { invalid: true, value: rawChange ?? null };
+  }
+  const changeType =
+    CHANGE_TYPES.get(String(rawChange.changeType ?? '').toLowerCase()) ??
+    (typeof rawChange.changeType === 'string' ? rawChange.changeType : '');
+  return {
+    changeType,
+    resourceId:
+      typeof rawChange.resourceId === 'string' ? rawChange.resourceId : '',
+    resourceType:
+      typeof rawChange.resourceType === 'string' ? rawChange.resourceType : '',
+    symbolicName:
+      typeof rawChange.symbolicName === 'string' ? rawChange.symbolicName : '',
+    before: normalizedIntegrityValue(rawChange, 'before'),
+    after: normalizedIntegrityValue(rawChange, 'after'),
+    delta: normalizeDeltaIntegrity(rawChange),
+    unsupportedReason:
+      typeof rawChange.unsupportedReason === 'string'
+        ? rawChange.unsupportedReason
+        : undefined,
+  };
+}
+
+function computeChangeIntegrity(payload, key) {
+  const normalizedChanges = (extractChangeArray(payload) ?? [])
+    .map(normalizeChangeIntegrity)
+    .map((value) => ({ value, canonical: canonicalJson(value) }))
+    .sort((left, right) => compareStrings(left.canonical, right.canonical))
+    .map(({ value }) => value);
+  return hmacHex(
+    key,
+    'infrastructure-change-integrity:v1',
+    canonicalJson(normalizedChanges),
+  );
 }
 
 function normalizeChange(change) {
@@ -299,7 +415,8 @@ function summarizeWhatIfChanges({ rawChanges, binding, diagnostics }) {
     changeSummary.push(change.summary);
   }
   changeSummary.sort((left, right) =>
-    `${left.resourceId}:${left.changeType}`.localeCompare(
+    compareStrings(
+      `${left.resourceId}:${left.changeType}`,
       `${right.resourceId}:${right.changeType}`,
     ),
   );
@@ -529,31 +646,50 @@ export function buildInfrastructurePlanBinding({
 function planFingerprintPayload(plan) {
   return {
     schemaVersion: plan.schemaVersion,
+    kind: plan.kind,
     repository: plan.repository,
     branch: plan.branch,
     event: plan.event,
-    commitSha: plan.source.commitSha,
-    subscriptionId: plan.target.subscriptionId,
+    source: {
+      commitSha: plan.source?.commitSha,
+      baseSha: plan.source?.baseSha,
+      ciRunId: plan.source?.ciRunId,
+      ciRunAttempt: plan.source?.ciRunAttempt,
+    },
+    workflow: {
+      runId: plan.workflow?.runId,
+      runAttempt: plan.workflow?.runAttempt,
+    },
+    target: { subscriptionId: plan.target?.subscriptionId },
     application: plan.application,
     resource: plan.resource,
     bicep: plan.bicep,
     templateDigest: plan.templateDigest,
+    infrastructureChanged: plan.infrastructureChanged,
     classification: plan.classification,
     destructive: plan.destructive,
     incomplete: plan.incomplete,
     changeSummary: plan.changeSummary,
+    changeIntegrity: plan.changeIntegrity,
   };
 }
 
-export function computePlanFingerprint(plan) {
-  return sha256(canonicalJson(planFingerprintPayload(plan)));
+export function computePlanFingerprint(plan, integrityKey) {
+  const key = resolveIntegrityKey(integrityKey);
+  return hmacHex(
+    key,
+    'infrastructure-plan-fingerprint:v1',
+    canonicalJson(planFingerprintPayload(plan)),
+  );
 }
 
 export function createInfrastructurePlan({
   binding,
   payload,
   infrastructureChanged = true,
+  integrityKey,
 }) {
+  const key = resolveIntegrityKey(integrityKey);
   const classified = classifyWhatIfResult({
     payload,
     binding,
@@ -567,11 +703,12 @@ export function createInfrastructurePlan({
     destructive: classified.destructive,
     changeSummary: classified.changeSummary,
     diagnostics: classified.diagnostics,
+    changeIntegrity: computeChangeIntegrity(payload, key),
     redacted: true,
   };
   return {
     ...plan,
-    planFingerprint: computePlanFingerprint(plan),
+    planFingerprint: computePlanFingerprint(plan, key),
   };
 }
 
@@ -593,10 +730,18 @@ function validatePlanBindingShape(plan) {
       SHA_PATTERN.test(String(plan.source?.baseSha ?? '')),
     'Infrastructure plan source commit provenance is invalid.',
   );
-  validateSubscriptionId(plan.target?.subscriptionId);
+  assert(
+    isRecord(plan.source) && isRecord(plan.workflow) && isRecord(plan.target),
+    'Infrastructure plan provenance and target bindings are required.',
+  );
+  validateSubscriptionId(plan.target.subscriptionId);
   validateRunIdentity({
-    workflowRunId: plan.workflow?.runId,
-    workflowRunAttempt: plan.workflow?.runAttempt,
+    workflowRunId: plan.source.ciRunId,
+    workflowRunAttempt: plan.source.ciRunAttempt,
+  });
+  validateRunIdentity({
+    workflowRunId: plan.workflow.runId,
+    workflowRunAttempt: plan.workflow.runAttempt,
   });
   assert(
     isRecord(plan.application),
@@ -699,28 +844,45 @@ function validatePlanExpected({ plan, config, workspaceRoot, expected }) {
   );
 }
 
+function isValidChangeSummaryEntry(change) {
+  return (
+    isRecord(change) &&
+    Object.keys(change).every((key) => CHANGE_SUMMARY_KEYS.has(key)) &&
+    typeof change.changeType === 'string' &&
+    change.changeType.length > 0 &&
+    typeof change.resourceId === 'string' &&
+    change.resourceId.length > 0 &&
+    (change.resourceType === undefined ||
+      typeof change.resourceType === 'string') &&
+    (change.symbolicName === undefined ||
+      typeof change.symbolicName === 'string') &&
+    Array.isArray(change.propertyPaths) &&
+    change.propertyPaths.every((path) => typeof path === 'string')
+  );
+}
+
 export function validateInfrastructurePlan({
   plan,
   config,
   workspaceRoot,
   expected = {},
+  integrityKey,
 }) {
+  const key = resolveIntegrityKey(integrityKey);
   validatePlanBindingShape(plan);
   validatePlanExpected({ plan, config, workspaceRoot, expected });
   assert(
-    plan.planFingerprint === computePlanFingerprint(plan),
+    typeof plan.changeIntegrity === 'string' &&
+      HMAC_HEX_PATTERN.test(plan.changeIntegrity),
+    'Infrastructure plan change integrity is missing or malformed.',
+  );
+  assert(
+    plan.planFingerprint === computePlanFingerprint(plan, key),
     'Infrastructure plan fingerprint does not match bound evidence.',
   );
   assert(
     Array.isArray(plan.changeSummary) &&
-      plan.changeSummary.every(
-        (change) =>
-          isRecord(change) &&
-          typeof change.changeType === 'string' &&
-          typeof change.resourceId === 'string' &&
-          !Object.hasOwn(change, 'before') &&
-          !Object.hasOwn(change, 'after'),
-      ),
+      plan.changeSummary.every(isValidChangeSummaryEntry),
     'Infrastructure plan change summary is malformed or exposes before/after values.',
   );
   assert(
@@ -779,6 +941,7 @@ export function createInfrastructurePlanForTarget({
   workspaceRoot,
   payload,
   infrastructureChanged = true,
+  integrityKey,
 }) {
   const binding = buildInfrastructurePlanBinding({
     config,
@@ -793,6 +956,7 @@ export function createInfrastructurePlanForTarget({
     binding,
     payload,
     infrastructureChanged,
+    integrityKey,
   });
 }
 
@@ -806,7 +970,9 @@ export async function buildInfrastructurePlans({
   workflowRunAttempt,
   workspaceRoot,
   adapter,
+  integrityKey,
 }) {
+  const key = resolveIntegrityKey(integrityKey);
   const trusted = validateTrustedInfrastructureContext({
     manifest,
     context,
@@ -846,6 +1012,7 @@ export async function buildInfrastructurePlans({
       binding,
       payload,
       infrastructureChanged: trusted.manifest.infrastructureChanged,
+      integrityKey: key,
     });
     plans.push({ app: app.name, plan });
   }
@@ -903,7 +1070,9 @@ export async function provisionInfrastructurePlan({
   currentMainSha,
   planRunId,
   adapter,
+  integrityKey,
 }) {
+  const key = resolveIntegrityKey(integrityKey);
   const validated = validateInfrastructurePlan({
     plan,
     config,
@@ -914,6 +1083,7 @@ export async function provisionInfrastructurePlan({
       currentMainSha,
       planRunId,
     },
+    integrityKey: key,
   });
   if (validated.action === 'skip') {
     return {
@@ -955,6 +1125,7 @@ export async function provisionInfrastructurePlan({
     workspaceRoot,
     payload: freshPayload,
     infrastructureChanged: true,
+    integrityKey: key,
   });
   validateInfrastructurePlan({
     plan: freshPlan,
@@ -966,12 +1137,12 @@ export async function provisionInfrastructurePlan({
       currentMainSha,
       planRunId,
     },
+    integrityKey: key,
   });
   compareFreshInfrastructurePlan({ approvedPlan: plan, freshPlan });
   await adapter.deployBicep({
     bicep: plan.bicep,
     subscriptionId,
-    mode: 'Incremental',
   });
   const resourceGroup = await adapter.showResourceGroup({
     subscriptionId,
@@ -1056,7 +1227,7 @@ function renderDiagnostics(result) {
   return lines;
 }
 
-function renderSummary(result) {
+export function renderInfrastructureSummary(result) {
   const lines = [
     '### Infrastructure plan 🏗️',
     '',
@@ -1088,7 +1259,7 @@ function writeInfrastructureOutputs({ outputDir, summaryFile, result }) {
     join(outputDir, 'index.json'),
     `${JSON.stringify(result, null, 2)}\n`,
   );
-  const summary = renderSummary(result);
+  const summary = renderInfrastructureSummary(result);
   if (summaryFile) {
     writeFileSync(summaryFile, summary);
   }
@@ -1119,6 +1290,7 @@ async function handlePlanMode(options) {
       options.workflowRunAttempt ?? process.env.GITHUB_RUN_ATTEMPT,
     workspaceRoot: options.workspaceRoot ?? process.cwd(),
     adapter: createCliOnboardingAdapter(),
+    integrityKey: readPlanIntegrityKeyFromEnvironment(),
   });
   const summary = writeInfrastructureOutputs({
     outputDir: options.outputDir,
@@ -1159,6 +1331,7 @@ function handleValidateMode(options) {
       currentMainSha: options.currentMainSha,
       planRunId: options.planRunId,
     },
+    integrityKey: readPlanIntegrityKeyFromEnvironment(),
   });
   if (options.githubOutput) {
     appendFileSync(
@@ -1192,6 +1365,7 @@ async function handleProvisionMode(options) {
     currentMainSha: options.currentMainSha,
     planRunId: options.planRunId,
     adapter: createCliOnboardingAdapter(),
+    integrityKey: readPlanIntegrityKeyFromEnvironment(),
   });
   if (options.githubOutput) {
     appendFileSync(

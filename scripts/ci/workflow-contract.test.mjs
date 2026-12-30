@@ -528,6 +528,11 @@ test('CD wires trusted-main infrastructure what-if only for changed infrastructu
     caller,
     /what_if_azure_subscription_id_secret: AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID/,
   );
+  assert.match(
+    caller,
+    /what_if_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY/,
+  );
+  assert.match(caller, /provisioning_plan_integrity_key_secret: ''/);
   assert.doesNotMatch(caller, /AZURE_PROVISIONING_/);
   assert.doesNotMatch(caller, /secrets:/);
 });
@@ -551,6 +556,11 @@ test('reusable infrastructure workflow isolates read-only what-if and approved p
     whatIf,
     /inputs\.what_if_azure_subscription_id_secret == 'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID'/,
   );
+  assert.match(
+    whatIf,
+    /inputs\.what_if_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY'/,
+  );
+  assert.match(whatIf, /inputs\.provisioning_plan_integrity_key_secret == ''/);
   assert.match(whatIf, /github\.event_name == 'workflow_run'/);
   assert.match(whatIf, /github\.event\.workflow_run\.event == 'push'/);
   assert.match(whatIf, /github\.event\.workflow_run\.head_branch == 'main'/);
@@ -571,6 +581,9 @@ test('reusable infrastructure workflow isolates read-only what-if and approved p
     whatIf,
     /secrets\[inputs\.what_if_azure_subscription_id_secret\]/,
   );
+  assert.match(whatIf, /secrets\[inputs\.what_if_plan_integrity_key_secret\]/);
+  assert.match(whatIf, /INFRASTRUCTURE_PLAN_INTEGRITY_KEY/);
+  assert.match(whatIf, /Verify plan integrity key/);
   assert.doesNotMatch(whatIf, /secrets\[inputs\.provisioning_/);
   assert.doesNotMatch(
     whatIf,
@@ -602,6 +615,11 @@ test('reusable infrastructure workflow isolates read-only what-if and approved p
   );
   assert.match(
     provision,
+    /inputs\.provisioning_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY'/,
+  );
+  assert.match(provision, /inputs\.what_if_plan_integrity_key_secret == ''/);
+  assert.match(
+    provision,
     /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
   );
   assert.match(
@@ -619,6 +637,9 @@ test('reusable infrastructure workflow isolates read-only what-if and approved p
   assert.match(provision, /run\.head_sha === process\.argv\[2\]/);
   assert.match(provision, /scripts\/deployment\/infrastructure\.mjs validate/);
   assert.match(provision, /scripts\/deployment\/infrastructure\.mjs provision/);
+  assert.match(provision, /route-deployment\.mjs preflight-provisioning/);
+  assert.match(provision, /Verify plan integrity key/);
+  assert.match(provision, /Revalidate provisioning environment protection/);
   assert.match(
     provision,
     /if: steps\.validate\.outputs\.action == 'provision'/,
@@ -635,12 +656,27 @@ test('reusable infrastructure workflow isolates read-only what-if and approved p
     provision,
     /secrets\[inputs\.provisioning_azure_subscription_id_secret\]/,
   );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_plan_integrity_key_secret\]/,
+  );
   assert.doesNotMatch(provision, /secrets\[inputs\.what_if_/);
   const validateIndex = provision.indexOf(
     'scripts/deployment/infrastructure.mjs validate',
   );
+  const revalidateIndex = provision.indexOf(
+    'Revalidate provisioning environment protection',
+  );
+  const credentialsIndex = provision.indexOf(
+    'Verify environment-scoped credentials',
+  );
   const loginIndex = provision.indexOf("name: 'AZ CLI login 🔑'");
-  assert.ok(validateIndex !== -1 && validateIndex < loginIndex);
+  assert.ok(
+    validateIndex !== -1 &&
+      validateIndex < revalidateIndex &&
+      revalidateIndex < credentialsIndex &&
+      credentialsIndex < loginIndex,
+  );
   assert.match(
     provision,
     /EXPLICIT_SUBSCRIPTION: \$\{\{ inputs\.subscription \}\}/,
@@ -669,7 +705,29 @@ test('manual provisioning workflow is trusted-main dispatch only and never expos
       ),
     );
   }
+  const preflight = jobBlock(provisionWorkflow, 'preflight');
+  assert.match(
+    preflight,
+    /github\.repository == 'peterjokumsen\/peterjokumsen-nx-workspace'/,
+  );
+  assert.match(preflight, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    preflight,
+    /permissions:\n      contents: read\n      actions: read\n    steps:/,
+  );
+  assert.doesNotMatch(preflight, /environment:/);
+  assert.doesNotMatch(preflight, /id-token:\s*write/);
+  assert.doesNotMatch(preflight, /secrets\[/);
+  assert.match(
+    preflight,
+    /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
+  );
+  assert.match(preflight, /route-deployment\.mjs preflight-provisioning/);
+  assert.match(preflight, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
+
   const caller = jobBlock(provisionWorkflow, 'provision');
+  assert.match(caller, /needs: preflight/);
+  assert.match(caller, /needs\.preflight\.result == 'success'/);
   assert.match(
     caller,
     /github\.repository == 'peterjokumsen\/peterjokumsen-nx-workspace'/,
@@ -693,6 +751,11 @@ test('manual provisioning workflow is trusted-main dispatch only and never expos
     caller,
     /provisioning_azure_subscription_id_secret: AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID/,
   );
+  assert.match(
+    caller,
+    /provisioning_plan_integrity_key_secret: INFRASTRUCTURE_PLAN_INTEGRITY_KEY/,
+  );
+  assert.match(caller, /what_if_plan_integrity_key_secret: ''/);
   assert.doesNotMatch(caller, /AZURE_WHAT_IF_/);
   assert.doesNotMatch(provisionWorkflow, /secrets:/);
 });

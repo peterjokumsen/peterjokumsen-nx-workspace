@@ -60,6 +60,14 @@ on:
         type: string
         required: false
         default: ''
+      what_if_plan_integrity_key_secret:
+        type: string
+        required: false
+        default: ''
+      provisioning_plan_integrity_key_secret:
+        type: string
+        required: false
+        default: ''
 
 jobs:
   what_if:
@@ -77,6 +85,8 @@ jobs:
       inputs.provisioning_azure_client_id_secret == '' &&
       inputs.provisioning_azure_tenant_id_secret == '' &&
       inputs.provisioning_azure_subscription_id_secret == '' &&
+      inputs.what_if_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY' &&
+      inputs.provisioning_plan_integrity_key_secret == '' &&
       github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
       github.event_name == 'workflow_run' &&
       github.ref == 'refs/heads/main' &&
@@ -121,6 +131,17 @@ jobs:
           test -n "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
+      - name: 'Verify plan integrity key 🔐'
+        shell: bash
+        env:
+          PLAN_INTEGRITY_KEY: ${{ secrets[inputs.what_if_plan_integrity_key_secret] }}
+        run: |
+          set -euo pipefail
+          if [ "${#PLAN_INTEGRITY_KEY}" -lt 32 ]; then
+            echo "::error::Missing or short INFRASTRUCTURE_PLAN_INTEGRITY_KEY secret; configure a high-entropy value in the azure-what-if environment."
+            exit 1
+          fi
+
       - name: 'Verify environment-scoped credentials 🔐'
         shell: bash
         env:
@@ -150,6 +171,7 @@ jobs:
           CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           SUBSCRIPTION: ${{ secrets[inputs.what_if_azure_subscription_id_secret] }}
+          INFRASTRUCTURE_PLAN_INTEGRITY_KEY: ${{ secrets[inputs.what_if_plan_integrity_key_secret] }}
           WORKSPACE_ROOT: ${{ github.workspace }}
         run: |
           set -euo pipefail
@@ -196,6 +218,8 @@ jobs:
       inputs.provisioning_azure_client_id_secret == 'AZURE_PROVISIONING_AZURE_CLIENT_ID' &&
       inputs.provisioning_azure_tenant_id_secret == 'AZURE_PROVISIONING_AZURE_TENANT_ID' &&
       inputs.provisioning_azure_subscription_id_secret == 'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID' &&
+      inputs.what_if_plan_integrity_key_secret == '' &&
+      inputs.provisioning_plan_integrity_key_secret == 'INFRASTRUCTURE_PLAN_INTEGRITY_KEY' &&
       github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
@@ -226,6 +250,17 @@ jobs:
           sha=$(git ls-remote https://github.com/peterjokumsen/peterjokumsen-nx-workspace.git refs/heads/main | awk '{print $1}')
           test -n "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: 'Verify plan integrity key 🔐'
+        shell: bash
+        env:
+          PLAN_INTEGRITY_KEY: ${{ secrets[inputs.provisioning_plan_integrity_key_secret] }}
+        run: |
+          set -euo pipefail
+          if [ "${#PLAN_INTEGRITY_KEY}" -lt 32 ]; then
+            echo "::error::Missing or short INFRASTRUCTURE_PLAN_INTEGRITY_KEY secret; configure a matching high-entropy value in the azure-provisioning environment."
+            exit 1
+          fi
 
       - name: 'Validate dispatch inputs 🧭'
         shell: bash
@@ -289,6 +324,7 @@ jobs:
           SUBSCRIPTION: ${{ inputs.subscription }}
           CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
           PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          INFRASTRUCTURE_PLAN_INTEGRITY_KEY: ${{ secrets[inputs.provisioning_plan_integrity_key_secret] }}
           WORKSPACE_ROOT: ${{ github.workspace }}
         run: |
           set -euo pipefail
@@ -300,6 +336,16 @@ jobs:
             --plan-run-id "$PLAN_RUN_ID" \
             --workspace-root "$WORKSPACE_ROOT" \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: 'Revalidate provisioning environment protection 🔎'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WORKSPACE_ROOT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          node scripts/deployment/route-deployment.mjs preflight-provisioning \
+            --workspace-root "$WORKSPACE_ROOT"
 
       - name: 'Verify environment-scoped credentials 🔐'
         if: steps.validate.outputs.action == 'provision'
@@ -338,6 +384,7 @@ jobs:
           SUBSCRIPTION: ${{ inputs.subscription }}
           CURRENT_MAIN_SHA: ${{ steps.main_sha.outputs.sha }}
           PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          INFRASTRUCTURE_PLAN_INTEGRITY_KEY: ${{ secrets[inputs.provisioning_plan_integrity_key_secret] }}
           WORKSPACE_ROOT: ${{ github.workspace }}
         run: |
           set -euo pipefail

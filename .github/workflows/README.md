@@ -41,11 +41,16 @@ uploads a redacted plan artifact and summary (no-op, changed, missing, drifted,
 indeterminate, destructive/incomplete). Normal `_deploy-project.yml` app jobs
 never execute Bicep and verify the existing SWA before app-only deployment.
 Provisioning is manual via `provision-infrastructure.yml` (`workflow_dispatch`
-on `main` with `app`, `subscription` and `plan_run_id`); its credential-bearing
-job uses the protected `azure-provisioning` environment, requires reviewer
-approval, validates the approved plan binding, skips verified no-ops, and
-revalidates a fresh Provider what-if before Incremental deployment. Both
-infrastructure identities remain least-privilege and environment-scoped.
+on `main` with `app`, `subscription` and `plan_run_id`); a credential-free
+preflight job first verifies the protected `azure-provisioning` environment has
+required reviewers and a custom branch policy allowing only exact `main`, then
+the credential-bearing job uses that protected environment, requires reviewer
+approval, rechecks environment protection and plan binding (keyed HMAC over
+normalized what-if values with the shared `INFRASTRUCTURE_PLAN_INTEGRITY_KEY`
+environment secret), skips verified no-ops, and revalidates a fresh Provider
+what-if before subscription-level incremental deployment (`az deployment sub
+create` has no `--mode` option). Both infrastructure identities remain
+least-privilege and environment-scoped.
 
 CD's routing contract (`scripts/deployment/route-deployment.mjs`) maps each
 registered application and operation to an explicit allowlisted GitHub

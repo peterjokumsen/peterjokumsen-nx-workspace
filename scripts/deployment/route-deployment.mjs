@@ -15,7 +15,10 @@ import {
   getSwaResource,
   loadDeploymentConfig,
 } from './config.mjs';
-import { validateGitHubEnvironments } from './environments.mjs';
+import {
+  validateGitHubEnvironments,
+  validateProvisioningEnvironment,
+} from './environments.mjs';
 import { validateIdentityMatrix } from './identities.mjs';
 import {
   resolvePullRequestState,
@@ -726,6 +729,17 @@ function writeOutput(options, result) {
   return result;
 }
 
+function githubApiConfiguration(options) {
+  return {
+    fetchImpl: globalThis.fetch,
+    apiBase:
+      options.githubApiBase ??
+      process.env.DEPLOYMENT_GITHUB_API_BASE ??
+      'https://api.github.com',
+    token: options.githubToken ?? process.env.GITHUB_TOKEN,
+  };
+}
+
 async function runCli(argv) {
   const { mode, options } = parseModeArgs(argv);
   const config = loadDeploymentConfig(options.workspaceRoot ?? process.cwd());
@@ -758,15 +772,22 @@ async function runCli(argv) {
       const registry = preflightEnvironmentRegistry(config);
       const environments = await validateGitHubEnvironments({
         config,
-        fetchImpl: globalThis.fetch,
-        apiBase:
-          options.githubApiBase ??
-          process.env.DEPLOYMENT_GITHUB_API_BASE ??
-          'https://api.github.com',
-        token: options.githubToken ?? process.env.GITHUB_TOKEN,
+        ...githubApiConfiguration(options),
       });
       result = { ...registry, ...environments };
       break;
+    }
+    case 'preflight-provisioning': {
+      result = await validateProvisioningEnvironment({
+        config,
+        ...githubApiConfiguration(options),
+      });
+      writeResultOutput(options, result, {
+        validated: 'true',
+        environment: result.environment.name,
+        protection: result.environment.protection,
+      });
+      return result;
     }
     default:
       throw new Error(`Unknown mode: ${mode ?? '(missing)'}`);

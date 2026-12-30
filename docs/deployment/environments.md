@@ -48,6 +48,13 @@ resource-group-scoped roles granted only when explicitly authorized for the
 application resource groups and the DNS resource group (for example through
 `deployment:setup -- --infrastructure --authorize-provider-permissions`).
 
+Both infrastructure workflows also require the same high-entropy
+environment-scoped secret `INFRASTRUCTURE_PLAN_INTEGRITY_KEY` (at least 32
+characters; generate with a cryptographically secure random source) in **both**
+`azure-what-if` and `azure-provisioning`. It is a shared plan-integrity key, not
+an Azure identity credential, and is never committed, printed or placed in
+artifacts. Missing or short values fail closed before any Azure login.
+
 ## Azure Static Web App resource targets
 
 GitHub Environment names are authorization and OIDC-federation identifiers, not
@@ -88,22 +95,30 @@ environments remain near-R0):
   relax reviewers, branch restrictions or wait timers.
 - `azure-what-if` — automatic; no reviewers or wait timer; custom branch
   policy allowing only `main`.
-- `azure-provisioning` — protected with at least one required reviewer and a
-  custom branch policy allowing only `main`; approvals gate subscription
-  provisioning. Keep the environment protected even when no provisioning run
-  is active.
+- `azure-provisioning` — protected with at least one required reviewer and
+  **Deployment branches and tags → Selected branches and tags** configured as
+  the exact custom pattern `main` only (not `*`, not a release pattern, and not
+  the protected-branches option); approvals gate subscription provisioning.
+  Keep the environment protected even when no provisioning run is active.
+- Add the shared environment-scoped secret `INFRASTRUCTURE_PLAN_INTEGRITY_KEY`
+  with the same high-entropy value (at least 32 characters) to both
+  `azure-what-if` and `azure-provisioning`.
 
 Do not rely on GitHub implicitly creating an environment when a job first
 references it; implicitly created environments have no protection rules. Verify
 each environment exists and has the required protection configuration with the
-preflight command:
+preflight commands:
 
 ```bash
+# Validate all registered GitHub Environments before CD
 node scripts/deployment/route-deployment.mjs preflight
+
+# Strict credential-free validation for manual infrastructure provisioning
+GITHUB_TOKEN=<token> node scripts/deployment/route-deployment.mjs preflight-provisioning
 ```
 
-The command reads the public GitHub Environments API
-(`/repos/peterjokumsen/peterjokumsen-nx-workspace/environments`) and fails
+The commands read the public GitHub Environments API
+(`/repos/peterjokumsen/peterjokumsen-nx-workspace/environments`) and fail
 closed when:
 
 - a required environment is missing (so CD fails before any credential-bearing
@@ -113,9 +128,22 @@ closed when:
 - the protected `family-quest-production` or `azure-provisioning` environment
   has lost its required reviewer protection, or automatic `azure-what-if`
   gained reviewers or a wait timer;
-- a custom deployment branch policy excludes `main`; or
+- a custom deployment branch policy excludes `main` for app environments, or
+  `preflight-provisioning` finds `azure-provisioning` is not using custom
+  branch policies restricted to the exact pattern `main` only (for example
+  missing policy, `*`, or additional branch patterns fail closed); or
 - the GitHub API returns an error (including authorization or rate-limit
   failures — these are never reported as verified configuration).
+
+`preflight-provisioning` also rejects malformed protection rules, reviewer
+entries, environment lists or branch policy payloads. GitHub's environment API
+exposes required reviewer entries, wait timer and deployment branch policy, but
+does **not** expose the environment/repository "Allow administrators to bypass
+configured protection rules" setting (admin bypass) or guarantee reviewer
+eligibility/self-review behavior in the response. This preflight does not claim
+those settings are enforced by workflow code; owners must verify admin-bypass
+and self-review policy manually in Settings → Environments and keep the
+required reviewer approval gate active.
 
 Preview, staging and production environments may use default automatic
 execution or owner-configured approvals; owner protection changes belong in
@@ -376,11 +404,15 @@ The infrastructure mode is credential-free by default, requires explicit
 `--provisioning-reviewer` when creating a missing protected `azure-provisioning`
 environment, and only creates the two infrastructure environments/identities,
 their OIDC federations, the narrow subscription role assignments, optional
-separately authorized provider RG roles and the six environment-scoped secrets.
-It never creates application SWAs/resource groups, never activates production
-or Family Quest, is idempotent/resumable after partial failures, and fails
-closed on conflicting existing roles/identities/environments/secrets. On reruns
-it observes existing state and continues only missing operations.
+separately authorized provider RG roles and the six identity environment-scoped
+secrets. It never creates application SWAs/resource groups, never activates
+production or Family Quest, is idempotent/resumable after partial failures, and
+fails closed on conflicting existing roles/identities/environments/secrets. On
+reruns it observes existing state and continues only missing operations. The
+shared `INFRASTRUCTURE_PLAN_INTEGRITY_KEY` integrity secret is a separate owner
+secret that must be added with the same high-entropy value to both
+infrastructure environments; the onboarding command does not invent or print
+secret values.
 
 Owner prerequisites: run with an explicit Azure operator context authorized to
 provision the registration's Bicep resources, create/read app registrations and
@@ -437,35 +469,81 @@ Infrastructure changes are handled separately:
   activation-gated apps; PRs and failed/untrusted CI runs never authenticate.
 - Plan classification distinguishes `verified-no-op`, `changed`, `missing`,
   `drifted`, `indeterminate`, destructive deletions and incomplete/unsupported
-  analyses. Plans bind the exact trusted commit, app, subscription, canonical
-  Bicep parameters, template digest and workflow-run provenance in a SHA-256
-  fingerprint; summaries include only redacted change types/resource IDs and
-  property paths, never before/after values or diagnostics secrets.
+  analyses. Plans bind the exact trusted commit/base, originating CI run/attempt,
+  what-if workflow run/attempt, app, subscription, canonical Bicep parameters,
+  template digest and normalized what-if change values. The plan artifact stores
+  only a redacted change summary (change type, resource IDs/types/symbolic name
+  and property paths) plus an HMAC-SHA256 `changeIntegrity` over deterministically
+  canonicalized normalized values (including resource before/after payloads and
+  delta entries, preserving value data types and array ordering) and an
+  HMAC-SHA256 `planFingerprint` over the binding/provenance/summary/integrity
+  evidence. The HMAC key is `INFRASTRUCTURE_PLAN_INTEGRITY_KEY`; raw values,
+  unredacted what-if responses, logs and summaries never include before/after
+  values or plain guessable hashes of them. Equivalent normalized plans produce
+  identical fingerprints; different values at the same property path produce
+  different integrity/fingerprint values. Missing/short keys fail closed.
 - To provision, an owner dispatches `provision-infrastructure.yml` from `main`
   with `app`, `subscription` and `plan_run_id` (the trusted CD what-if run
-  containing the approved artifact). The reusable workflow's credential-bearing
-  provisioning job declares the protected `azure-provisioning` environment, so
-  required reviewers approve before any secret is read or Azure login occurs.
-  It verifies the plan workflow run provenance, validates plan binding against
-  current main/app/subscription/template/fingerprint, skips verified no-op
-  plans without login, and rejects stale, unauthorized, destructive, drifted or
-  incomplete plans. After approval and login it checks the explicit subscription
-  matches the environment secret, runs a fresh `Provider` what-if, compares it
-  to the approved fingerprint, deploys only `--mode Incremental`, and verifies
-  the Free-tier SWA target. No delete, Contributor, RBAC or identity-admin
+  containing the approved artifact). Before the privileged reusable workflow is
+  scheduled, a credential-free `preflight` job (no environment, no id-token, no
+  secrets) runs `route-deployment.mjs preflight-provisioning` using
+  `GITHUB_TOKEN` to verify `azure-provisioning` exists, has required reviewers
+  and custom branch policies allowing only exact `main`, and fails closed on
+  missing/malformed/inaccessible/weakened configuration. The reusable workflow's
+  credential-bearing provisioning job declares the protected
+  `azure-provisioning` environment, so required reviewers approve before any
+  secret is read or Azure login occurs. After approval it rechecks the plan
+  binding, revalidates the provisioning environment protection, skips verified
+  no-op plans without login, and rejects stale, unauthorized, destructive,
+  drifted, incomplete or differently fingerprinted plans. Before Azure
+  authentication it verifies the integrity key and environment-scoped
+  credentials, matches the explicit subscription to the environment secret,
+  checks the supported Azure CLI version, then logs in, runs a fresh `Provider`
+  what-if, compares its keyed fingerprint/integrity to the approved plan,
+  deploys with `az deployment sub create` (subscription-scope deployments are
+  incremental by ARM semantics and have no `--mode` option), and verifies the
+  Free-tier SWA target. No delete, Contributor, RBAC or identity-admin
   permission is granted to the provisioning identity.
 
 Owner prerequisites remain: configure `azure-what-if` and `azure-provisioning`
-environments and their exact environment-scoped secrets, create the two OIDC
-identities and least-privilege roles (including explicitly authorized
-resource-group provider roles), confirm Azure CLI `>= 2.76.0`, and approve
-provisioning runs in the protected environment. Live provisioning is not run by
-CI; it occurs only after owner approval. Rollback: revert the Bicep/code change
-and dispatch a fresh what-if/provisioning run for the prior commit, or remove
-only the provisioning run's newly created resources after owner review; revoke
-the provider roles/identity credentials if unintended provisioning is
-suspected, then re-verify app-only deployment still works with only
-resource-scoped read/listSecrets permissions.
+environments, exact environment-scoped identity secrets and the same
+high-entropy `INFRASTRUCTURE_PLAN_INTEGRITY_KEY` in both environments; create
+the two OIDC identities and least-privilege roles (including explicitly
+authorized resource-group provider roles); configure `azure-provisioning`
+required reviewers and custom exact-`main` branch policy; run
+`route-deployment.mjs preflight-provisioning`; confirm Azure CLI `>= 2.76.0`;
+and approve provisioning runs in the protected environment. Live provisioning is
+not run by CI; it occurs only after owner approval. Rollback: revert the
+Bicep/code change and dispatch a fresh what-if/provisioning run for the prior
+commit, or remove only the provisioning run's newly created resources after
+owner review; revoke the provider roles/identity credentials if unintended
+provisioning is suspected, then re-verify app-only deployment still works with
+only resource-scoped read/listSecrets permissions. Rotating the integrity key
+invalidates existing plan artifacts; generate a fresh trusted-main what-if plan
+after updating the shared secret in both environments.
+
+### Azure what-if analysis limitations
+
+Azure what-if is a preview, not a deployment guarantee (see Microsoft docs:
+<https://learn.microsoft.com/azure/azure-resource-manager/bicep/deploy-what-if>):
+
+- What-if output can include expected noise/false positives (for example
+  read-only/defaulted properties reported as changed or deleted).
+- What-if cannot evaluate `reference()`, `list*()` calls, secure parameter
+  values, non-deterministic functions (`utcNow()`, `newGuid()`) or resources
+  deployed outside the same template; such properties may appear unresolved or
+  as predicted changes.
+- Nested-template expansion limits are 500 nested templates, 800 cross-resource
+  group resources and five minutes; exceeding them marks remaining changes
+  `Ignore`, which this workflow treats as incomplete and rejects. Short-circuited
+  resources emit diagnostics and are also rejected as incomplete/indeterminate.
+- `ProviderNoRbac` validates template/provider preflight with read access only
+  and does not prove the provisioning identity can write; the provisioning flow
+  reruns a fresh `Provider` what-if with the deployment identity before applying.
+- An unchanged or empty what-if result is not by itself proof that deployment is
+  safe; trusted-code bindings, exact plan review/approval, keyed value
+  fingerprints, destructive-change rejection and post-provision verification
+  remain required.
 
 ## Family Quest authorization gap and staging
 

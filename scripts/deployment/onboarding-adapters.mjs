@@ -259,7 +259,9 @@ export function createCliOnboardingAdapter({
         'json',
       ]);
     },
-    async deployBicep({ bicep, subscriptionId, mode = 'Incremental' }) {
+    async deployBicep({ bicep, subscriptionId }) {
+      // Subscription-scope deployments are incremental by ARM semantics and
+      // `az deployment sub create` has no `--mode` option.
       return azJson([
         'deployment',
         'sub',
@@ -272,8 +274,6 @@ export function createCliOnboardingAdapter({
         bicep.template,
         '--subscription',
         subscriptionId,
-        '--mode',
-        mode,
         '--parameters',
         ...bicepParameterArgs(bicep.parameters),
         '--output',
