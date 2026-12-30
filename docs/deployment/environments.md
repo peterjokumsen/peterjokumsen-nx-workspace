@@ -182,16 +182,19 @@ trusted live PR state and deployment provenance:
 
 ## Credentials and Azure OIDC
 
-Declare secrets at the **environment scope** only. Caller workflows pass only
-the non-secret environment-derived secret _names_
+Declare secrets at the **environment scope** only. GitHub reusable workflows
+receive only secrets explicitly passed by the caller: each caller job declares
+an exact `secrets:` mapping for only its registered environment's secret names
 (`<ENVIRONMENT>_AZURE_CLIENT_ID`, `<ENVIRONMENT>_AZURE_TENANT_ID`,
 `<ENVIRONMENT>_AZURE_SUBSCRIPTION_ID`, with hyphens converted to underscores)
-as reusable-workflow inputs; no Azure secret values are forwarded from callers.
-Each credential-bearing job declares its GitHub Environment and resolves
-`secrets[<input secret name>]` directly inside that job. Missing environment
+using `NAME: ${{ secrets.NAME }}`; the reusable workflow declares the same
+allowlisted names under `on.workflow_call.secrets` and passes only the
+non-secret environment names as inputs. Each credential-bearing job declares
+its GitHub Environment, so GitHub resolves the environment-scoped value for
+that job while callers never read or forward values. Missing environment
 secrets resolve empty and fail closed via `scripts/deployment/credentials.mjs`
-before Azure login. Never use `secrets: inherit`, pass secret values from
-callers, or create repository/organization-level secrets named `AZURE_*`,
+before Azure login. Never use `secrets: inherit`, pass secret values through
+inputs, or create repository/organization-level secrets named `AZURE_*`,
 `FAMILY_QUEST_AZURE_*` or the matrix environment secret names. Every enabled
 project/operation uses a distinct environment-bound Azure identity and
 environment-scoped secret names. Cross-application isolation is enforced by
