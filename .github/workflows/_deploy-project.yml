@@ -60,7 +60,7 @@ on:
 
 jobs:
   staging_or_pr:
-    name: '${{ inputs.label }} · Staging / PR deployment'
+    name: 'Staging / PR deployment'
     if: |
       inputs.app != '' &&
       inputs.label != '' &&
@@ -275,7 +275,7 @@ jobs:
           fi
 
   cleanup:
-    name: '${{ inputs.label }} · PR cleanup'
+    name: 'PR cleanup'
     if: |
       inputs.app != '' &&
       inputs.label != '' &&
@@ -399,7 +399,7 @@ jobs:
           fi
 
   production:
-    name: '${{ inputs.label }} · Production deployment'
+    name: 'Production deployment'
     if: |
       inputs.app != '' &&
       inputs.label != '' &&

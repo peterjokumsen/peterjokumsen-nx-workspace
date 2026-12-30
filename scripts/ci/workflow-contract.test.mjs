@@ -364,13 +364,8 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   ];
   for (const [jobId, stageName, operation] of stages) {
     const block = jobBlock(deployProject, jobId);
-    assert.match(
-      block,
-      new RegExp(
-        `^    name: '\\$\\{\\{ inputs\\.label \\}\\} · ${stageName}'$`,
-        'm',
-      ),
-    );
+    assert.match(block, new RegExp(`^    name: '${stageName}'$`, 'm'));
+    assert.doesNotMatch(block, /^    name:.*\$\{\{/m);
     assert.match(
       block,
       new RegExp(
