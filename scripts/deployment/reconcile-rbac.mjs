@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { accessSync, constants } from 'node:fs';
 import { runCliMain } from '../ci/cli-args.mjs';
 import { getSwaResource, loadDeploymentConfig } from './config.mjs';
 import { validateIdentityMatrix } from './identities.mjs';
@@ -219,12 +220,33 @@ export function createRbacRemediationPlan({
   };
 }
 
+const FIXED_AZ_DIRECTORIES = Object.freeze([
+  '/opt/az/bin',
+  '/usr/local/bin',
+  '/usr/bin',
+  '/bin',
+]);
+
+function resolveAzCommand() {
+  for (const directory of FIXED_AZ_DIRECTORIES) {
+    const candidate = `${directory}/az`;
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Try the next fixed directory.
+    }
+  }
+  throw new Error(
+    'Azure CLI az was not found in the fixed trusted directories.',
+  );
+}
+
 function defaultRunAz(args) {
-  const result = spawnSync('az', args, {
+  const result = spawnSync(resolveAzCommand(), args, {
     encoding: 'utf8',
     env: {
       ...process.env,
-      PATH: '/opt/az/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       AZURE_CORE_ONLY_SHOW_ERRORS: 'true',
     },
   });
@@ -233,7 +255,8 @@ function defaultRunAz(args) {
   }
   if (result.status !== 0) {
     const detail = String(result.stderr || result.stdout || '').trim();
-    throw new Error(`Azure CLI command failed${detail ? `: ${detail}` : ''}`);
+    const suffix = detail ? ': ' + detail : '';
+    throw new Error('Azure CLI command failed' + suffix);
   }
   return (result.stdout ?? '').trim();
 }
