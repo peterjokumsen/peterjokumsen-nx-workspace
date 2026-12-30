@@ -169,7 +169,6 @@ jobs:
           azure-subscription-id: ${{ secrets[inputs.preview_azure_subscription_id_secret] }}
           provenance-file: ${{ runner.temp }}/preview-provenance.json
           head-sha: ${{ fromJSON(inputs.binding).preview.headSha }}
-          pull-request-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
           run-id: ${{ fromJSON(inputs.binding).preview.runId }}
 
       - name: 'Reconcile preview lifecycle after deployment 🧭'

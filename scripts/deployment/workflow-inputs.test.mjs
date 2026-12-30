@@ -265,9 +265,9 @@ test('actual route CLI project bindings feed operation-specific CLI validators e
       '--run-id',
       String(previewBinding.runId),
       '--swa-name',
-      'blog-preview-static-web-app',
+      'blog-static-web-app',
       '--resource-group',
-      'blog-preview-swa-rg',
+      'blog-swa-rg',
     ]);
     assert.equal(provenanceInit.status, 0, provenanceInit.stderr);
     const provenanceMutation = runNodeCli(provenanceScript, [

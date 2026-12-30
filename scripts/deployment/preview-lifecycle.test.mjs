@@ -84,6 +84,8 @@ const validBinding = {
   runAttempt: 1,
   environmentName: 'blog-preview',
   deployEnvironment: '42',
+  swaName: 'blog-static-web-app',
+  resourceGroup: 'blog-swa-rg',
   concurrencyKey: 'pr-42',
   artifactName: 'app-artifact-blog',
   credentialProfile: 'shared',
@@ -97,8 +99,8 @@ function provenanceFor(overrides = {}) {
     artifactSha: '3'.repeat(40),
     runId: 99,
     target: {
-      swaName: 'blog-preview-static-web-app',
-      resourceGroup: 'blog-preview-swa-rg',
+      swaName: 'blog-static-web-app',
+      resourceGroup: 'blog-swa-rg',
     },
     ...overrides,
   });
@@ -379,6 +381,38 @@ test('post-deployment reconciliation handles partial failures, superseded open P
     !invalidProvenance.actions.includes(LIFECYCLE_ACTIONS.DELETE_PREVIEW),
   );
 
+  const foreignTarget = decidePostDeploymentReconciliation({
+    ...common,
+    provenanceResult: provenanceResult(
+      provenanceFor({
+        target: {
+          swaName: 'bb-score-static-web-app',
+          resourceGroup: 'bb-score-swa-rg',
+        },
+      }),
+      'completed',
+    ),
+    live: normalized({ state: 'closed' }),
+  });
+  assert.equal(
+    foreignTarget.decision,
+    LIFECYCLE_DECISIONS.FAIL_UNKNOWN_PROVENANCE,
+  );
+  assert.ok(!foreignTarget.actions.includes(LIFECYCLE_ACTIONS.DELETE_PREVIEW));
+
+  const productionBinding = decidePostDeploymentReconciliation({
+    ...common,
+    binding: { ...validBinding, deployEnvironment: 'production' },
+    live: normalized({ state: 'closed' }),
+  });
+  assert.equal(
+    productionBinding.decision,
+    LIFECYCLE_DECISIONS.FAIL_INVALID_STATE,
+  );
+  assert.ok(
+    !productionBinding.actions.includes(LIFECYCLE_ACTIONS.DELETE_PREVIEW),
+  );
+
   const unauthorized = decidePostDeploymentReconciliation({
     ...common,
     authorizationDecision: LIFECYCLE_DECISIONS.SKIP_SUPERSEDED,
@@ -508,9 +542,9 @@ test('lifecycle CLI emits typed decisions, outputs and fail-closed exit codes', 
         '--run-id',
         '99',
         '--swa-name',
-        'blog-preview-static-web-app',
+        'blog-static-web-app',
         '--resource-group',
-        'blog-preview-swa-rg',
+        'blog-swa-rg',
       ],
       { cwd: workspaceRoot, encoding: 'utf8' },
     );

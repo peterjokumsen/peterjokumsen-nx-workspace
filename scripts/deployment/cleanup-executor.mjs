@@ -4,7 +4,11 @@ import { appendFileSync } from 'node:fs';
 import { parseModeArgs, runCliMain } from '../ci/cli-args.mjs';
 import { formatGithubOutput } from '../ci/github-output.mjs';
 import { buildPreviewCleanupPlan } from './cleanup.mjs';
-import { getApplication, loadDeploymentConfig } from './config.mjs';
+import {
+  getApplication,
+  getSwaResource,
+  loadDeploymentConfig,
+} from './config.mjs';
 
 const AUTH_OR_PROVIDER_PATTERN =
   /AuthorizationFailed|AuthenticationFailed|Unauthorized|InvalidAuthenticationToken|ExpiredAuthenticationToken|Forbidden|login failed|Please run 'az login'|No subscription|SubscriptionNotFound|InvalidSubscriptionId|MissingSubscription|ServiceUnavailable|InternalServerError|TooManyRequests|RequestDisallowedByPolicy/i;
@@ -117,6 +121,17 @@ export function executePreviewCleanup({
   const plan = buildPreviewCleanupPlan({ app, prNumber });
   if (plan.skip) {
     return { status: 'skipped', deleted: false, reason: plan.reason };
+  }
+  const expected = getSwaResource(app, 'cleanup');
+  if (
+    !/^[1-9]\d*$/.test(plan.environmentName) ||
+    plan.environmentName === 'production' ||
+    plan.swaName !== expected.swaName ||
+    plan.resourceGroup !== expected.resourceGroup
+  ) {
+    throw new Error(
+      `Refusing cleanup for '${app.name}': target must be the exact pull request preview on '${expected.swaName}' / '${expected.resourceGroup}'.`,
+    );
   }
   const list = runAz(environmentListArgs(plan));
   if (list.status !== 0) {

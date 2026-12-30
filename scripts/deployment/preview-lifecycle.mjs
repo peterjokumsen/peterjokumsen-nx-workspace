@@ -13,7 +13,12 @@ import { parseModeArgs, runCliMain } from '../ci/cli-args.mjs';
 import { formatGithubOutput } from '../ci/github-output.mjs';
 import { isRecord } from '../ci/validation.mjs';
 import { executePreviewCleanup } from './cleanup-executor.mjs';
-import { getApplication, loadDeploymentConfig } from './config.mjs';
+import {
+  canonicalPullRequestNumber,
+  getApplication,
+  getSwaResource,
+  loadDeploymentConfig,
+} from './config.mjs';
 import { readDeploymentProvenance } from './deployment-provenance.mjs';
 import { revalidateProjectRoute } from './revalidate-route.mjs';
 
@@ -266,6 +271,34 @@ export function decideCleanupRevalidation({ app, live }) {
   });
 }
 
+function validateBindingTarget(app, binding) {
+  if (
+    !Number.isInteger(Number(binding.prNumber)) ||
+    Number(binding.prNumber) <= 0
+  ) {
+    return 'Pull request binding requires a positive canonical PR number.';
+  }
+  try {
+    const number = canonicalPullRequestNumber(binding.prNumber);
+    if (
+      binding.deployEnvironment === 'production' ||
+      binding.deployEnvironment !== String(number)
+    ) {
+      return `Preview binding must target the exact pull request environment '${number}'.`;
+    }
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const expected = getSwaResource(app, 'production');
+  if (
+    binding.swaName !== expected.swaName ||
+    binding.resourceGroup !== expected.resourceGroup
+  ) {
+    return `Preview binding must target '${app.name}' existing SWA resource '${expected.swaName}' / '${expected.resourceGroup}'.`;
+  }
+  return null;
+}
+
 function validateProvenanceForBinding(provenanceResult, app, binding) {
   if (!provenanceResult || provenanceResult.status === 'missing') {
     return { status: 'missing' };
@@ -277,12 +310,15 @@ function validateProvenanceForBinding(provenanceResult, app, binding) {
     };
   }
   const provenance = provenanceResult.provenance;
+  const expectedTarget = getSwaResource(app, 'production');
   if (
     provenance.app !== app.name ||
     provenance.pullRequestNumber !== Number(binding.prNumber) ||
     provenance.headSha !== String(binding.headSha).toLowerCase() ||
     provenance.artifactSha !== String(binding.artifactSha).toLowerCase() ||
-    provenance.runId !== String(binding.runId)
+    provenance.runId !== String(binding.runId) ||
+    provenance.target.swaName !== expectedTarget.swaName ||
+    provenance.target.resourceGroup !== expectedTarget.resourceGroup
   ) {
     return {
       status: 'invalid',
@@ -355,6 +391,14 @@ export function decidePostDeploymentReconciliation({
       LIFECYCLE_OUTCOMES.SKIP,
       [LIFECYCLE_ACTIONS.SUPPRESS_COMMENT, LIFECYCLE_ACTIONS.DIAGNOSE],
       `Deployment was not authorized (${authorizationDecision || 'missing decision'}); reconciliation performed no destructive action.`,
+    );
+  }
+  const targetError = validateBindingTarget(app, binding);
+  if (targetError) {
+    return fail(
+      LIFECYCLE_DECISIONS.FAIL_INVALID_STATE,
+      targetError,
+      'Inspect the trusted preview route binding; no deletion was authorized.',
     );
   }
   const provenance = validateProvenanceForBinding(
