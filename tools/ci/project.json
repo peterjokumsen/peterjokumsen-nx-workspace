@@ -16,6 +16,8 @@
         "{workspaceRoot}/.github/deployment/**/*",
         "{workspaceRoot}/.github/actions/**/*",
         "{workspaceRoot}/apps/*/project.json",
+        "{workspaceRoot}/config/**/*",
+        "{workspaceRoot}/sonar-project.properties",
         "{workspaceRoot}/package.json",
         "{workspaceRoot}/nx.json"
       ],

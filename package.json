@@ -19,6 +19,7 @@
     "family-quest:setup:staging": "node scripts/family-quest-setup-staging.mjs",
     "family-quest:check:staging": "node -r @swc-node/register ts-libs/family-quest-local-dev/src/cli/local-staging.ts --check",
     "family-quest:dev:staging": "node scripts/family-quest-dev.mjs",
+    "sonar:coverage": "node scripts/sonar/prepare-coverage.mjs",
     "format": "nx format:write",
     "format:check": "nx format:check",
     "prep-commit": "nx format:write && nx affected --uncommitted -t lint test --parallel=5",
@@ -45,7 +46,7 @@
     "test:affected": "nx affected --target=test --base=origin/main",
     "test:uncommitted": "nx affected --target=test --uncommitted",
     "test:family-quest-deploy": "node --test scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs",
-    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs scripts/git-hooks.test.mjs"
+    "test:ci-contracts": "node --test scripts/ci/*.test.mjs scripts/deployment/*.test.mjs scripts/sonar/*.test.mjs scripts/family-quest-deployment-gate.test.mjs scripts/family-quest-swa-artifact.test.mjs scripts/family-quest-workflow.test.mjs scripts/family-quest-dev.test.mjs scripts/git-hooks.test.mjs"
   },
   "packageManager": "pnpm@10.33.0",
   "private": true,

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "scanner": {
+    "version": "8.5.0.16571",
+    "binariesUrl": "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli",
+    "action": "SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079",
+    "actionVersion": "v9.0.0",
+    "sha256": {
+      "linux-x64": "62a200079f5ed38682e59ce5fb507f75b7a3c8dd672cfaf647be15a2406422cd",
+      "linux-aarch64": "7f6e2d95375765edcf02f370185f5d5976da55b3f8f3ef594d46f207abefb9d8",
+      "macosx-x64": "16a55756b3d6470e3a4b1197ef297b2f83023eafceb6cb822cb50b89ec963592",
+      "macosx-aarch64": "b4470a59d7705ac6283caf50664afc45f58a3226eb3e5eef3a782c371e63bd57",
+      "windows-x64": "501569a6da16807f2b456830a898ee9bfe3b44e55ce6a08571e4ec6cf2cddd82"
+    }
+  }
+}

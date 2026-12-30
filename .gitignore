@@ -72,3 +72,4 @@ Thumbs.db
 .nx/migrate-runs
 .nx/polygraph
 .nx/self-healing
+.cache/sonar-scanner

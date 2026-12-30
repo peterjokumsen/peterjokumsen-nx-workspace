@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { parseJsonProjectList } from './affected-manifest.mjs';
 import { parseFlags, runCliMain } from './cli-args.mjs';
+import {
+  assertSafeRelativePath,
+  discoverJestProjects,
+} from './coverage-projects.mjs';
 
 export const SONAR_PROJECT_KEY = 'peterjokumsen_peterjokumsen-nx-workspace';
 export const VISUAL_ARTIFACT_NAME = 'e2e-visual-evidence';
@@ -11,41 +14,12 @@ export const CI_JOB_NAMES = {
   unitChecks: 'Unit checks & coverage 🧪',
   projectChecks: 'Nx project checks 🧪',
 };
-
-const SKIPPED_DIRECTORIES = new Set([
-  '.angular',
-  '.git',
-  '.nx',
-  'coverage',
-  'dist',
-  'node_modules',
-  'report',
-]);
-const JEST_CONFIG_FILES = [
-  'jest.config.cjs',
-  'jest.config.js',
-  'jest.config.mjs',
-  'jest.config.ts',
-];
 const ARTIFACT_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
   }
-}
-
-function assertSafeRelativePath(value, label) {
-  assert(
-    typeof value === 'string' &&
-      value.length > 0 &&
-      !value.includes('\\') &&
-      !value.includes(':') &&
-      !value.startsWith('/') &&
-      !value.split('/').includes('..') &&
-      !value.split('/').includes(''),
-    `${label} must be a safe relative path.`,
-  );
 }
 
 function sanitizeIdentifier(value) {
@@ -72,31 +46,6 @@ function uniqueIdentifier(value, used) {
   return candidate;
 }
 
-function hasJestConfig(projectDir) {
-  return JEST_CONFIG_FILES.some((name) => existsSync(join(projectDir, name)));
-}
-
-function walkProjectConfigs(workspaceRoot, onProjectConfig) {
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      if (entry.isDirectory()) {
-        if (SKIPPED_DIRECTORIES.has(entry.name)) {
-          continue;
-        }
-        visit(join(directory, entry.name));
-        continue;
-      }
-      if (entry.isFile() && entry.name === 'project.json') {
-        onProjectConfig(directory, join(directory, entry.name));
-      }
-    }
-  };
-  visit(workspaceRoot);
-}
-
 export function discoverCoverageEntries(
   workspaceRoot = process.cwd(),
   affectedProjects = [],
@@ -105,36 +54,12 @@ export function discoverCoverageEntries(
   if (affected.size === 0) {
     return [];
   }
-  const entries = [];
-  walkProjectConfigs(workspaceRoot, (projectDir, projectFile) => {
-    let configuration;
-    try {
-      configuration = JSON.parse(readFileSync(projectFile, 'utf8'));
-    } catch {
-      throw new Error(`Invalid Nx project configuration: ${projectFile}`);
-    }
-    const name =
-      typeof configuration?.name === 'string' &&
-      configuration.name.trim().length > 0
-        ? configuration.name.trim()
-        : basename(projectDir);
-    if (!affected.has(name) || !hasJestConfig(projectDir)) {
-      return;
-    }
-    const relativeRoot = relative(workspaceRoot, projectDir)
-      .split(sep)
-      .join('/');
-    assertSafeRelativePath(relativeRoot, `Coverage root for ${name}`);
-    entries.push({ project: name, lcovPath: `${relativeRoot}/lcov.info` });
-  });
-  return entries
-    .filter(
-      (entry, index) =>
-        entries.findIndex(
-          (candidate) => candidate.project === entry.project,
-        ) === index,
-    )
-    .sort((left, right) => left.project.localeCompare(right.project));
+  return discoverJestProjects(workspaceRoot)
+    .filter((entry) => affected.has(entry.project))
+    .map((entry) => ({
+      project: entry.project,
+      lcovPath: `${entry.projectRoot}/lcov.info`,
+    }));
 }
 
 function normalizeCoverageEntries(coverageEntries) {

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "hostUrl": "https://sonarcloud.io",
+  "coverage": {
+    "commands": [
+      {
+        "id": "jest-lcov",
+        "argv": ["node", "scripts/sonar/prepare-coverage.mjs"],
+        "workingDirectory": ".",
+        "reports": [
+          {
+            "path": "coverage/sonar/lcov.info",
+            "format": "lcov",
+            "language": "javascript"
+          }
+        ]
+      }
+    ]
+  },
+  "local": {
+    "targetNamespacePrefix": "local-",
+    "defaultResultPath": "dist/sonar-local/result.json",
+    "toolCacheDir": ".cache/sonar-scanner"
+  }
+}
