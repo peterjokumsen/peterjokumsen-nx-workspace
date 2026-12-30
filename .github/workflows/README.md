@@ -35,10 +35,14 @@ deployment intents do.
 CD's routing contract (`scripts/deployment/route-deployment.mjs`) maps each
 registered application and operation to an explicit allowlisted GitHub
 Environment (`<project>-preview`, `<project>-production`, `<project>-cleanup`,
-and `<project>-staging` only where authorized). Denied or unaffected routes
-never carry an environment, runner, approval or credential. See
-[docs/deployment/environments.md](../docs/deployment/environments.md) for owner
-preconfiguration, OIDC subject changes and rollback.
+and `<project>-staging` only where authorized) and to the application's one
+existing Azure Static Web App and resource group. Preview and cleanup target the
+native pull-request environment on that same resource while production targets
+its production environment. Denied or unaffected routes never carry an
+environment, resource target, runner, approval or credential. See
+[docs/deployment/environments.md](../../docs/deployment/environments.md) for
+owner preconfiguration, OIDC subject changes, residual token-scope risk and
+rollback.
 
 Badge links use workflow file paths, and descriptive job names remain
 unchanged for required checks. GitHub Actions runner dependencies support

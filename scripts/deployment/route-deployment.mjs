@@ -10,10 +10,13 @@ import { isRecord } from '../ci/validation.mjs';
 import {
   ENVIRONMENT_OPERATIONS,
   EXPECTED_REPOSITORY,
+  canonicalPullRequestNumber,
   createDeploymentIntents,
   getAllowlistedEnvironments,
   getEnvironmentName,
   getRequiredEnvironments,
+  getSwaOperationTarget,
+  getSwaResource,
   loadDeploymentConfig,
 } from './config.mjs';
 import { validateGitHubEnvironments } from './environments.mjs';
@@ -89,6 +92,9 @@ function skippedRoute(app, operation, reason) {
 function authorizedRoute({ app, operation, intent, manifest }) {
   const isPullRequest = intent.event === 'pull_request';
   const environmentName = getEnvironmentName(app, operation);
+  const target = getSwaOperationTarget(app, operation, {
+    prNumber: isPullRequest ? intent.prNumber : undefined,
+  });
   return {
     app: app.name,
     project: app.project,
@@ -100,9 +106,9 @@ function authorizedRoute({ app, operation, intent, manifest }) {
     environmentName,
     approvalMode: operation === 'production' ? 'protected' : 'automatic',
     credentialProfile: app.credentials,
-    deployEnvironment: isPullRequest
-      ? String(intent.prNumber)
-      : intent.deployEnvironment,
+    deployEnvironment: target.deployEnvironment,
+    swaName: target.swaName,
+    resourceGroup: target.resourceGroup,
     artifactName: `app-artifact-${app.name}`,
     runId: manifest.workflow.runId,
     runAttempt: manifest.workflow.runAttempt,
@@ -313,6 +319,8 @@ function buildBindings(routes) {
       approvalMode: route.approvalMode,
       credentialProfile: route.credentialProfile,
       deployEnvironment: route.deployEnvironment,
+      swaName: route.swaName,
+      resourceGroup: route.resourceGroup,
       artifactName: route.artifactName,
       runId: route.runId,
       runAttempt: route.runAttempt,
@@ -333,6 +341,8 @@ function deniedProjectBinding(operation, route) {
     reason: route?.reason ?? 'Not authorized for this event.',
     environmentName: '',
     deployEnvironment: '',
+    swaName: '',
+    resourceGroup: '',
     runId: '',
     runAttempt: '',
     headSha: '',
@@ -355,6 +365,8 @@ function projectOperationBinding(route, operation) {
     reason: route.reason,
     environmentName: route.environmentName,
     deployEnvironment: route.deployEnvironment,
+    swaName: route.swaName ?? '',
+    resourceGroup: route.resourceGroup ?? '',
     runId: route.runId ?? '',
     runAttempt: route.runAttempt ?? '',
     headSha: route.headSha ?? '',
@@ -624,7 +636,9 @@ function buildCleanupBinding(route, prNumber) {
     environmentName: route.environmentName,
     approvalMode: route.approvalMode,
     credentialProfile: route.credentialProfile,
-    deployEnvironment: String(prNumber),
+    deployEnvironment: route.deployEnvironment,
+    swaName: route.swaName,
+    resourceGroup: route.resourceGroup,
     prNumber,
     concurrencyKey: `pr-${prNumber}`,
   };
@@ -642,6 +656,10 @@ function buildCleanupRoute({ app, prNumber }) {
   }
   try {
     const environmentName = getEnvironmentName(app, 'cleanup');
+    const number = canonicalPullRequestNumber(prNumber);
+    const target = getSwaOperationTarget(app, 'cleanup', {
+      prNumber: number,
+    });
     return {
       app: app.name,
       project: app.project,
@@ -649,13 +667,15 @@ function buildCleanupRoute({ app, prNumber }) {
       operation: 'cleanup',
       key: routeKey(app.name, 'cleanup'),
       authorized: true,
-      reason: `Authorized cleanup for '${app.name}' pull request #${prNumber}.`,
+      reason: `Authorized cleanup for '${app.name}' pull request #${number}.`,
       environmentName,
       approvalMode: 'automatic',
       credentialProfile: app.credentials,
-      deployEnvironment: String(prNumber),
-      prNumber,
-      concurrencyKey: `pr-${prNumber}`,
+      deployEnvironment: target.deployEnvironment,
+      swaName: target.swaName,
+      resourceGroup: target.resourceGroup,
+      prNumber: number,
+      concurrencyKey: `pr-${number}`,
     };
   } catch (error) {
     return skippedRoute(
@@ -673,6 +693,7 @@ export function preflightEnvironmentRegistry(config) {
     app: app.name,
     environments: { ...app.environments },
     credentialProfile: app.credentials,
+    resource: getSwaResource(app, 'production'),
     federatedSubjectPrefix: `repo:${EXPECTED_REPOSITORY}:environment:`,
   }));
   return {

@@ -21,6 +21,29 @@ application has an authorized live staging deployment target today, so no
 existing protected `family-quest-production` environment, isolated credentials
 and disabled live PR previews/cleanup are preserved unchanged.
 
+## Azure Static Web App resource targets
+
+GitHub Environment names are authorization and OIDC-federation identifiers, not
+Azure resources or SWA environment names. Each registered application owns one
+existing Azure Static Web App and resource group (`<app>-static-web-app` in
+`<app>-swa-rg`). Preview, cleanup and production operations for that application
+all resolve through the trusted registry to that same existing resource:
+
+- Pull request preview deployments target the app's native Azure Static Web App
+  preview environment identified by the canonical positive pull request number
+  while running under the app's GitHub `<app>-preview` environment.
+- Production deployments target the same SWA's `production` environment while
+  running under the app's GitHub `<app>-production` environment.
+- Cleanup targets only the canonical pull request number environment under the
+  app's GitHub `<app>-cleanup` environment.
+
+The registry requires an explicit production resource mapping matching the
+application's own existing resource and resource group. It rejects missing or
+foreign mappings, preview resource overrides, cross-application resource or
+resource-group sharing, non-positive pull request identifiers, and production
+targets for pull request operations. No additional preview SWA resource or
+resource group is created.
+
 ## Required pre-configuration (owner action)
 
 Before migration to the project-grouped CD workflows, create and configure these
@@ -73,10 +96,12 @@ environment, request approval or access secrets.
 
 Declare secrets and variables at the **environment scope** only; workflows use
 explicit secret passing and never `secrets: inherit` or repository-level
-fallback. Shared applications use `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
-`AZURE_SUBSCRIPTION_ID`; Family Quest uses its isolated
-`FAMILY_QUEST_AZURE_*` secrets scoped solely to `family-quest-production`.
-Never grant preview or cleanup identities access to production resources.
+fallback. Every enabled project/operation uses a distinct environment-bound
+Azure identity and environment-scoped secret names. Cross-application isolation
+is enforced by registry validation and least-privilege RBAC: an identity for one
+application must never have permissions on another application's SWA resource
+or resource group, and Family Quest remains isolated on its own protected
+environment.
 
 Adding a GitHub Environment to a job changes the Azure federated credential
 subject claim from `repo:peterjokumsen/peterjokumsen-nx-workspace:ref:refs/heads/main`
@@ -89,17 +114,30 @@ repo:peterjokumsen/peterjokumsen-nx-workspace:environment:<environment-name>
 Issuer: `https://token.actions.githubusercontent.com`
 Audience: `api://AzureADTokenExchange`
 
-Before migration, the owner must:
+An Azure Static Web Apps deployment token is scoped to the whole SWA resource,
+not to an individual preview or production environment. Within one application,
+a preview identity that can retrieve the deployment token can therefore deploy
+to that application's production environment if trusted code or credentials are
+compromised. Azure RBAC and deployment tokens do not provide an intra-app
+preview-to-production boundary when both operations intentionally share the
+same existing SWA resource. This residual risk is mitigated by trusted
+main-branch workflow/scripts, strict route and operation bindings, distinct
+environment-bound OIDC identities and environment-scoped secrets, least
+privilege RBAC, absence of repository-level secret fallback and owner
+acknowledgment before live cutover; it is not claimed to be an Azure-enforced
+isolation boundary.
 
-1. Inspect the existing App Registration federated credentials and their Azure
-   RBAC role assignments per resource group.
-2. Add environment-scoped federated credentials with the exact subject above
-   and least-privilege roles (preview/cleanup identities scoped to preview
-   resources only).
-3. Validate the new OIDC subject, audience and branch/environment restrictions
-   with a dry-run login under each environment, then remove obsolete
-   repository/ref-scoped credentials only after migration succeeds.
-4. Keep environment-scoped secrets isolated per credential profile.
+Before migration, the owner must inspect existing app registrations,
+federated credentials and Azure role assignments, add environment-scoped
+federated credentials with the exact subjects above plus least-privilege roles,
+validate dry-run logins under each environment, and remove obsolete
+repository/ref-scoped credentials only after the new path succeeds. Live
+cutover requires explicit owner acknowledgment of the resource-wide SWA
+deployment-token limitation because no provider-supported per-environment token
+or RBAC scope can enforce the intra-application boundary. Production resource
+provisioning remains a separately owner-authorized infrastructure operation;
+normal application-only deployments must not require subscription-level
+provisioning grants.
 
 ## Family Quest authorization gap and staging
 

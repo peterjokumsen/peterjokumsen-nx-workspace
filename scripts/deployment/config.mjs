@@ -65,6 +65,7 @@ export function loadDeploymentConfig(workspaceRoot = process.cwd()) {
   for (const app of config.applications) {
     validateRegisteredApplication(app, names);
   }
+  validateResourceIsolation(config);
   return config;
 }
 
@@ -77,12 +78,29 @@ function validateRegisteredApplication(app, names) {
   validateApplicationCleanup(app);
 }
 
+function validateResourceIsolation(config) {
+  const swaNames = new Map();
+  const resourceGroups = new Map();
+  for (const app of config.applications) {
+    const resource = getSwaResource(app, 'production');
+    assert(
+      !swaNames.has(resource.swaName) &&
+        !resourceGroups.has(resource.resourceGroup),
+      `Application '${app.name}' must not share an existing SWA resource or resource group with '${swaNames.get(resource.swaName) ?? resourceGroups.get(resource.resourceGroup)}'.`,
+    );
+    swaNames.set(resource.swaName, app.name);
+    resourceGroups.set(resource.resourceGroup, app.name);
+  }
+}
+
 export const ENVIRONMENT_OPERATIONS = [
   'preview',
   'staging',
   'cleanup',
   'production',
 ];
+
+export const SWA_OPERATIONS = ['preview', 'cleanup', 'production'];
 
 // jscpd:ignore-start
 function validateApplicationKeysAndIdentity(app, names) {
@@ -153,35 +171,6 @@ function validateApplicationKeysAndIdentity(app, names) {
     );
   }
   validateApplicationEnvironments(app);
-  assertAllowedKeys(app.build, ['pull_request', 'push'], `${app.name}.build`);
-  for (const event of ['pull_request', 'push']) {
-    assert(
-      typeof app.build[event] === 'string' && app.build[event].length > 0,
-      `${app.name}.build.${event} is required.`,
-    );
-  }
-  assertAllowedKeys(
-    app.artifact,
-    ['staticPath', 'policy', 'packager'],
-    `${app.name}.artifact`,
-    ['staticPath', 'policy'],
-  );
-  assert(
-    typeof app.artifact.staticPath === 'string' &&
-      app.artifact.staticPath.endsWith('/browser'),
-    `${app.name}.artifact.staticPath must be a browser output directory.`,
-  );
-  assert(
-    app.artifact.policy === 'default' || app.artifact.policy === 'family-quest',
-    `${app.name}.artifact.policy is unsupported.`,
-  );
-  if (Object.hasOwn(app.artifact, 'packager')) {
-    assert(
-      typeof app.artifact.packager === 'string' &&
-        app.artifact.packager.endsWith('.mjs'),
-      `${app.name}.artifact.packager must be a script path.`,
-    );
-  }
 }
 
 function validateApplicationEnvironments(app) {
@@ -357,13 +346,12 @@ function validateApplicationProduction(app) {
       'stagingEnvironmentPolicy',
     ],
     `${app.name}.production`,
-    ['enabled', 'environment', 'provision'],
+    ['enabled', 'environment', 'provision', 'resourceName', 'resourceGroup'],
   );
   assertBoolean(app.production.enabled, `${app.name}.production.enabled`);
   assert(
-    typeof app.production.environment === 'string' &&
-      app.production.environment.length > 0,
-    `${app.name}.production.environment is required.`,
+    app.production.environment === 'production',
+    `${app.name}.production.environment must be 'production'.`,
   );
   if (Object.hasOwn(app.production, 'authorizationVariable')) {
     assert(
@@ -379,14 +367,17 @@ function validateApplicationProduction(app) {
     );
   }
   for (const key of ['resourceName', 'resourceGroup']) {
-    if (Object.hasOwn(app.production, key)) {
-      assert(
-        typeof app.production[key] === 'string' &&
-          /^[a-z0-9-]+$/.test(app.production[key]),
-        `${app.name}.production.${key} must be lowercase kebab-case.`,
-      );
-    }
+    assert(
+      typeof app.production[key] === 'string' &&
+        /^[a-z0-9-]+$/.test(app.production[key]),
+      `${app.name}.production.${key} must be lowercase kebab-case.`,
+    );
   }
+  assert(
+    app.production.resourceName === `${app.name}-static-web-app` &&
+      app.production.resourceGroup === `${app.name}-swa-rg`,
+    `${app.name}.production must map to its existing SWA resource '${app.name}-static-web-app' / '${app.name}-swa-rg'.`,
+  );
   if (Object.hasOwn(app.production, 'stagingEnvironmentPolicy')) {
     assert(
       app.production.stagingEnvironmentPolicy === 'Enabled' ||
@@ -478,11 +469,55 @@ export function getProvisioningPlan(
   };
 }
 
-export function getSwaResource(app) {
+export function canonicalPullRequestNumber(prNumber) {
+  if (typeof prNumber === 'number') {
+    if (Number.isSafeInteger(prNumber) && prNumber > 0) {
+      return prNumber;
+    }
+  } else if (
+    typeof prNumber === 'string' &&
+    /^[1-9]\d*$/.test(prNumber) &&
+    Number.isSafeInteger(Number(prNumber))
+  ) {
+    return Number(prNumber);
+  }
+  throw new Error('A positive pull request number is required for cleanup.');
+}
+
+export function getSwaResource(app, operation = 'production') {
+  assert(
+    SWA_OPERATIONS.includes(operation),
+    `Unsupported SWA resource operation: '${String(operation)}'.`,
+  );
+  assert(
+    typeof app?.production?.resourceName === 'string' &&
+      app.production.resourceName.length > 0 &&
+      typeof app.production.resourceGroup === 'string' &&
+      app.production.resourceGroup.length > 0,
+    `Missing SWA resource mapping for '${app?.name ?? 'unknown'}'.`,
+  );
+  assert(
+    app.production.resourceName === `${app.name}-static-web-app` &&
+      app.production.resourceGroup === `${app.name}-swa-rg`,
+    `SWA resource mapping for '${app.name}' must target its existing SWA resource '${app.name}-static-web-app' / '${app.name}-swa-rg'.`,
+  );
   return {
-    swaName: app.production.resourceName ?? `${app.name}-static-web-app`,
-    resourceGroup: app.production.resourceGroup ?? `${app.name}-swa-rg`,
+    swaName: app.production.resourceName,
+    resourceGroup: app.production.resourceGroup,
   };
+}
+
+export function getSwaOperationTarget(app, operation, { prNumber } = {}) {
+  const resource = getSwaResource(app, operation);
+  if (operation === 'production') {
+    assert(
+      app.production.environment === 'production',
+      `Production target for '${app.name}' must be the production environment.`,
+    );
+    return { ...resource, deployEnvironment: 'production' };
+  }
+  const number = canonicalPullRequestNumber(prNumber);
+  return { ...resource, deployEnvironment: String(number) };
 }
 
 export function buildBicepParameters(config, app, sha) {
@@ -605,9 +640,11 @@ function createDeploymentIntent({
       return null;
     }
   }
-  const environmentName = isPullRequest
-    ? (app.environment?.preview ?? null)
-    : (app.environment?.production ?? null);
+  const operation = isPullRequest ? 'preview' : 'production';
+  const target = getSwaOperationTarget(app, operation, {
+    prNumber: isPullRequest ? manifest.source.pr.number : undefined,
+  });
+  const environmentName = getEnvironmentName(app, operation);
   const provision = getProvisioningPlan(config, app, event, {
     infrastructureChanged: manifest.infrastructureChanged,
     resourceExists: authorization[`resourceExists:${app.name}`],
@@ -622,16 +659,17 @@ function createDeploymentIntent({
     artifactPolicy: app.artifact.policy,
     packager: app.artifact.packager ?? null,
     previewEnabled: app.preview.enabled,
-    deployEnvironment: isPullRequest
-      ? String(manifest.source.pr.number)
-      : app.production.environment,
+    deployEnvironment: target.deployEnvironment,
     environmentName,
     credentialProfile: app.credentials,
     requiresResourceReadiness:
       app.production.requiresResourceReadiness === true,
     infraChanged: manifest.infrastructureChanged,
     provision,
-    resource: getSwaResource(app),
+    resource: {
+      swaName: target.swaName,
+      resourceGroup: target.resourceGroup,
+    },
     bicep: buildBicepParameters(config, app, manifest.source.sha),
     cleanupEnabled: app.cleanup.enabled,
   };
@@ -642,7 +680,7 @@ export function createCleanupIntents({ config }) {
     .filter((app) => app.enabled && app.cleanup.enabled)
     .map((app) => ({
       app: app.name,
-      ...getSwaResource(app),
+      ...getSwaResource(app, 'cleanup'),
       credentials: app.credentials,
     }));
 }
@@ -674,6 +712,11 @@ function runCli(argv) {
     }
     case 'provisioning-plan': {
       const app = getApplication(config, options.app);
+      const operation =
+        options.event === 'pull_request' ? 'preview' : 'production';
+      const target = getSwaOperationTarget(app, operation, {
+        prNumber: options.pr,
+      });
       result = {
         app: app.name,
         ...getProvisioningPlan(config, app, options.event, {
@@ -684,6 +727,9 @@ function runCli(argv) {
               : options.resourceExists === 'true',
         }),
         ...buildBicepParameters(config, app, options.sha ?? '0000000'),
+        swaName: target.swaName,
+        resourceGroup: target.resourceGroup,
+        deployEnvironment: target.deployEnvironment,
       };
       break;
     }

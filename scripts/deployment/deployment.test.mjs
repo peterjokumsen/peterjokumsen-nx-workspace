@@ -71,6 +71,18 @@ test('deployment registry validates all registered applications and build config
     swaName: 'blog-static-web-app',
     resourceGroup: 'blog-swa-rg',
   });
+  assert.deepEqual(getSwaResource(getApplication(config, 'blog'), 'preview'), {
+    swaName: 'blog-static-web-app',
+    resourceGroup: 'blog-swa-rg',
+  });
+  assert.deepEqual(getSwaResource(getApplication(config, 'blog'), 'cleanup'), {
+    swaName: 'blog-static-web-app',
+    resourceGroup: 'blog-swa-rg',
+  });
+  assert.throws(
+    () => getSwaResource(getApplication(config, 'blog'), 'production-preview'),
+    /Unsupported SWA resource operation/,
+  );
   assert.throws(() => getApplication(config, 'unknown-app'));
 });
 
@@ -179,6 +191,11 @@ test('deployment intents derive only manifest deployable and eligible applicatio
     ['blog'],
   );
   assert.equal(prIntents[0].deployEnvironment, '42');
+  assert.equal(prIntents[0].resource.swaName, mainIntents[0].resource.swaName);
+  assert.equal(
+    prIntents[0].resource.resourceGroup,
+    mainIntents[0].resource.resourceGroup,
+  );
   assert.equal(prIntents[0].buildConfiguration, 'staging');
 
   assert.throws(() =>
@@ -349,6 +366,9 @@ test('cleanup plan is idempotent and excludes disabled applications', () => {
   assert.throws(() =>
     evaluateCleanupPlan({ plan: blogPlan, environmentCount: -1 }),
   );
+  assert.equal(blogPlan.swaName, 'blog-static-web-app');
+  assert.equal(blogPlan.resourceGroup, 'blog-swa-rg');
+  assert.notEqual(blogPlan.environmentName, 'production');
 
   const fqPlan = buildPreviewCleanupPlan({
     app: getApplication(config, 'family-quest'),
@@ -376,9 +396,27 @@ test('CLI modes emit plans and the shared actions wire the tested scripts', () =
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
+  const cleanupIntents = JSON.parse(result.stdout);
   assert.deepEqual(
-    JSON.parse(result.stdout).map((item) => item.app),
+    cleanupIntents.map((item) => item.app),
     ['blog', 'bb-score', 'bullet-journal'],
+  );
+  assert.deepEqual(
+    cleanupIntents.map(({ swaName, resourceGroup }) => ({
+      swaName,
+      resourceGroup,
+    })),
+    [
+      { swaName: 'blog-static-web-app', resourceGroup: 'blog-swa-rg' },
+      {
+        swaName: 'bb-score-static-web-app',
+        resourceGroup: 'bb-score-swa-rg',
+      },
+      {
+        swaName: 'bullet-journal-static-web-app',
+        resourceGroup: 'bullet-journal-swa-rg',
+      },
+    ],
   );
 
   for (const action of [

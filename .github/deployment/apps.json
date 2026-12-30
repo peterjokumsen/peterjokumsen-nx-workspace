@@ -35,6 +35,8 @@
       "production": {
         "enabled": true,
         "environment": "production",
+        "resourceName": "blog-static-web-app",
+        "resourceGroup": "blog-swa-rg",
         "provision": {
           "enabled": true
         }
@@ -70,6 +72,8 @@
       "production": {
         "enabled": true,
         "environment": "production",
+        "resourceName": "bb-score-static-web-app",
+        "resourceGroup": "bb-score-swa-rg",
         "provision": {
           "enabled": true
         }
@@ -105,6 +109,8 @@
       "production": {
         "enabled": true,
         "environment": "production",
+        "resourceName": "bullet-journal-static-web-app",
+        "resourceGroup": "bullet-journal-swa-rg",
         "provision": {
           "enabled": true
         }

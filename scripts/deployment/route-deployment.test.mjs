@@ -200,11 +200,10 @@ test('registry preflight declares explicit allowlisted and required environments
 test('registry rejects unknown or arbitrary environment names and missing required mappings', () => {
   const dir = makeTempDir('route-');
   try {
-    const invalid = structuredClone(config);
-    invalid.applications[0].environments.preview = 'attacker-controlled';
-    writeFileSync(join(dir, 'apps.json'), JSON.stringify(invalid));
     const configDir = join(dir, '.github', 'deployment');
     mkdirSync(configDir, { recursive: true });
+    const invalid = structuredClone(config);
+    invalid.applications[0].environments.preview = 'attacker-controlled';
     writeFileSync(join(configDir, 'apps.json'), JSON.stringify(invalid));
     const result = runCli(['preflight', '--workspace-root', dir]);
     assert.notEqual(result.status, 0);
@@ -216,6 +215,48 @@ test('registry rejects unknown or arbitrary environment names and missing requir
     const missingResult = runCli(['preflight', '--workspace-root', dir]);
     assert.notEqual(missingResult.status, 0);
     assert.match(missingResult.stderr, /is required for enabled preview/);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('registry rejects missing, foreign, preview-override and shared SWA resource mappings', () => {
+  const dir = makeTempDir('route-');
+  try {
+    const configDir = join(dir, '.github', 'deployment');
+    mkdirSync(configDir, { recursive: true });
+
+    const missing = structuredClone(config);
+    delete missing.applications[0].production.resourceName;
+    writeFileSync(join(configDir, 'apps.json'), JSON.stringify(missing));
+    assert.match(
+      runCli(['preflight', '--workspace-root', dir]).stderr,
+      /production\.resourceName must be lowercase kebab-case|resourceName\.length|resourceName/,
+    );
+
+    const foreign = structuredClone(config);
+    foreign.applications[0].production.resourceName = 'bb-score-static-web-app';
+    foreign.applications[0].production.resourceGroup = 'bb-score-swa-rg';
+    writeFileSync(join(configDir, 'apps.json'), JSON.stringify(foreign));
+    assert.match(
+      runCli(['preflight', '--workspace-root', dir]).stderr,
+      /existing SWA resource 'blog-static-web-app'/,
+    );
+
+    const override = structuredClone(config);
+    override.applications[0].preview.resourceName =
+      'blog-preview-static-web-app';
+    writeFileSync(join(configDir, 'apps.json'), JSON.stringify(override));
+    assert.match(
+      runCli(['preflight', '--workspace-root', dir]).stderr,
+      /preview has unexpected field 'resourceName'/,
+    );
+
+    const shared = structuredClone(config);
+    shared.applications[1].production.resourceName = 'blog-static-web-app';
+    shared.applications[1].production.resourceGroup = 'blog-swa-rg';
+    writeFileSync(join(configDir, 'apps.json'), JSON.stringify(shared));
+    assert.notEqual(runCli(['preflight', '--workspace-root', dir]).status, 0);
   } finally {
     cleanupTempDir(dir);
   }
@@ -237,6 +278,8 @@ test('push routes authorize only affected shared production apps with exact bind
     const blog = result.bindingsByOperation.production.blog;
     assert.equal(blog.environmentName, 'blog-production');
     assert.equal(blog.deployEnvironment, 'production');
+    assert.equal(blog.swaName, 'blog-static-web-app');
+    assert.equal(blog.resourceGroup, 'blog-swa-rg');
     assert.equal(blog.artifactName, 'app-artifact-blog');
     assert.equal(blog.runId, 99);
     assert.equal(blog.headSha, headSha);
@@ -292,6 +335,8 @@ test('Family Quest production stays fail-closed unless explicit authorization is
     assert.equal(fq.environmentName, 'family-quest-production');
     assert.equal(fq.credentialProfile, 'isolated');
     assert.equal(fq.infrastructureChanged, true);
+    assert.equal(fq.swaName, 'family-quest-static-web-app');
+    assert.equal(fq.resourceGroup, 'family-quest-swa-rg');
   } finally {
     cleanupTempDir(dir);
   }
@@ -308,6 +353,8 @@ test('open PR routes authorize only enabled previews and never production or cle
     const blog = result.bindingsByOperation.preview.blog;
     assert.equal(blog.environmentName, 'blog-preview');
     assert.equal(blog.deployEnvironment, '42');
+    assert.equal(blog.swaName, 'blog-static-web-app');
+    assert.equal(blog.resourceGroup, 'blog-swa-rg');
     assert.equal(blog.prNumber, 42);
     assert.equal(blog.concurrencyKey, 'pr-42');
     assert.equal(blog.approvalMode, 'automatic');
@@ -566,6 +613,8 @@ test('cleanup routes are independent of CI, registry-driven and idempotent', () 
     const blog = first.bindingsByOperation.cleanup.blog;
     assert.equal(blog.environmentName, 'blog-cleanup');
     assert.equal(blog.deployEnvironment, '42');
+    assert.equal(blog.swaName, 'blog-static-web-app');
+    assert.equal(blog.resourceGroup, 'blog-swa-rg');
     assert.equal(blog.concurrencyKey, 'pr-42');
     assert.equal(blog.approvalMode, 'automatic');
     const fq = first.routes.find(
@@ -671,23 +720,27 @@ test('PR route bindings preserve both PR head SHA and exact CI artifact SHA', ()
     assert.equal(binding.runAttempt, 1);
     assert.equal(result.artifactSha, manifest.source.sha);
     assert.equal(result.headSha, manifest.source.headSha);
-    assert.deepEqual(result.projectBindings['bb-score'].preview, {
-      authorized: false,
-      operation: 'preview',
-      reason:
-        "Application 'bb-score' is not affected by the originating CI run.",
-      environmentName: '',
-      deployEnvironment: '',
-      runId: '',
-      runAttempt: '',
-      headSha: '',
-      artifactSha: '',
-      prNumber: '',
-      infrastructureChanged: false,
-      concurrencyKey: '',
-      credentialProfile: '',
-      approvalMode: '',
-    });
+    const deniedPreview = result.projectBindings['bb-score'].preview;
+    assert.equal(deniedPreview.authorized, false);
+    assert.equal(deniedPreview.operation, 'preview');
+    assert.match(deniedPreview.reason, /not affected by the originating CI/);
+    assert.equal(deniedPreview.infrastructureChanged, false);
+    for (const field of [
+      'environmentName',
+      'deployEnvironment',
+      'swaName',
+      'resourceGroup',
+      'runId',
+      'runAttempt',
+      'headSha',
+      'artifactSha',
+      'prNumber',
+      'concurrencyKey',
+      'credentialProfile',
+      'approvalMode',
+    ]) {
+      assert.equal(deniedPreview[field], '', field);
+    }
     assert.equal(result.projectBindings.blog.preview.authorized, true);
     assert.equal(
       result.projectBindings.blog.preview.artifactSha,
@@ -808,6 +861,103 @@ test('preview and cleanup bindings share the same per-app per-PR concurrency key
     }).bindingsByOperation.cleanup.blog;
     assert.notEqual(otherCleanup.concurrencyKey, cleanup.concurrencyKey);
     assert.equal(otherCleanup.concurrencyKey, 'pr-43');
+    assert.equal(otherCleanup.deployEnvironment, '43');
+    assert.equal(otherCleanup.swaName, cleanup.swaName);
+    assert.equal(otherCleanup.resourceGroup, cleanup.resourceGroup);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('preview, cleanup and production bindings target the same existing SWA with distinct environments', () => {
+  const dir = makeTempDir('route-');
+  try {
+    writeScenario(dir, prManifest({ runId: 77 }), prContext(), openPrState());
+    const previewOutput = join(dir, 'preview-output.txt');
+    const previewRun = runCli([
+      'route',
+      '--manifest',
+      join(dir, 'manifest.json'),
+      '--context-file',
+      join(dir, 'context.json'),
+      '--pr-state-file',
+      join(dir, 'pr.json'),
+      '--workspace-root',
+      workspaceRoot,
+      '--github-output',
+      previewOutput,
+    ]);
+    assert.equal(previewRun.status, 0, previewRun.stderr);
+    const preview = JSON.parse(
+      parseGithubOutput(readFileSync(previewOutput, 'utf8')).project_blog,
+    ).preview;
+    assert.equal(preview.authorized, true);
+    assert.equal(preview.deployEnvironment, '42');
+    assert.equal(preview.swaName, 'blog-static-web-app');
+    assert.equal(preview.resourceGroup, 'blog-swa-rg');
+
+    writeScenario(dir, pushManifest(), pushContext());
+    const productionOutput = join(dir, 'production-output.txt');
+    const productionRun = runCli([
+      'route',
+      '--manifest',
+      join(dir, 'manifest.json'),
+      '--context-file',
+      join(dir, 'context.json'),
+      '--current-main-sha',
+      headSha,
+      '--workspace-root',
+      workspaceRoot,
+      '--github-output',
+      productionOutput,
+    ]);
+    assert.equal(productionRun.status, 0, productionRun.stderr);
+    const production = JSON.parse(
+      parseGithubOutput(readFileSync(productionOutput, 'utf8')).project_blog,
+    ).production;
+    assert.equal(production.authorized, true);
+    assert.equal(production.deployEnvironment, 'production');
+    assert.equal(production.swaName, preview.swaName);
+    assert.equal(production.resourceGroup, preview.resourceGroup);
+
+    writeScenario(dir, closeEvent(), closeEvent());
+    const cleanupOutput = join(dir, 'cleanup-output.txt');
+    const cleanupRun = runCli([
+      'cleanup',
+      '--context-file',
+      join(dir, 'context.json'),
+      '--workspace-root',
+      workspaceRoot,
+      '--github-output',
+      cleanupOutput,
+    ]);
+    assert.equal(cleanupRun.status, 0, cleanupRun.stderr);
+    const cleanup = JSON.parse(
+      parseGithubOutput(readFileSync(cleanupOutput, 'utf8')).project_blog,
+    ).cleanup;
+    assert.equal(cleanup.authorized, true);
+    assert.equal(cleanup.deployEnvironment, '42');
+    assert.equal(cleanup.swaName, preview.swaName);
+    assert.equal(cleanup.resourceGroup, preview.resourceGroup);
+
+    assert.notEqual(preview.environmentName, production.environmentName);
+    assert.notEqual(cleanup.environmentName, production.environmentName);
+    assert.notEqual(preview.environmentName, cleanup.environmentName);
+
+    const skipped = JSON.parse(
+      parseGithubOutput(readFileSync(previewOutput, 'utf8')).project_bb_score,
+    ).preview;
+    assert.equal(skipped.authorized, false);
+    assert.equal(skipped.environmentName, '');
+    assert.equal(skipped.deployEnvironment, '');
+    assert.equal(skipped.swaName, '');
+    assert.equal(skipped.resourceGroup, '');
+    const otherApp = createCleanupRoutes({
+      config,
+      event: closeEvent(),
+    }).bindingsByOperation.cleanup['bb-score'];
+    assert.notEqual(otherApp.swaName, cleanup.swaName);
+    assert.notEqual(otherApp.resourceGroup, cleanup.resourceGroup);
   } finally {
     cleanupTempDir(dir);
   }
