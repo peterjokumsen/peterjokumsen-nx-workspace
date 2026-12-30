@@ -50,8 +50,13 @@ export function parseRbacReconcileArgs(argv) {
     help: false,
   };
   const seen = new Set();
+  let optionsSeparatorSeen = false;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
+    if (argument === '--' && !optionsSeparatorSeen) {
+      optionsSeparatorSeen = true;
+      continue;
+    }
     assert(
       typeof argument === 'string' && argument.startsWith('--'),
       `Unexpected argument: '${String(argument)}'. Use --help for usage.`,
@@ -221,10 +226,10 @@ export function createRbacRemediationPlan({
 }
 
 const FIXED_AZ_DIRECTORIES = Object.freeze([
-  '/opt/az/bin',
-  '/usr/local/bin',
   '/usr/bin',
   '/bin',
+  '/usr/local/bin',
+  '/opt/az/bin',
 ]);
 
 function resolveAzCommand() {

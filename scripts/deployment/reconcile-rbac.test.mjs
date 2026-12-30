@@ -200,4 +200,12 @@ test('RBAC CLI parser rejects unknown or duplicate options and supports help', (
     /Duplicate option/,
   );
   assert.equal(parseRbacReconcileArgs(['--help']).help, true);
+  const withSeparator = parseRbacReconcileArgs([
+    '--',
+    '--subscription',
+    subscriptionId,
+    '--apply',
+  ]);
+  assert.equal(withSeparator.subscription, subscriptionId);
+  assert.equal(withSeparator.apply, true);
 });

@@ -75,7 +75,7 @@ Preview the credential-free plan first:
 
 ```bash
 SUB=$(az group show --name blog-swa-rg --query id -o tsv | cut -d/ -f3)
-pnpm run deployment:reconcile-rbac -- --subscription "$SUB"
+pnpm run deployment:reconcile-rbac --subscription "$SUB"
 ```
 
 Apply only after owner review; add `--authorize-provider-permissions` only if
@@ -83,9 +83,9 @@ the owner separately authorizes those target-RG provider write roles (Family
 Quest is excluded and remains live-disabled):
 
 ```bash
-pnpm run deployment:reconcile-rbac -- --subscription "$SUB" --apply
+pnpm run deployment:reconcile-rbac --subscription "$SUB" --apply
 # Provider roles are a separately reviewed owner gate:
-pnpm run deployment:reconcile-rbac -- --subscription "$SUB" \
+pnpm run deployment:reconcile-rbac --subscription "$SUB" \
   --authorize-provider-permissions --apply
 ```
 
