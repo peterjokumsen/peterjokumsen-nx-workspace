@@ -81,10 +81,19 @@ test('Family Quest production deployment is isolated behind main and protected e
     productionCaller,
     /production_azure_subscription_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID(?=\n)/,
   );
-  assert.doesNotMatch(
-    productionCaller,
-    /preview_azure_|cleanup_azure_|secrets:/,
-  );
+  for (const secretName of [
+    'FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID',
+    'FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID',
+    'FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID',
+  ]) {
+    assert.match(
+      productionCaller,
+      new RegExp(`${secretName}: \\$\\{\\{ secrets\\.${secretName} \\}\\}`),
+    );
+  }
+  assert.doesNotMatch(productionCaller, /preview_azure_|cleanup_azure_/);
+  assert.doesNotMatch(productionCaller, /secrets: inherit/);
+  assert.doesNotMatch(productionCaller, /FAMILY_QUEST_AZURE_/);
   assert.equal(familyQuest.preview.enabled, false);
   assert.equal(familyQuest.cleanup.enabled, false);
   assert.equal(

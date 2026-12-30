@@ -68,6 +68,21 @@ on:
         type: string
         required: false
         default: ''
+    secrets:
+      AZURE_WHAT_IF_AZURE_CLIENT_ID:
+        required: false
+      AZURE_WHAT_IF_AZURE_TENANT_ID:
+        required: false
+      AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID:
+        required: false
+      AZURE_PROVISIONING_AZURE_CLIENT_ID:
+        required: false
+      AZURE_PROVISIONING_AZURE_TENANT_ID:
+        required: false
+      AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID:
+        required: false
+      INFRASTRUCTURE_PLAN_INTEGRITY_KEY:
+        required: false
 
 jobs:
   what_if:

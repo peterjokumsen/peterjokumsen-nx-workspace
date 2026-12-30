@@ -57,6 +57,67 @@ on:
         type: string
         required: false
         default: ''
+    secrets:
+      BLOG_PREVIEW_AZURE_CLIENT_ID:
+        required: false
+      BLOG_PREVIEW_AZURE_TENANT_ID:
+        required: false
+      BLOG_PREVIEW_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BLOG_CLEANUP_AZURE_CLIENT_ID:
+        required: false
+      BLOG_CLEANUP_AZURE_TENANT_ID:
+        required: false
+      BLOG_CLEANUP_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BLOG_PRODUCTION_AZURE_CLIENT_ID:
+        required: false
+      BLOG_PRODUCTION_AZURE_TENANT_ID:
+        required: false
+      BLOG_PRODUCTION_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BB_SCORE_PREVIEW_AZURE_CLIENT_ID:
+        required: false
+      BB_SCORE_PREVIEW_AZURE_TENANT_ID:
+        required: false
+      BB_SCORE_PREVIEW_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BB_SCORE_CLEANUP_AZURE_CLIENT_ID:
+        required: false
+      BB_SCORE_CLEANUP_AZURE_TENANT_ID:
+        required: false
+      BB_SCORE_CLEANUP_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BB_SCORE_PRODUCTION_AZURE_CLIENT_ID:
+        required: false
+      BB_SCORE_PRODUCTION_AZURE_TENANT_ID:
+        required: false
+      BB_SCORE_PRODUCTION_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BULLET_JOURNAL_PREVIEW_AZURE_CLIENT_ID:
+        required: false
+      BULLET_JOURNAL_PREVIEW_AZURE_TENANT_ID:
+        required: false
+      BULLET_JOURNAL_PREVIEW_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BULLET_JOURNAL_CLEANUP_AZURE_CLIENT_ID:
+        required: false
+      BULLET_JOURNAL_CLEANUP_AZURE_TENANT_ID:
+        required: false
+      BULLET_JOURNAL_CLEANUP_AZURE_SUBSCRIPTION_ID:
+        required: false
+      BULLET_JOURNAL_PRODUCTION_AZURE_CLIENT_ID:
+        required: false
+      BULLET_JOURNAL_PRODUCTION_AZURE_TENANT_ID:
+        required: false
+      BULLET_JOURNAL_PRODUCTION_AZURE_SUBSCRIPTION_ID:
+        required: false
+      FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID:
+        required: false
+      FAMILY_QUEST_PRODUCTION_AZURE_TENANT_ID:
+        required: false
+      FAMILY_QUEST_PRODUCTION_AZURE_SUBSCRIPTION_ID:
+        required: false
 
 jobs:
   staging_or_pr:

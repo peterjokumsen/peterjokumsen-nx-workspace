@@ -57,6 +57,41 @@ function permissionRank(level) {
   return { none: 0, read: 1, write: 2 }[level] ?? -1;
 }
 
+function parseCallerSecrets(block) {
+  const match = block.match(/^    secrets:\n((?:      [A-Z0-9_]+: .*\n)+)/m);
+  if (!match) {
+    return {};
+  }
+  return Object.fromEntries(
+    match[1]
+      .trimEnd()
+      .split('\n')
+      .map((line) => line.trim().split(': ')),
+  );
+}
+
+function parseWorkflowCallSecrets(workflow) {
+  const match = workflow.match(
+    /\n    secrets:\n((?:      [A-Z0-9_]+:\n        required: false\n)+)/,
+  );
+  if (!match) {
+    return [];
+  }
+  return [...match[1].matchAll(/^      ([A-Z0-9_]+):$/gm)]
+    .map((entry) => entry[1])
+    .sort();
+}
+
+function expectedAppSecretNames(appConfig, operations) {
+  return operations
+    .flatMap((operation) =>
+      Object.values(
+        getEnvironmentSecretNames(appConfig.environments[operation]),
+      ),
+    )
+    .sort();
+}
+
 test('CI preserves required check identities and exactly seven repository lint checks', () => {
   assert.match(ci, /name: 'Repository checks 🔎'/);
   assert.match(ci, /name: 'Nx project checks 🧪'/);
@@ -265,15 +300,13 @@ test('CD calls one reusable project group per registry application without matri
     );
     assert.doesNotMatch(caller, /^    (?:runs-on|environment|steps):/m);
     assert.doesNotMatch(caller, /^\s+secrets: inherit$/m);
-    assert.doesNotMatch(caller, /^    secrets:/m);
     const appConfig = registry.applications.find((entry) => entry.name === app);
     const operations =
       profile === 'isolated'
         ? ['production']
         : ['preview', 'cleanup', 'production'];
     for (const operation of operations) {
-      const environment =
-        appConfig.environments[operation === 'preview' ? 'preview' : operation];
+      const environment = appConfig.environments[operation];
       const names = getEnvironmentSecretNames(environment);
       const prefix = `${operation}_azure`;
       assert.match(
@@ -291,12 +324,22 @@ test('CD calls one reusable project group per registry application without matri
         ),
       );
     }
+    const expectedSecrets = expectedAppSecretNames(appConfig, operations);
+    const callerSecrets = parseCallerSecrets(caller);
+    assert.deepEqual(Object.keys(callerSecrets).sort(), expectedSecrets);
+    for (const secretName of expectedSecrets) {
+      assert.equal(
+        callerSecrets[secretName],
+        `\${{ secrets.${secretName} }}`,
+        `CD job '${jobId}' must pass environment secret '${secretName}' by name`,
+      );
+    }
   }
+  assert.doesNotMatch(deploy, /secrets: inherit/);
   assert.doesNotMatch(
     deploy,
-    /secrets\.(?:AZURE_|FAMILY_QUEST_|[A-Z0-9_]+_AZURE_)/,
+    /secrets\.(?:AZURE_(?:CLIENT_ID|TENANT_ID|SUBSCRIPTION_ID)|FAMILY_QUEST_AZURE_(?:CLIENT_ID|TENANT_ID|SUBSCRIPTION_ID))\b/,
   );
-  assert.doesNotMatch(deploy, /secrets:/);
   const familyQuestCaller = jobBlock(deploy, 'deploy_family_quest');
   for (const jobId of [
     'deploy_blog',
@@ -344,7 +387,18 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   assert.match(deployProject, /on:\n  workflow_call:/);
   assert.doesNotMatch(deployProject, /^\s+secrets: inherit$/m);
   assert.doesNotMatch(deployProject, /matrix:/);
-  assert.doesNotMatch(deployProject, /^    secrets:/m);
+  const expectedDeploySecrets = registry.applications
+    .flatMap((app) => {
+      const operations = ['preview', 'cleanup', 'production'].filter(
+        (operation) => app[operation]?.enabled === true,
+      );
+      return expectedAppSecretNames(app, operations);
+    })
+    .sort();
+  assert.deepEqual(
+    parseWorkflowCallSecrets(deployProject),
+    expectedDeploySecrets,
+  );
   for (const prefix of ['preview', 'cleanup', 'production']) {
     for (const slot of ['client_id', 'tenant_id', 'subscription_id']) {
       const inputName = `${prefix}_azure_${slot}_secret`;
@@ -612,13 +666,34 @@ test('CD wires trusted-main infrastructure what-if only for changed infrastructu
   );
   assert.match(caller, /provisioning_plan_integrity_key_secret: ''/);
   assert.doesNotMatch(caller, /AZURE_PROVISIONING_/);
-  assert.doesNotMatch(caller, /secrets:/);
+  assert.doesNotMatch(caller, /secrets: inherit/);
+  const callerSecrets = parseCallerSecrets(caller);
+  assert.deepEqual(
+    Object.keys(callerSecrets).sort(),
+    [
+      'AZURE_WHAT_IF_AZURE_CLIENT_ID',
+      'AZURE_WHAT_IF_AZURE_TENANT_ID',
+      'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID',
+      'INFRASTRUCTURE_PLAN_INTEGRITY_KEY',
+    ].sort(),
+  );
+  for (const [name, reference] of Object.entries(callerSecrets)) {
+    assert.equal(reference, `\${{ secrets.${name} }}`);
+  }
 });
 
 test('reusable infrastructure workflow isolates read-only what-if and approved provisioning identities', () => {
   assert.match(infrastructureWorkflow, /on:\n  workflow_call:/);
   assert.doesNotMatch(infrastructureWorkflow, /^\s+secrets: inherit$/m);
-  assert.doesNotMatch(infrastructureWorkflow, /^    secrets:/m);
+  assert.deepEqual(parseWorkflowCallSecrets(infrastructureWorkflow), [
+    'AZURE_PROVISIONING_AZURE_CLIENT_ID',
+    'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID',
+    'AZURE_PROVISIONING_AZURE_TENANT_ID',
+    'AZURE_WHAT_IF_AZURE_CLIENT_ID',
+    'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID',
+    'AZURE_WHAT_IF_AZURE_TENANT_ID',
+    'INFRASTRUCTURE_PLAN_INTEGRITY_KEY',
+  ]);
   const whatIf = jobBlock(infrastructureWorkflow, 'what_if');
   assert.match(whatIf, /environment: azure-what-if/);
   assert.doesNotMatch(whatIf, /environment: azure-provisioning/);
@@ -835,7 +910,20 @@ test('manual provisioning workflow is trusted-main dispatch only and never expos
   );
   assert.match(caller, /what_if_plan_integrity_key_secret: ''/);
   assert.doesNotMatch(caller, /AZURE_WHAT_IF_/);
-  assert.doesNotMatch(provisionWorkflow, /secrets:/);
+  assert.doesNotMatch(provisionWorkflow, /secrets: inherit/);
+  const callerSecrets = parseCallerSecrets(caller);
+  assert.deepEqual(
+    Object.keys(callerSecrets).sort(),
+    [
+      'AZURE_PROVISIONING_AZURE_CLIENT_ID',
+      'AZURE_PROVISIONING_AZURE_TENANT_ID',
+      'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID',
+      'INFRASTRUCTURE_PLAN_INTEGRITY_KEY',
+    ].sort(),
+  );
+  for (const [name, reference] of Object.entries(callerSecrets)) {
+    assert.equal(reference, `\${{ secrets.${name} }}`);
+  }
 });
 
 test('prepare job validates actual environments and exposes per-project bindings', () => {
