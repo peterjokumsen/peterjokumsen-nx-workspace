@@ -81,10 +81,15 @@ function compareStrings(left, right) {
 }
 
 function canonicalJson(value) {
+  if (
+    value === undefined ||
+    typeof value === 'function' ||
+    typeof value === 'symbol'
+  ) {
+    return 'null';
+  }
   if (Array.isArray(value)) {
-    return `[${value
-      .map((entry) => (entry === undefined ? 'null' : canonicalJson(entry)))
-      .join(',')}]`;
+    return `[${value.map((entry) => canonicalJson(entry)).join(',')}]`;
   }
   if (isRecord(value)) {
     return `{${Object.keys(value)
@@ -93,8 +98,7 @@ function canonicalJson(value) {
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
       .join(',')}}`;
   }
-  const serialized = JSON.stringify(value);
-  return serialized === undefined ? 'null' : serialized;
+  return JSON.stringify(value);
 }
 
 function resolveIntegrityKey(integrityKey) {
