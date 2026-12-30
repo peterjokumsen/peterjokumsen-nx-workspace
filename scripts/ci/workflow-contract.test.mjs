@@ -523,6 +523,15 @@ test('deployment action is app-only, verifies the existing SWA and never runs Bi
   );
   assert.doesNotMatch(action, /preview-static-web-app|preview-swa-rg/);
   assert.match(action, /refusing to report a production link/);
+  const provenanceStep = action.match(
+    /name: 'Initialize preview provenance 📝'\n([\s\S]*?)\n    - name:/,
+  );
+  assert.ok(provenanceStep, 'Missing preview provenance initialization step');
+  assert.match(
+    provenanceStep[1],
+    /PLAN: \$\{\{ runner\.temp \}\}\/app-target\.json/,
+  );
+  assert.doesNotMatch(action, /provision-plan\.json/);
 });
 
 test('CD wires trusted-main infrastructure what-if only for changed infrastructure with what-if secret names', () => {
