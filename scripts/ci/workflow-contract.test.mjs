@@ -28,10 +28,6 @@ const provisionWorkflow = readFileSync(
   join(workspaceRoot, '.github/workflows/provision-infrastructure.yml'),
   'utf8',
 );
-const cleanup = readFileSync(
-  join(workspaceRoot, '.github/workflows/cleanup-previews.yml'),
-  'utf8',
-);
 const registry = JSON.parse(
   readFileSync(join(workspaceRoot, '.github/deployment/apps.json'), 'utf8'),
 );
@@ -186,8 +182,12 @@ test('CD trigger uses the exact stable CI workflow name, not a trigger pattern',
   assert.match(prepare, /github.event.workflow_run.conclusion == 'success'/);
   assert.match(prepare, /head_repository.full_name == github.repository/);
   assert.match(prepare, /run-id: \$\{\{ github.event.workflow_run.id \}\}/);
-  assert.match(cleanup, /pull_request:\n    types: \[closed\]/);
-  assert.doesNotMatch(cleanup, /workflow_run:/);
+  assert.match(
+    deploy,
+    /pull_request_target:\n    types: \[closed\]\n    branches:\n      - main/,
+  );
+  assert.doesNotMatch(deploy, /^  pull_request:\n/m);
+  assert.doesNotMatch(deploy, /cleanup-previews/);
 });
 
 test('CD run names identify the originating CI run and cleanup event', () => {
@@ -403,12 +403,25 @@ test('reusable project workflow exposes three conditional stage jobs with truste
       block,
       /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
     );
-    assert.match(block, /Revalidate .*before credentials/);
+    assert.match(block, /(Revalidate route|Authorize .* lifecycle)/);
   }
+  const previewJobBlock = jobBlock(deployProject, 'staging_or_pr');
+  assert.match(previewJobBlock, /Authorize preview lifecycle/);
+  assert.match(previewJobBlock, /preview-lifecycle/);
   assert.match(
-    jobBlock(deployProject, 'staging_or_pr'),
-    /Revalidate route before deployment/,
+    previewJobBlock,
+    /Revalidate preview lifecycle before deployment/,
   );
+  assert.match(previewJobBlock, /Reconcile preview lifecycle after deployment/);
+  assert.match(previewJobBlock, /continue-on-error: true/);
+  assert.match(previewJobBlock, /Revalidate cleanup lifecycle before deletion/);
+  assert.match(previewJobBlock, /steps\.reconcile\.outputs\.decision/);
+  assert.match(
+    previewJobBlock,
+    /if: steps\.deploy\.outcome == 'success' && steps\.reconcile\.outputs\.decision == 'keep_active'/,
+  );
+  assert.match(previewJobBlock, /Fail closed on preview lifecycle failure/);
+  assert.match(previewJobBlock, /Report preview lifecycle outcome/);
   assert.match(
     jobBlock(deployProject, 'production'),
     /github\.event\.workflow_run\.head_branch == 'main'/,
@@ -459,13 +472,35 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     jobBlock(deployProject, 'staging_or_pr'),
     /sha: \$\{\{ fromJSON\(inputs\.binding\)\.preview\.artifactSha \}\}/,
   );
+  const cleanupJob = jobBlock(deployProject, 'cleanup');
   assert.match(
-    jobBlock(deployProject, 'cleanup'),
+    cleanupJob,
     /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
   );
   assert.match(
-    jobBlock(deployProject, 'cleanup'),
+    cleanupJob,
     /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
+  );
+  assert.match(cleanupJob, /github\.event_name == 'pull_request_target'/);
+  assert.match(
+    cleanupJob,
+    /github\.workflow_ref == format\('\{0\}\/\.github\/workflows\/deploy\.yml@refs\/heads\/main', github\.repository\)/,
+  );
+  assert.match(cleanupJob, /Authorize cleanup lifecycle/);
+  assert.match(cleanupJob, /Revalidate cleanup lifecycle before execution/);
+  assert.match(cleanupJob, /preview-lifecycle/);
+  assert.match(cleanupJob, /Fail closed on cleanup lifecycle failure/);
+  assert.match(
+    cleanupJob,
+    /steps\.recheck\.outputs\.decision == 'cleanup_closed'/,
+  );
+  assert.match(
+    previewJobBlock,
+    /group: cd-\$\{\{ inputs\.app \}\}-\$\{\{ fromJSON\(inputs\.binding\)\.preview\.concurrencyKey \}\}/,
+  );
+  assert.match(
+    cleanupJob,
+    /group: cd-\$\{\{ inputs\.app \}\}-\$\{\{ fromJSON\(inputs\.binding\)\.cleanup\.concurrencyKey \}\}/,
   );
 });
 
@@ -764,29 +799,44 @@ test('prepare job validates actual environments and exposes per-project bindings
   const prepare = jobBlock(deploy, 'prepare_deployment');
   assert.match(prepare, /route-deployment\.mjs preflight/);
   assert.match(prepare, /route-deployment\.mjs route/);
-  assert.match(
-    prepare,
-    /project_blog: \$\{\{ steps\.route\.outputs\.project_blog \}\}/,
-  );
-  assert.match(
-    prepare,
-    /project_bb_score: \$\{\{ steps\.route\.outputs\.project_bb_score \}\}/,
-  );
-  assert.match(
-    prepare,
-    /project_bullet_journal: \$\{\{ steps\.route\.outputs\.project_bullet_journal \}\}/,
-  );
-  assert.match(
-    prepare,
-    /project_family_quest: \$\{\{ steps\.route\.outputs\.project_family_quest \}\}/,
-  );
-  assert.match(
-    prepare,
-    /authorized_routes: \$\{\{ steps\.route\.outputs\.authorized_routes \}\}/,
-  );
+  for (const key of [
+    'validated',
+    'eligible',
+    'event',
+    'sha',
+    'head_sha',
+    'artifact_sha',
+    'run_id',
+    'run_attempt',
+    'pr_number',
+    'authorized_routes',
+    'project_blog',
+    'project_bb_score',
+    'project_bullet_journal',
+    'project_family_quest',
+    'summary',
+  ]) {
+    assert.match(
+      prepare,
+      new RegExp(
+        `${key}: \\$\\{\\{ steps\\.route\\.outputs\\.${key} \\|\\| steps\\.route_cleanup\\.outputs\\.${key} \\}\\}`,
+      ),
+    );
+  }
   assert.match(
     prepare,
     /repository: peterjokumsen\/peterjokumsen-nx-workspace/,
+  );
+  assert.match(prepare, /route-deployment\.mjs cleanup/);
+  assert.match(prepare, /id: route_cleanup/);
+  assert.match(prepare, /github\.event_name == 'pull_request_target'/);
+  assert.match(
+    prepare,
+    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  );
+  assert.match(
+    prepare,
+    /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
   );
 });
 
@@ -896,4 +946,30 @@ test('report config publishing is project-agnostic and aggregates visual evidenc
   assert.match(publish, /if-no-files-found: error/);
   assert.match(publish, /retention-days: 7/);
   assert.doesNotMatch(publish, /family-quest|bb-score|bullet-journal/);
+});
+
+test('CD concurrency isolates unrelated PR closures and disables cancellation', () => {
+  assert.match(
+    deploy,
+    /group: cd-\$\{\{ github\.event_name \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.event\.workflow_run\.id \|\| github\.run_id \}\}/,
+  );
+  assert.doesNotMatch(deploy, /cancel-in-progress: true/);
+  assert.match(deploy, /cancel-in-progress: false/);
+});
+
+test('CD workflow checkouts trusted literal repository only', () => {
+  for (const source of [deploy, deployProject]) {
+    const checkouts = source.split('uses: actions/checkout@').slice(1);
+    assert.ok(checkouts.length > 0);
+    for (const checkout of checkouts) {
+      const block = checkout.slice(0, 500);
+      assert.match(
+        block,
+        /repository: peterjokumsen\/peterjokumsen-nx-workspace/,
+      );
+      assert.match(block, /ref: main/);
+      assert.match(block, /persist-credentials: false/);
+      assert.doesNotMatch(block, /github\.event\.pull_request\.head\.sha/);
+    }
+  }
 });

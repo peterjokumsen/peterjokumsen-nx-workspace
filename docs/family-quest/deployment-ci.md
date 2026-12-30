@@ -15,8 +15,9 @@ not live readiness evidence.
 ## Workflow integration and fail-closed boundary
 
 - The `CD` workflow listens for completion of `CI`, consumes only a successful
-  run’s versioned affected-project manifest and skips a valid empty matrix. Preview cleanup
-  remains independently triggered on pull request close. Required check names
+  run’s versioned affected-project manifest and skips a valid empty manifest.
+  Preview cleanup is triggered independently inside CD on `pull_request_target`
+  pull request close using trusted literal `main` code. Required check names
   are `Nx project checks 🧪` and `Repository checks 🔎`.
 - **Family Quest static artifact validation:** CI's generic
   `build_artifacts` job has `contents: read` only and no Azure login or
@@ -25,7 +26,8 @@ not live readiness evidence.
   the deployment registry, including the credential-free packager.
 - **Credential-bearing production job:** CD's `prepare_deployment` validates
   the originating trusted main push and selects eligible applications.
-  The shared `deploy_isolated` matrix calls the isolated deployment workflow.
+  Each project group calls `_deploy-project.yml`, whose conditional production
+  job declares the registry environment and isolated credential profile.
   A gated application remains visible by name without entering the protected
   job; only a validated, authorized intent can select the registry's
   `family-quest-production` protected environment and separate credentials.
@@ -39,8 +41,8 @@ not live readiness evidence.
   token. A missing resource after authorized provisioning fails closed rather
   than assuming a hardcoded preview token exists.
 - **Live PR previews disabled:** Family Quest is not deployed to live PR
-  preview environments and has no PR credential path. `close` intentionally
-  excludes `family-quest`, so cleanup never targets unowned or hypothetical
+  preview environments and has no PR credential path. Its project cleanup
+  route remains disabled, so cleanup never targets unowned or hypothetical
   preview environments. The preview-capacity snapshot race cannot be triggered
   because no live Family Quest preview environment is created; future live
   preview activation remains a separate owner decision under #258.
@@ -49,7 +51,8 @@ not live readiness evidence.
   app pass-through, absent/unapproved/wrong-result gate denial, missing
   resource denial, disabled live previews/cleanup and single-line GitHub
   outputs. Workflow tests verify the main/ref/environment/variable credential
-  boundaries and that existing apps remain in their automatic matrices.
+  boundaries and that existing apps remain in their project-grouped deployment
+  routes.
 
 ## Synthetic preview isolation and artifact packaging
 

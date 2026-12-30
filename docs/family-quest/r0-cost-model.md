@@ -117,8 +117,8 @@ each source.
 The following is verified from repository files on `main` at `a9565fe` unless
 marked unverified.
 
-- **SWA resources:** `.github/workflows/deploy.yml` matrix deploys `blog`,
-  `bb-score` and `bullet-journal` (3 apps). Free plan quota is 10 apps per
+- **SWA resources:** `.github/workflows/deploy.yml` project-grouped CD deploys
+  `blog`, `bb-score` and `bullet-journal` (3 apps). Free plan quota is 10 apps per
   subscription. Adding Family Quest uses 4 of 10 apps — within quota.
 - **Bandwidth:** 100 GB/month included per subscription across apps. Existing
   consumption is not visible from the repository. Owner must verify current
@@ -153,7 +153,7 @@ marked unverified.
   (eligibility must be verified).
 - **GitHub Actions:** existing `ci-all.yml` and `deploy.yml` use standard
   GitHub-hosted runners on a public repository. No new paid runner or workflow
-  service expected; matrix runtime increases only.
+  service expected; affected-only runtime increases only.
 - **Google Sheets/Drive:** offline read-only integration code and synthetic
   transports exist, but no live credentials are in the repository and live
   writes are not activated. A dedicated service account and existing Google

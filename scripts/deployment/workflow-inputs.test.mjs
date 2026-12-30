@@ -32,6 +32,14 @@ const revalidateScript = join(
   workspaceRoot,
   'scripts/deployment/revalidate-route.mjs',
 );
+const lifecycleScript = join(
+  workspaceRoot,
+  'scripts/deployment/preview-lifecycle.mjs',
+);
+const provenanceScript = join(
+  workspaceRoot,
+  'scripts/deployment/deployment-provenance.mjs',
+);
 
 test('actual route CLI project bindings feed operation-specific CLI validators end to end', () => {
   const dir = mkdtempSync(join(tmpdir(), 'workflow-inputs-'));
@@ -120,6 +128,7 @@ test('actual route CLI project bindings feed operation-specific CLI validators e
           repo: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
         },
         head: {
+          sha: headSha,
           repo: { full_name: 'peterjokumsen/peterjokumsen-nx-workspace' },
         },
       }),
@@ -190,6 +199,104 @@ test('actual route CLI project bindings feed operation-specific CLI validators e
     ]);
     assert.equal(productionRevalidated.status, 0, productionRevalidated.stderr);
     assert.equal(JSON.parse(productionRevalidated.stdout).validated, true);
+
+    const repo = 'peterjokumsen/peterjokumsen-nx-workspace';
+    const openLive = join(prDir, 'live-open.json');
+    writeFileSync(
+      openLive,
+      JSON.stringify({
+        number: 42,
+        state: 'open',
+        base: { ref: 'main', repo: { full_name: repo } },
+        head: { sha: headSha, repo: { full_name: repo } },
+      }),
+    );
+    const authorize = runNodeCli(lifecycleScript, [
+      'authorize-deploy',
+      '--workspace-root',
+      workspaceRoot,
+      '--app',
+      'blog',
+      '--binding',
+      JSON.stringify(previewBinding),
+      '--manifest',
+      join(prDir, 'manifest.json'),
+      '--context-file',
+      join(prDir, 'context.json'),
+      '--pr-number',
+      '42',
+      '--live-state-file',
+      openLive,
+    ]);
+    assert.equal(authorize.status, 0, authorize.stderr);
+    assert.equal(JSON.parse(authorize.stdout).decision, 'deploy');
+
+    const cleanupPlan = runNodeCli(lifecycleScript, [
+      'cleanup-plan',
+      '--workspace-root',
+      workspaceRoot,
+      '--app',
+      'blog',
+      '--binding',
+      JSON.stringify(cleanupBinding),
+      '--context-file',
+      join(closeDir, 'context.json'),
+      '--pr-number',
+      '42',
+      '--live-state-file',
+      cleanupLive,
+    ]);
+    assert.equal(cleanupPlan.status, 0, cleanupPlan.stderr);
+    assert.equal(JSON.parse(cleanupPlan.stdout).decision, 'cleanup_closed');
+
+    const provenanceFile = join(prDir, 'provenance.json');
+    const provenanceInit = runNodeCli(provenanceScript, [
+      'init',
+      '--path',
+      provenanceFile,
+      '--app',
+      'blog',
+      '--pr-number',
+      '42',
+      '--head-sha',
+      previewBinding.headSha,
+      '--sha',
+      previewBinding.artifactSha,
+      '--run-id',
+      String(previewBinding.runId),
+      '--swa-name',
+      'blog-static-web-app',
+      '--resource-group',
+      'blog-swa-rg',
+    ]);
+    assert.equal(provenanceInit.status, 0, provenanceInit.stderr);
+    const provenanceMutation = runNodeCli(provenanceScript, [
+      'mutating',
+      '--path',
+      provenanceFile,
+    ]);
+    assert.equal(provenanceMutation.status, 0, provenanceMutation.stderr);
+    const reconcile = runNodeCli(lifecycleScript, [
+      'reconcile',
+      '--workspace-root',
+      workspaceRoot,
+      '--app',
+      'blog',
+      '--binding',
+      JSON.stringify(previewBinding),
+      '--pr-number',
+      '42',
+      '--live-state-file',
+      cleanupLive,
+      '--provenance-file',
+      provenanceFile,
+      '--deploy-outcome',
+      'success',
+      '--authorization-decision',
+      'deploy',
+    ]);
+    assert.equal(reconcile.status, 0, reconcile.stderr);
+    assert.equal(JSON.parse(reconcile.stdout).decision, 'cleanup_closed');
 
     const wrong = runNodeCli(revalidateScript, [
       'route',

@@ -1,0 +1,131 @@
+name: 'Preview Lifecycle Decision 🔎'
+description: 'Authorize, plan or reconcile preview lifecycle state from trusted live PR state and deployment provenance'
+inputs:
+  mode:
+    description: 'authorize-deploy, cleanup-plan, cleanup-recheck or reconcile'
+    required: true
+  app:
+    description: 'Registered application name'
+    required: true
+  binding:
+    description: 'JSON operation binding produced by trusted routing'
+    required: true
+  context-file:
+    description: 'Trusted GitHub event payload path (required for authorize-deploy and cleanup-plan)'
+    required: false
+    default: ''
+  workspace-root:
+    description: 'Workspace root containing trusted deployment scripts'
+    required: false
+    default: '.'
+  run-id:
+    description: 'Originating successful CI run id for manifest download'
+    required: false
+    default: ''
+  pr-number:
+    description: 'Pull request number'
+    required: true
+  provenance-file:
+    description: 'Deployment provenance file written by deploy-app-artifact'
+    required: false
+    default: ''
+  deploy-outcome:
+    description: 'GitHub step outcome for the deployment step'
+    required: false
+    default: 'skipped'
+  authorization-decision:
+    description: 'Decision returned by pre-deployment authorization'
+    required: false
+    default: ''
+outputs:
+  decision:
+    description: 'Typed lifecycle decision'
+    value: ${{ steps.evaluate.outputs.decision }}
+  outcome:
+    description: 'Lifecycle outcome (run, success, skip or fail)'
+    value: ${{ steps.evaluate.outputs.outcome }}
+  actions:
+    description: 'JSON array of authorized lifecycle actions'
+    value: ${{ steps.evaluate.outputs.actions }}
+  reason:
+    description: 'Decision reason'
+    value: ${{ steps.evaluate.outputs.reason }}
+  recovery:
+    description: 'Recovery guidance when applicable'
+    value: ${{ steps.evaluate.outputs.recovery }}
+  diagnostics:
+    description: 'JSON array of diagnostic messages'
+    value: ${{ steps.evaluate.outputs.diagnostics }}
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Download originating CI manifest 📥'
+      if: inputs.mode == 'authorize-deploy'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ci-affected-manifest
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/ci-manifest
+
+    - name: 'Fetch live pull request state 📋'
+      id: live
+      shell: bash
+      env:
+        PR_NUMBER: ${{ inputs.pr-number }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        state_file="$RUNNER_TEMP/preview-pr-state.json"
+        error_file="$RUNNER_TEMP/preview-pr-error.txt"
+        rm -f "$state_file" "$error_file"
+        if gh api "repos/peterjokumsen/peterjokumsen-nx-workspace/pulls/${PR_NUMBER}" > "$state_file" 2> "$error_file"; then
+          : > "$error_file"
+        fi
+        echo "state_file=$state_file" >> "$GITHUB_OUTPUT"
+        echo "error_file=$error_file" >> "$GITHUB_OUTPUT"
+
+    - name: 'Evaluate preview lifecycle decision 🧭'
+      id: evaluate
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        APP: ${{ inputs.app }}
+        BINDING: ${{ inputs.binding }}
+        CONTEXT_FILE: ${{ inputs.context-file }}
+        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        PROVENANCE_FILE: ${{ inputs.provenance-file }}
+        DEPLOY_OUTCOME: ${{ inputs.deploy-outcome }}
+        AUTHORIZATION_DECISION: ${{ inputs.authorization-decision }}
+        STATE_FILE: ${{ steps.live.outputs.state_file }}
+        ERROR_FILE: ${{ steps.live.outputs.error_file }}
+      run: |
+        set -euo pipefail
+        args=(
+          --workspace-root "$WORKSPACE_ROOT"
+          --app "$APP"
+          --binding "$BINDING"
+          --pr-number "$PR_NUMBER"
+          --live-state-file "$STATE_FILE"
+          --live-state-error-file "$ERROR_FILE"
+          --github-output "$GITHUB_OUTPUT"
+        )
+        case "$MODE" in
+          authorize-deploy)
+            args+=(--manifest "$RUNNER_TEMP/ci-manifest/ci-affected-manifest.json" --context-file "$CONTEXT_FILE")
+            ;;
+          cleanup-plan)
+            args+=(--context-file "$CONTEXT_FILE")
+            ;;
+          reconcile)
+            args+=(--provenance-file "$PROVENANCE_FILE" --deploy-outcome "$DEPLOY_OUTCOME" --authorization-decision "$AUTHORIZATION_DECISION")
+            ;;
+          cleanup-recheck)
+            ;;
+          *)
+            echo "::error::Unsupported preview lifecycle mode: ${MODE}"
+            exit 1
+            ;;
+        esac
+        node scripts/deployment/preview-lifecycle.mjs "$MODE" "${args[@]}"

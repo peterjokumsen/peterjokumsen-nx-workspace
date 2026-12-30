@@ -1,15 +1,20 @@
 name: CD
 run-name: >-
-  ${{ github.event_name == 'pull_request' && 'Cleanup: PR #' || 'Deploy: ' }}${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.workflow_run.display_title }}
+  ${{ github.event_name == 'pull_request_target' && 'Cleanup: PR #' || 'Deploy: ' }}${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.event.workflow_run.display_title }}
   ${{ github.event_name == 'workflow_run' && format('(CI #{0})', github.event.workflow_run.run_number) || '' }}
-# CD owns CI-triggered deployment. PR-close cleanup is routed independently
-# through the same project groups (activated by #354).
+# CD owns both CI-triggered deployment and PR-close cleanup. Cleanup never
+# depends on CI completion or affected-project discovery and only executes
+# trusted workflow/scripts checked out from literal main, never PR code.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
+  pull_request_target:
+    types: [closed]
+    branches:
+      - main
 concurrency:
-  group: cd-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event.workflow_run.id || github.run_id }}
+  group: cd-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.run_id }}
   cancel-in-progress: false
 
 permissions:
@@ -21,12 +26,24 @@ jobs:
   # routes without recalculating affected projects in CD.
   prepare_deployment:
     if: |
-      github.event_name == 'workflow_run' &&
-      github.ref == 'refs/heads/main' &&
-      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      (
+        github.event_name == 'workflow_run' &&
+        github.ref == 'refs/heads/main' &&
+        github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.repository.full_name == github.repository &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      ) || (
+        github.event_name == 'pull_request_target' &&
+        github.ref == 'refs/heads/main' &&
+        github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+        github.event.action == 'closed' &&
+        github.event.pull_request.state == 'closed' &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.base.repo.full_name == github.repository &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.repository == 'peterjokumsen/peterjokumsen-nx-workspace'
+      )
     runs-on: ubuntu-latest
     name: 'Validate CI manifest 🧭'
     permissions:
@@ -34,24 +51,25 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      validated: ${{ steps.route.outputs.validated }}
-      eligible: ${{ steps.route.outputs.eligible }}
-      reason: ${{ steps.route.outputs.reason }}
-      event: ${{ steps.route.outputs.event }}
-      sha: ${{ steps.route.outputs.sha }}
-      head_sha: ${{ steps.route.outputs.head_sha }}
-      artifact_sha: ${{ steps.route.outputs.artifact_sha }}
-      base_sha: ${{ steps.route.outputs.base_sha }}
-      run_id: ${{ steps.route.outputs.run_id }}
-      run_attempt: ${{ steps.route.outputs.run_attempt }}
-      pr_number: ${{ steps.route.outputs.pr_number }}
+      validated: ${{ steps.route.outputs.validated || steps.route_cleanup.outputs.validated }}
+      eligible: ${{ steps.route.outputs.eligible || steps.route_cleanup.outputs.eligible }}
+      reason: ${{ steps.route.outputs.reason || steps.route_cleanup.outputs.reason }}
+      event: ${{ steps.route.outputs.event || steps.route_cleanup.outputs.event }}
+      sha: ${{ steps.route.outputs.sha || steps.route_cleanup.outputs.sha }}
+      head_sha: ${{ steps.route.outputs.head_sha || steps.route_cleanup.outputs.head_sha }}
+      artifact_sha: ${{ steps.route.outputs.artifact_sha || steps.route_cleanup.outputs.artifact_sha }}
+      base_sha: ${{ steps.route.outputs.base_sha || steps.route_cleanup.outputs.base_sha }}
+      run_id: ${{ steps.route.outputs.run_id || steps.route_cleanup.outputs.run_id }}
+      run_attempt: ${{ steps.route.outputs.run_attempt || steps.route_cleanup.outputs.run_attempt }}
+      pr_number: ${{ steps.route.outputs.pr_number || steps.route_cleanup.outputs.pr_number }}
       infrastructure_changed: ${{ steps.route.outputs.infrastructure_changed }}
-      authorized_routes: ${{ steps.route.outputs.authorized_routes }}
-      project_blog: ${{ steps.route.outputs.project_blog }}
-      project_bb_score: ${{ steps.route.outputs.project_bb_score }}
-      project_bullet_journal: ${{ steps.route.outputs.project_bullet_journal }}
-      project_family_quest: ${{ steps.route.outputs.project_family_quest }}
-      summary: ${{ steps.route.outputs.summary }}
+      routes: ${{ steps.route.outputs.routes || steps.route_cleanup.outputs.routes }}
+      authorized_routes: ${{ steps.route.outputs.authorized_routes || steps.route_cleanup.outputs.authorized_routes }}
+      project_blog: ${{ steps.route.outputs.project_blog || steps.route_cleanup.outputs.project_blog }}
+      project_bb_score: ${{ steps.route.outputs.project_bb_score || steps.route_cleanup.outputs.project_bb_score }}
+      project_bullet_journal: ${{ steps.route.outputs.project_bullet_journal || steps.route_cleanup.outputs.project_bullet_journal }}
+      project_family_quest: ${{ steps.route.outputs.project_family_quest || steps.route_cleanup.outputs.project_family_quest }}
+      summary: ${{ steps.route.outputs.summary || steps.route_cleanup.outputs.summary }}
     steps:
       - name: 'Checkout trusted workspace 📥'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -62,6 +80,7 @@ jobs:
           persist-credentials: false
 
       - name: 'Download originating CI manifest 📥'
+        if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ci-affected-manifest
@@ -71,6 +90,7 @@ jobs:
 
       - name: 'Fetch current main SHA 🌿'
         id: main_sha
+        if: github.event_name == 'workflow_run'
         shell: bash
         run: |
           set -euo pipefail
@@ -80,10 +100,10 @@ jobs:
 
       - name: 'Fetch pull request state when applicable 📋'
         id: pr_state
-        if: github.event.workflow_run.event == 'pull_request'
+        if: github.event_name == 'pull_request_target' || github.event.workflow_run.event == 'pull_request'
         shell: bash
         env:
-          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          PR_NUMBER: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -98,6 +118,7 @@ jobs:
 
       - name: 'Route project operations 🧭'
         id: route
+        if: github.event_name == 'workflow_run'
         shell: bash
         env:
           MANIFEST: ${{ runner.temp }}/ci-manifest/ci-affected-manifest.json
@@ -112,7 +133,49 @@ jobs:
           fi
           node scripts/deployment/route-deployment.mjs route "${args[@]}" --github-output "$GITHUB_OUTPUT"
 
+      - name: 'Route cleanup operations 🧹'
+        id: route_cleanup
+        if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
+        shell: bash
+        env:
+          CONTEXT_FILE: ${{ github.event_path }}
+          PR_STATE_FILE: ${{ steps.pr_state.outputs.path }}
+        run: |
+          set -euo pipefail
+          args=(--context-file "$CONTEXT_FILE" --workspace-root "$GITHUB_WORKSPACE")
+          if [ -n "${PR_STATE_FILE:-}" ]; then
+            args+=(--pr-state-file "$PR_STATE_FILE")
+          fi
+          node scripts/deployment/route-deployment.mjs cleanup "${args[@]}" --github-output "$GITHUB_OUTPUT"
+
+      - name: 'Summarize cleanup routes 📊'
+        if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
+        shell: bash
+        env:
+          ROUTES: ${{ steps.route_cleanup.outputs.routes }}
+          SUMMARY: ${{ steps.route_cleanup.outputs.summary }}
+          REASON: ${{ steps.route_cleanup.outputs.reason }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Cleanup routing 🧹"
+            echo ""
+            echo "- ${REASON}"
+            echo "- Summary: ${SUMMARY}"
+            echo ""
+            echo "| Project | Decision | Reason | Environment |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          node -e '
+            for (const r of JSON.parse(process.argv[1])) {
+              const decision = r.authorized ? "cleanup" : "skip";
+              const env = r.environmentName || "—";
+              console.log("| " + r.label + " | " + decision + " | " + r.reason + " | " + env + " |");
+            }
+          ' "$ROUTES" >> "$GITHUB_STEP_SUMMARY"
+
       - name: 'Summarize deployment routes 📊'
+        if: github.event_name == 'workflow_run'
         shell: bash
         env:
           ROUTES: ${{ steps.route.outputs.routes }}
@@ -184,9 +247,25 @@ jobs:
     if: |
       needs.prepare_deployment.result == 'success' &&
       needs.prepare_deployment.outputs.validated == 'true' &&
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.workflow_run.repository.full_name == github.repository &&
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) || (
+          github.event_name == 'pull_request_target' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.action == 'closed' &&
+          github.event.pull_request.state == 'closed' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.base.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.repository == 'peterjokumsen/peterjokumsen-nx-workspace'
+        )
+      )
     name: 'Blog'
     permissions:
       contents: read
@@ -216,9 +295,25 @@ jobs:
     if: |
       needs.prepare_deployment.result == 'success' &&
       needs.prepare_deployment.outputs.validated == 'true' &&
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.workflow_run.repository.full_name == github.repository &&
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) || (
+          github.event_name == 'pull_request_target' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.action == 'closed' &&
+          github.event.pull_request.state == 'closed' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.base.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.repository == 'peterjokumsen/peterjokumsen-nx-workspace'
+        )
+      )
     name: 'Baseball Score'
     permissions:
       contents: read
@@ -248,9 +343,25 @@ jobs:
     if: |
       needs.prepare_deployment.result == 'success' &&
       needs.prepare_deployment.outputs.validated == 'true' &&
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.workflow_run.repository.full_name == github.repository &&
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) || (
+          github.event_name == 'pull_request_target' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.action == 'closed' &&
+          github.event.pull_request.state == 'closed' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.base.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.repository == 'peterjokumsen/peterjokumsen-nx-workspace'
+        )
+      )
     name: 'Bullet Journal'
     permissions:
       contents: read
@@ -281,9 +392,25 @@ jobs:
     if: |
       needs.prepare_deployment.result == 'success' &&
       needs.prepare_deployment.outputs.validated == 'true' &&
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.repository.full_name == github.repository &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      (
+        (
+          github.event_name == 'workflow_run' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.workflow_run.repository.full_name == github.repository &&
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) || (
+          github.event_name == 'pull_request_target' &&
+          github.ref == 'refs/heads/main' &&
+          github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+          github.event.action == 'closed' &&
+          github.event.pull_request.state == 'closed' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.base.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.repository == 'peterjokumsen/peterjokumsen-nx-workspace'
+        )
+      )
     name: 'Family Quest'
     permissions:
       contents: read

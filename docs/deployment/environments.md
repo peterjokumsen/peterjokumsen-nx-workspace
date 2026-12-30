@@ -132,8 +132,9 @@ closed when:
   `preflight-provisioning` finds `azure-provisioning` is not using custom
   branch policies restricted to the exact pattern `main` only (for example
   missing policy, `*`, or additional branch patterns fail closed); or
-- the GitHub API returns an error (including authorization or rate-limit
-  failures — these are never reported as verified configuration).
+- the GitHub API returns an error or malformed response (including
+  authorization, rate-limit and malformed protection rule failures — these are
+  never reported as verified configuration).
 
 `preflight-provisioning` also rejects malformed protection rules, reviewer
 entries, environment lists or branch policy payloads. GitHub's environment API
@@ -152,7 +153,32 @@ lists `requiredEnvironments`, `reservedEnvironments` and the OIDC subject
 prefix per application. `createDeploymentRoutes` and `createCleanupRoutes` fail
 closed if a mapping is missing, unknown or does not match the exact
 `<project>-<operation>` allowlist, and denied jobs never resolve an
-environment, request approval or access secrets.
+environment, request approval or access secrets. PR-close cleanup is triggered
+by `pull_request_target` closed events, validates same-repository ownership and
+live closed PR state, and executes only trusted scripts checked out from literal
+`main` (never PR code). Preview deployment and cleanup share a per-app/per-PR
+non-cancelling concurrency group to serialize running Azure mutations; the
+lifecycle does not depend on GitHub's concurrency queue preserving pending jobs.
+`scripts/deployment/preview-lifecycle.mjs` makes explicit typed decisions from
+trusted live PR state and deployment provenance:
+
+- Confirmed closed PRs authorize cleanup; cleanup jobs revalidate before
+  credentials and again before mutation, and deployment jobs perform the same
+  closed-state cleanup if a delayed deployment displaced pending cleanup.
+- Open PRs with superseded commits skip deployment/commenting without deleting
+  the open preview; reopened PRs refuse stale cleanup and allow a later active
+  deployment.
+- GitHub outages, malformed state, mismatched bindings and unverified provenance
+  fail closed with no destructive action and actionable recovery diagnostics.
+- Preview deployments write provenance before Azure mutation and reconcile even
+  when the deployment step fails. Confirmed closed PRs trigger idempotent
+  cleanup; partial failures on open PRs suppress stale URL comments, preserve
+  the preview, and require deployment rerun or later close cleanup.
+- Residual races: GitHub live state can change after the final pre-mutation
+  recheck; serialized operations ensure an intervening deployment runs after
+  deletion, and a future close/deployment rerun recovers deterministic state.
+  If reconciliation cannot verify GitHub/Azure state it fails closed without
+  deletion; rerun the cleanup or the workflow after the provider recovers.
 
 ## Credentials and Azure OIDC
 

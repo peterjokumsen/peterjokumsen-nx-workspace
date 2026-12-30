@@ -21,7 +21,9 @@ warning that does not fail the deployment itself.
 - Required check names (`Nx project checks 🧪`, `Repository checks 🔎`) are
   unchanged; the `CD` workflow listens to `CI` completion and consumes its
   versioned affected-project manifest only for successful runs. A valid empty
-  manifest skips deployment; PR-close cleanup remains independent.
+  manifest skips deployment; PR-close cleanup is triggered independently inside
+  CD via `pull_request_target` without requiring CI completion or
+  affected-project detection and executes only trusted literal `main` scripts.
 - No gates were weakened.
 
 ## Retry/idempotent behavior
@@ -36,6 +38,23 @@ warning that does not fail the deployment itself.
   resource, and normal app-only deployments never invoke subscription-scope
   Bicep; missing/changed infrastructure fails closed unless separately
   authorized. Preview URLs must resolve to a non-production hostname.
+- Preview cleanup runs plan-before-login, revalidates live closed PR state, and
+  treats verified missing Azure resources/previews and already-deleted previews
+  as idempotent success while failing closed on authorization or provider
+  errors. Preview deployments and cleanup for the same app/PR share one
+  shared non-cancelling per-app/per-PR concurrency group to serialize running
+  preview mutations; deterministic lifecycle decisions
+  (`scripts/deployment/preview-lifecycle.mjs`) use trusted live PR state and
+  deployment provenance instead of relying on queue FIFO/pending preservation.
+  Deployment authorization and reconciliation clean confirmed closed previews
+  even when a delayed deployment displaced pending cleanup, suppress stale URL
+  comments for superseded/failed/closed deployments, and fail closed with
+  recovery diagnostics on GitHub/Azure outages or invalid state. Partial
+  deployment failures reconcile because provenance is written before Azure
+  mutation. Previews and cleanup use their environment-bound identities against
+  the same existing app SWA resource; the SWA deployment token is resource-wide,
+  so this is not an Azure-enforced preview-to-production boundary. Family Quest
+  cleanup remains disabled.
 
 ## Verification
 

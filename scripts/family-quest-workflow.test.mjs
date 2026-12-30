@@ -18,10 +18,6 @@ test('Family Quest production deployment is isolated behind main and protected e
     join(workspaceRoot, '.github', 'workflows', '_deploy-project.yml'),
     'utf8',
   );
-  const cleanup = readFileSync(
-    join(workspaceRoot, '.github', 'workflows', 'cleanup-previews.yml'),
-    'utf8',
-  );
   const deployAction = readFileSync(
     join(workspaceRoot, '.github/actions/deploy-app-artifact/action.yml'),
     'utf8',
@@ -29,7 +25,6 @@ test('Family Quest production deployment is isolated behind main and protected e
   const productionCaller = jobBlock(deploy, 'deploy_family_quest');
   const productionJob = jobBlock(deployProject, 'production');
   const previewJob = jobBlock(deployProject, 'staging_or_pr');
-  const close = jobBlock(cleanup, 'close');
   const config = JSON.parse(
     readFileSync(
       join(workspaceRoot, '.github', 'deployment', 'apps.json'),
@@ -40,12 +35,10 @@ test('Family Quest production deployment is isolated behind main and protected e
     (app) => app.name === 'family-quest',
   );
 
-  // Existing apps remain in the standalone cleanup matrix at this layer;
-  // Family Quest is excluded from any live preview or cleanup path.
-  for (const app of ['blog', 'bb-score', 'bullet-journal']) {
-    assert.match(close, new RegExp(`app: \\[.*${app}`));
-  }
-  assert.doesNotMatch(close, /family-quest/);
+  // Cleanup is consolidated into CD project groups; Family Quest cleanup
+  // remains disabled and no standalone cleanup workflow remains.
+  assert.equal(familyQuest.cleanup.enabled, false);
+  assert.doesNotMatch(deploy, /cleanup-previews/);
 
   // Family Quest production requires trusted main CI, protected environment,
   // explicit authorization and isolated credentials.

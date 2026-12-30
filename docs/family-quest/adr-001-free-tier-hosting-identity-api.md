@@ -152,9 +152,10 @@ Free plan preconfigured providers are **GitHub** and **Microsoft Entra ID**:
 - PR preview environments are limited to 3 per app, cannot use custom domains,
   and are **publicly accessible even when the repository is private**. Previews
   must serve synthetic mock data only, contain no real Google credentials and
-  never expose private family content. The workflow already deletes previews
-  on PR close, but its `close` matrix must add Family Quest in #247 and
-  concurrent previews should be capped at 3.
+  never expose private family content. CD project-grouped cleanup deletes
+  previews on PR close for eligible apps, while Family Quest cleanup remains
+  disabled until separately authorized; concurrent previews should be capped
+  at 3.
 
 ### Secrets, credentials and preview isolation
 
