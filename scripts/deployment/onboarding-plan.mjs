@@ -386,10 +386,12 @@ export function buildOnboardingPlan({
   const sharedTokenRiskRequired = identities.some(
     (identity) => identity.permissions.readDeploymentToken === true,
   );
-  checks.push('single existing-design SWA and resource group per application');
-  checks.push('Free-tier SWA and no dedicated preview resources');
-  checks.push('separate operation identities with least-privilege RBAC');
-  checks.push('no staging, production activation or deployment trigger');
+  checks.push(
+    'single existing-design SWA and resource group per application',
+    'Free-tier SWA and no dedicated preview resources',
+    'separate operation identities with least-privilege RBAC',
+    'no staging, production activation or deployment trigger',
+  );
   return {
     schemaVersion: ONBOARDING_SCHEMA_VERSION,
     mode,
@@ -487,31 +489,23 @@ function assertUnique(values, label) {
   );
 }
 
-export function validateOnboardingPlan(plan) {
+function validatePlanTarget(plan) {
+  if (plan.mode === 'dry-run') {
+    return;
+  }
   assert(
-    plan.schemaVersion === ONBOARDING_SCHEMA_VERSION,
-    'Unsupported onboarding plan schema.',
+    typeof plan.target.subscriptionId === 'string' &&
+      plan.target.subscriptionId.length > 0,
+    'Live onboarding requires an explicit subscription target.',
   );
-  const liveMode = plan.mode !== 'dry-run';
-  if (liveMode) {
-    assert(
-      typeof plan.target.subscriptionId === 'string' &&
-        plan.target.subscriptionId.length > 0,
-      'Live onboarding requires an explicit subscription target.',
-    );
-    assert(
-      plan.target.repositoryExplicit === true &&
-        plan.target.repository === ONBOARDING_REPOSITORY,
-      `Live onboarding requires explicit trusted repository '${ONBOARDING_REPOSITORY}'.`,
-    );
-  }
-  if (plan.mode === 'apply') {
-    assert(
-      plan.sharedTokenRisk.required === true &&
-        plan.sharedTokenRisk.acknowledged === true,
-      `--apply requires explicit acknowledgment of the resource-wide SWA token limitation via ${ONBOARDING_SHARED_TOKEN_ACK_FLAG}.`,
-    );
-  }
+  assert(
+    plan.target.repositoryExplicit === true &&
+      plan.target.repository === ONBOARDING_REPOSITORY,
+    `Live onboarding requires explicit trusted repository '${ONBOARDING_REPOSITORY}'.`,
+  );
+}
+
+function validatePlanSafety(plan) {
   assert(
     plan.resources.staticWebApp.sku === 'Free' &&
       plan.resources.staticWebApp.tier === 'Free',
@@ -530,12 +524,73 @@ export function validateOnboardingPlan(plan) {
     'Standalone staging environments are not authorized for onboarding.',
   );
   assert(
-    plan.activation.deployTriggered === false &&
-      plan.activation.productionActivated === false &&
-      plan.activation.familyQuestActivated === false &&
-      plan.activation.stagingEnvironmentCreated === false,
+    !plan.activation.deployTriggered &&
+      !plan.activation.productionActivated &&
+      !plan.activation.familyQuestActivated &&
+      !plan.activation.stagingEnvironmentCreated,
     'Onboarding must not activate deployments, production, Family Quest or staging.',
   );
+}
+
+function validateIdentityPlan(identity, plan) {
+  assert(
+    identity.oidc.subject ===
+      `repo:${ONBOARDING_REPOSITORY}:environment:${identity.environment}`,
+    `Identity '${identity.identityName}' has an incorrect OIDC subject.`,
+  );
+  assert(
+    identity.oidc.issuer === AZURE_IDENTITY_ISSUER &&
+      identity.oidc.audience === AZURE_IDENTITY_AUDIENCE,
+    `Identity '${identity.identityName}' has an incorrect OIDC issuer/audience.`,
+  );
+  assert(
+    identity.permissions.rbacActions.length > 0 &&
+      identity.permissions.rbacActions.every(
+        (action) =>
+          action.startsWith('Microsoft.Web/staticSites/') &&
+          !action.includes('*'),
+      ),
+    `Identity '${identity.identityName}' grants non-SWA or wildcard RBAC actions.`,
+  );
+  if (identity.operation === 'cleanup') {
+    assert(
+      identity.permissions.readDeploymentToken === false &&
+        !identity.permissions.rbacActions.includes(
+          'Microsoft.Web/staticSites/listSecrets/action',
+        ),
+      `Cleanup identity '${identity.identityName}' must not read deployment tokens.`,
+    );
+  }
+  if (identity.operation === 'production') {
+    assert(
+      identity.permissions.deletePreviewEnvironment === false &&
+        identity.permissions.provisionInfrastructure === false,
+      `Production identity '${identity.identityName}' must not delete previews or provision infrastructure.`,
+    );
+  }
+  assert(
+    identity.rbac.assignableScope.includes('/resourceGroups/') &&
+      identity.rbac.assignmentScope.endsWith(
+        `/providers/Microsoft.Web/staticSites/${plan.resources.staticWebApp.name}`,
+      ),
+    `Identity '${identity.identityName}' RBAC must be scoped to its own app SWA.`,
+  );
+}
+
+export function validateOnboardingPlan(plan) {
+  assert(
+    plan.schemaVersion === ONBOARDING_SCHEMA_VERSION,
+    'Unsupported onboarding plan schema.',
+  );
+  validatePlanTarget(plan);
+  if (plan.mode === 'apply') {
+    assert(
+      plan.sharedTokenRisk.required === true &&
+        plan.sharedTokenRisk.acknowledged === true,
+      `--apply requires explicit acknowledgment of the resource-wide SWA token limitation via ${ONBOARDING_SHARED_TOKEN_ACK_FLAG}.`,
+    );
+  }
+  validatePlanSafety(plan);
   assertUnique(
     plan.environments.map((environment) => environment.name),
     'environment',
@@ -553,48 +608,7 @@ export function validateOnboardingPlan(plan) {
     'secret name',
   );
   for (const identity of plan.identities) {
-    assert(
-      identity.oidc.subject ===
-        `repo:${ONBOARDING_REPOSITORY}:environment:${identity.environment}`,
-      `Identity '${identity.identityName}' has an incorrect OIDC subject.`,
-    );
-    assert(
-      identity.oidc.issuer === AZURE_IDENTITY_ISSUER &&
-        identity.oidc.audience === AZURE_IDENTITY_AUDIENCE,
-      `Identity '${identity.identityName}' has an incorrect OIDC issuer/audience.`,
-    );
-    assert(
-      identity.permissions.rbacActions.length > 0 &&
-        identity.permissions.rbacActions.every(
-          (action) =>
-            /^Microsoft\.Web\/staticSites\//.test(action) &&
-            !action.includes('*'),
-        ),
-      `Identity '${identity.identityName}' grants non-SWA or wildcard RBAC actions.`,
-    );
-    if (identity.operation === 'cleanup') {
-      assert(
-        identity.permissions.readDeploymentToken === false &&
-          !identity.permissions.rbacActions.includes(
-            'Microsoft.Web/staticSites/listSecrets/action',
-          ),
-        `Cleanup identity '${identity.identityName}' must not read deployment tokens.`,
-      );
-    }
-    if (identity.operation === 'production') {
-      assert(
-        identity.permissions.deletePreviewEnvironment === false &&
-          identity.permissions.provisionInfrastructure === false,
-        `Production identity '${identity.identityName}' must not delete previews or provision infrastructure.`,
-      );
-    }
-    assert(
-      identity.rbac.assignableScope.includes('/resourceGroups/') &&
-        identity.rbac.assignmentScope.endsWith(
-          `/providers/Microsoft.Web/staticSites/${plan.resources.staticWebApp.name}`,
-        ),
-      `Identity '${identity.identityName}' RBAC must be scoped to its own app SWA.`,
-    );
+    validateIdentityPlan(identity, plan);
   }
   return { valid: true, mode: plan.mode };
 }

@@ -30,7 +30,8 @@ function truncate(text) {
 
 function commandError(label, result) {
   const detail = truncate(result.stderr || result.stdout);
-  return new Error(`${label} failed${detail ? `: ${detail}` : `.`}`);
+  const suffix = detail ? `: ${detail}` : '.';
+  return new Error(`${label} failed${suffix}`);
 }
 
 function runJson(runCommand, command, args, options = {}) {

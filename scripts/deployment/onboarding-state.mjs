@@ -12,8 +12,8 @@ function sameSet(left, right) {
   if (left.length !== right.length) {
     return false;
   }
-  const sortedLeft = [...left].sort();
-  const sortedRight = [...right].sort();
+  const sortedLeft = [...left].sort((a, b) => a.localeCompare(b));
+  const sortedRight = [...right].sort((a, b) => a.localeCompare(b));
   return sortedLeft.every((value, index) => value === sortedRight[index]);
 }
 
@@ -107,56 +107,69 @@ function evaluateAccount(plan, account, conflicts) {
   }
 }
 
+function evaluateResourceGroup(desiredGroup, group, conflicts) {
+  if (!group) {
+    return false;
+  }
+  if (
+    group.location &&
+    normalize(group.location) !== normalize(desiredGroup.location)
+  ) {
+    conflicts.push(
+      `Existing resource group '${desiredGroup.name}' location '${group.location}' conflicts with '${desiredGroup.location}'.`,
+    );
+    return false;
+  }
+  if (group.id && normalize(group.id) !== normalize(desiredGroup.scope)) {
+    conflicts.push(
+      `Existing resource group '${desiredGroup.name}' id '${group.id}' is not the registered scope '${desiredGroup.scope}'.`,
+    );
+    return false;
+  }
+  return true;
+}
+
+function evaluateStaticWebApp(desiredSwa, desiredGroup, group, swa, conflicts) {
+  if (!swa) {
+    return false;
+  }
+  let compatible = true;
+  if (swa.skuName !== 'Free' || (swa.skuTier ?? 'Free') !== 'Free') {
+    conflicts.push(
+      `Existing SWA '${desiredSwa.name}' uses non-Free SKU '${String(swa.skuName)}/${String(swa.skuTier ?? '')}'; onboarding only permits Free tier.`,
+    );
+    compatible = false;
+  }
+  if (swa.stagingEnvironmentPolicy !== desiredSwa.stagingEnvironmentPolicy) {
+    conflicts.push(
+      `Existing SWA '${desiredSwa.name}' stagingEnvironmentPolicy '${String(swa.stagingEnvironmentPolicy)}' conflicts with registered '${desiredSwa.stagingEnvironmentPolicy}'; refusing to overwrite.`,
+    );
+    compatible = false;
+  }
+  if (!group) {
+    conflicts.push(
+      `SWA '${desiredSwa.name}' exists without its expected resource group '${desiredGroup.name}'.`,
+    );
+    compatible = false;
+  }
+  return compatible;
+}
+
 function evaluateResources(plan, state, actions, conflicts, reuse) {
   const desiredGroup = plan.resources.resourceGroup;
   const desiredSwa = plan.resources.staticWebApp;
-  const group = state.resourceGroup;
-  const swa = state.staticWebApp;
-  let groupCompatible = false;
-  if (group) {
-    if (
-      group.location &&
-      normalize(group.location) !== normalize(desiredGroup.location)
-    ) {
-      conflicts.push(
-        `Existing resource group '${desiredGroup.name}' location '${group.location}' conflicts with '${desiredGroup.location}'.`,
-      );
-    } else if (
-      group.id &&
-      normalize(group.id) !== normalize(desiredGroup.scope)
-    ) {
-      conflicts.push(
-        `Existing resource group '${desiredGroup.name}' id '${group.id}' is not the registered scope '${desiredGroup.scope}'.`,
-      );
-    } else {
-      groupCompatible = true;
-    }
-  }
-  let swaCompatible = false;
-  if (swa) {
-    if (swa.skuName !== 'Free' || (swa.skuTier ?? 'Free') !== 'Free') {
-      conflicts.push(
-        `Existing SWA '${desiredSwa.name}' uses non-Free SKU '${String(swa.skuName)}/${String(swa.skuTier ?? '')}'; onboarding only permits Free tier.`,
-      );
-    }
-    if (swa.stagingEnvironmentPolicy !== desiredSwa.stagingEnvironmentPolicy) {
-      conflicts.push(
-        `Existing SWA '${desiredSwa.name}' stagingEnvironmentPolicy '${String(swa.stagingEnvironmentPolicy)}' conflicts with registered '${desiredSwa.stagingEnvironmentPolicy}'; refusing to overwrite.`,
-      );
-    }
-    if (!group) {
-      conflicts.push(
-        `SWA '${desiredSwa.name}' exists without its expected resource group '${desiredGroup.name}'.`,
-      );
-    }
-    if (
-      conflicts.filter((message) =>
-        message.startsWith(`Existing SWA '${desiredSwa.name}'`),
-      ).length === 0
-    ) {
-      swaCompatible = true;
-    }
-  }
+  const groupCompatible = evaluateResourceGroup(
+    desiredGroup,
+    state.resourceGroup,
+    conflicts,
+  );
+  const swaCompatible = evaluateStaticWebApp(
+    desiredSwa,
+    desiredGroup,
+    state.resourceGroup,
+    state.staticWebApp,
+    conflicts,
+  );
   if (groupCompatible) {
     reuse.push(`resourceGroup:${desiredGroup.name}`);
   }
@@ -208,16 +221,18 @@ function evaluateEnvironments(plan, state, actions, conflicts, reuse) {
         );
         continue;
       }
-      actions.push({
-        type: 'create_environment',
-        environment: desired.name,
-        configuration: environmentConfiguration(desired),
-      });
-      actions.push({
-        type: 'create_branch_policy',
-        environment: desired.name,
-        branch: 'main',
-      });
+      actions.push(
+        {
+          type: 'create_environment',
+          environment: desired.name,
+          configuration: environmentConfiguration(desired),
+        },
+        {
+          type: 'create_branch_policy',
+          environment: desired.name,
+          branch: 'main',
+        },
+      );
       continue;
     }
     const errors = validateExistingEnvironment(
@@ -270,10 +285,11 @@ function evaluateFederatedCredential(
     );
     return;
   }
-  const exactMatch = existingCredentials.find((credential) =>
-    matchesFederation(credential, desired),
-  );
-  if (exactMatch) {
+  if (
+    existingCredentials.some((credential) =>
+      matchesFederation(credential, desired),
+    )
+  ) {
     reuse.push(`federatedCredential:${identity.identityName}`);
     return;
   }
@@ -367,10 +383,9 @@ function evaluateRoleAssignments(
     );
     return;
   }
-  const expected = assignments.find((assignment) =>
-    isExpectedAssignment(assignment, identity),
-  );
-  if (expected) {
+  if (
+    assignments.some((assignment) => isExpectedAssignment(assignment, identity))
+  ) {
     reuse.push(`roleAssignment:${identity.identityName}`);
     return;
   }
@@ -430,17 +445,19 @@ function evaluateIdentity({
   }
   const appRegistration = registrations.length === 1 ? registrations[0] : null;
   if (!appRegistration) {
-    actions.push({
-      type: 'create_app_registration',
-      identityName: identity.identityName,
-      displayName: identity.identityName,
-      environment: identity.environment,
-    });
-    actions.push({
-      type: 'create_service_principal',
-      identityName: identity.identityName,
-      environment: identity.environment,
-    });
+    actions.push(
+      {
+        type: 'create_app_registration',
+        identityName: identity.identityName,
+        displayName: identity.identityName,
+        environment: identity.environment,
+      },
+      {
+        type: 'create_service_principal',
+        identityName: identity.identityName,
+        environment: identity.environment,
+      },
+    );
     evaluateFederatedCredential(identity, [], actions, conflicts, reuse);
     validateRoleDefinition(
       identity,

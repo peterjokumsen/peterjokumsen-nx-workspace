@@ -325,10 +325,10 @@ export function createFakeOnboardingAdapter({
       const names = new Set(state.environmentSecrets[environment] ?? []);
       names.add(name);
       state.environmentSecrets[environment] = [...names];
-      state.secretValues[environment] = {
-        ...(state.secretValues[environment] ?? {}),
-        [name]: value,
-      };
+      if (!state.secretValues[environment]) {
+        state.secretValues[environment] = {};
+      }
+      state.secretValues[environment][name] = value;
     },
   };
 
