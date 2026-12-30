@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { runCliMain } from '../ci/cli-args.mjs';
 import { getSwaResource, loadDeploymentConfig } from './config.mjs';
 import { validateIdentityMatrix } from './identities.mjs';
@@ -30,6 +30,16 @@ function uniqueSorted(actions) {
   return [...new Set(actions)].sort((left, right) => left.localeCompare(right));
 }
 
+const RBAC_BOOLEAN_OPTIONS = Object.freeze({
+  apply: 'apply',
+  'authorize-provider-permissions': 'authorizeProviderPermissions',
+  help: 'help',
+});
+const RBAC_VALUE_OPTIONS = Object.freeze({
+  subscription: 'subscription',
+  'workspace-root': 'workspaceRoot',
+});
+
 export function parseRbacReconcileArgs(argv) {
   const options = {
     subscription: null,
@@ -48,33 +58,29 @@ export function parseRbacReconcileArgs(argv) {
     const [flag, inlineValue] = argument.slice(2).split('=', 2);
     assert(!seen.has(flag), `Duplicate option '--${flag}'.`);
     seen.add(flag);
-    if (['apply', 'authorize-provider-permissions', 'help'].includes(flag)) {
+    if (Object.hasOwn(RBAC_BOOLEAN_OPTIONS, flag)) {
       assert(
         inlineValue === undefined,
         `Option '--${flag}' does not take a value.`,
       );
-      if (flag === 'apply') options.apply = true;
-      if (flag === 'authorize-provider-permissions') {
-        options.authorizeProviderPermissions = true;
-      }
-      if (flag === 'help') options.help = true;
+      options[RBAC_BOOLEAN_OPTIONS[flag]] = true;
       continue;
     }
     assert(
-      flag === 'subscription' || flag === 'workspace-root',
+      Object.hasOwn(RBAC_VALUE_OPTIONS, flag),
       `Unknown option '--${flag}'. Use --help for usage.`,
     );
-    const value = inlineValue ?? argv[index + 1];
-    assert(
-      value !== undefined && !value.startsWith('--'),
-      `Option '--${flag}' requires a value.`,
-    );
-    if (inlineValue === undefined) {
+    let value = inlineValue;
+    if (value === undefined) {
+      value = argv[index + 1];
+      assert(
+        value !== undefined && !value.startsWith('--'),
+        `Option '--${flag}' requires a value.`,
+      );
       index += 1;
     }
     assert(value.length > 0, `Option '--${flag}' requires a value.`);
-    if (flag === 'subscription') options.subscription = value;
-    if (flag === 'workspace-root') options.workspaceRoot = value;
+    options[RBAC_VALUE_OPTIONS[flag]] = value;
   }
   return options;
 }
@@ -214,10 +220,22 @@ export function createRbacRemediationPlan({
 }
 
 function defaultRunAz(args) {
-  return execFileSync('az', args, {
+  const result = spawnSync('az', args, {
     encoding: 'utf8',
-    env: { ...process.env, AZURE_CORE_ONLY_SHOW_ERRORS: 'true' },
-  }).trim();
+    env: {
+      ...process.env,
+      PATH: '/opt/az/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      AZURE_CORE_ONLY_SHOW_ERRORS: 'true',
+    },
+  });
+  if (result.error) {
+    throw new Error(`Unable to execute 'az': ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = String(result.stderr || result.stdout || '').trim();
+    throw new Error(`Azure CLI command failed${detail ? `: ${detail}` : ''}`);
+  }
+  return (result.stdout ?? '').trim();
 }
 
 function roleDefinitionBody(role) {
