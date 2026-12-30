@@ -10,27 +10,49 @@ import {
 } from './config.mjs';
 
 export const AZURE_IDENTITY_AUDIENCE = 'api://AzureADTokenExchange';
+export const AZURE_IDENTITY_ISSUER =
+  'https://token.actions.githubusercontent.com';
+
+const STATIC_SITES_READ = 'Microsoft.Web/staticSites/read';
+const STATIC_SITES_LIST_SECRETS =
+  'Microsoft.Web/staticSites/listSecrets/action';
+const PREVIEW_ENVIRONMENT_ACTIONS = [
+  'Microsoft.Web/staticSites/builds/read',
+  'Microsoft.Web/staticSites/builds/delete',
+  'Microsoft.Web/staticSites/builds/operationResults/read',
+];
 
 const OPERATION_PERMISSIONS = Object.freeze({
   preview: Object.freeze({
     readDeploymentToken: true,
     deletePreviewEnvironment: true,
     provisionInfrastructure: false,
+    rbacActions: Object.freeze([
+      STATIC_SITES_READ,
+      STATIC_SITES_LIST_SECRETS,
+      ...PREVIEW_ENVIRONMENT_ACTIONS,
+    ]),
   }),
   cleanup: Object.freeze({
     readDeploymentToken: false,
     deletePreviewEnvironment: true,
     provisionInfrastructure: false,
+    rbacActions: Object.freeze([
+      STATIC_SITES_READ,
+      ...PREVIEW_ENVIRONMENT_ACTIONS,
+    ]),
   }),
   production: Object.freeze({
     readDeploymentToken: true,
     deletePreviewEnvironment: false,
     provisionInfrastructure: false,
+    rbacActions: Object.freeze([STATIC_SITES_READ, STATIC_SITES_LIST_SECRETS]),
   }),
   staging: Object.freeze({
     readDeploymentToken: true,
     deletePreviewEnvironment: false,
     provisionInfrastructure: false,
+    rbacActions: Object.freeze([STATIC_SITES_READ, STATIC_SITES_LIST_SECRETS]),
   }),
 });
 
@@ -70,9 +92,15 @@ export function buildIdentityMatrix(config) {
       secretNames: getEnvironmentSecretNames(requirement.name),
       oidcSubject: `repo:${EXPECTED_REPOSITORY}:environment:${requirement.name}`,
       audience: AZURE_IDENTITY_AUDIENCE,
+      issuer: AZURE_IDENTITY_ISSUER,
       protection: requirement.protection,
       resource: getSwaResource(app, requirement.operation),
-      permissions: { ...OPERATION_PERMISSIONS[requirement.operation] },
+      permissions: {
+        ...OPERATION_PERMISSIONS[requirement.operation],
+        rbacActions: [
+          ...OPERATION_PERMISSIONS[requirement.operation].rbacActions,
+        ],
+      },
     };
   });
 }

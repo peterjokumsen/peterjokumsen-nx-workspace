@@ -43,8 +43,9 @@ native pull-request environment on that same resource while production targets
 its production environment. Denied or unaffected routes never carry an
 environment, resource target, runner, approval or credential. See
 [docs/deployment/environments.md](../../docs/deployment/environments.md) for
-owner preconfiguration, OIDC subject changes, residual token-scope risk and
-rollback.
+owner preconfiguration, OIDC subject changes, residual token-scope risk,
+reusable `pnpm run deployment:setup -- --app <app>` onboarding (credential-free
+dry-run; explicit `--apply` for approved provisioning) and rollback.
 
 Badge links use workflow file paths, and descriptive job names remain
 unchanged for required checks. GitHub Actions runner dependencies support

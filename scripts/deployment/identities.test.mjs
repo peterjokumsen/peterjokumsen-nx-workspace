@@ -24,12 +24,17 @@ test('identity matrix provides unique environment secrets for existing app SWA r
       entry.oidcSubject,
       `repo:peterjokumsen/peterjokumsen-nx-workspace:environment:${entry.environment}`,
     );
+    assert.equal(entry.issuer, 'https://token.actions.githubusercontent.com');
     assert.equal(entry.audience, 'api://AzureADTokenExchange');
     assert.equal(
       entry.secretNames.clientId,
       `${entry.environment.toUpperCase().replaceAll('-', '_')}_AZURE_CLIENT_ID`,
     );
     assert.equal(entry.permissions.provisionInfrastructure, false);
+    assert.ok(entry.permissions.rbacActions.length > 0);
+    assert.ok(
+      entry.permissions.rbacActions.every((action) => !action.includes('*')),
+    );
   }
   for (const appName of ['blog', 'bb-score', 'bullet-journal']) {
     const preview = matrix.find(
@@ -54,6 +59,21 @@ test('identity matrix provides unique environment secrets for existing app SWA r
     assert.equal(cleanup.permissions.deletePreviewEnvironment, true);
     assert.equal(production.permissions.readDeploymentToken, true);
     assert.equal(production.permissions.deletePreviewEnvironment, false);
+    assert.ok(
+      !cleanup.permissions.rbacActions.includes(
+        'Microsoft.Web/staticSites/listSecrets/action',
+      ),
+    );
+    assert.ok(
+      !production.permissions.rbacActions.includes(
+        'Microsoft.Web/staticSites/builds/delete',
+      ),
+    );
+    assert.ok(
+      production.permissions.rbacActions.includes(
+        'Microsoft.Web/staticSites/listSecrets/action',
+      ),
+    );
     assert.notEqual(preview.identityName, cleanup.identityName);
     assert.notEqual(cleanup.identityName, production.identityName);
     assert.notEqual(preview.environment, cleanup.environment);

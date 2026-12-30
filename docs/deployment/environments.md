@@ -200,6 +200,88 @@ nothing in this stack authorizes Family Quest staging or preview activation.
    Existing valid native preview environments on the existing SWAs must not be
    bulk-deleted as a migration step.
 
+## Reusable project onboarding command
+
+Register and review the new application in `.github/deployment/apps.json` first
+(including its existing-design `<app>-static-web-app` / `<app>-swa-rg` mapping,
+enabled operations, build/artifact settings and environment mappings). The
+owner-run command never edits the registry and refuses unregistered, disabled,
+activation-gated or Family Quest applications.
+
+```bash
+# Credential-free local plan (default, no Azure/GitHub calls)
+pnpm run deployment:setup -- --app my-app
+
+# Explicit read-only live preflight (Azure/GitHub read operations only)
+pnpm run deployment:setup -- --app my-app \
+  --subscription <subscription-id> \
+  --repository peterjokumsen/peterjokumsen-nx-workspace \
+  --preflight
+
+# Read-only preflight plus Bicep what-if using the existing .biceps/main.bicep
+pnpm run deployment:setup -- --app my-app \
+  --subscription <subscription-id> \
+  --repository peterjokumsen/peterjokumsen-nx-workspace \
+  --what-if
+
+# Execute provisioning/configuration after owner review and risk acknowledgment
+pnpm run deployment:setup -- --app my-app \
+  --subscription <subscription-id> \
+  --repository peterjokumsen/peterjokumsen-nx-workspace \
+  --acknowledge-shared-token-risk \
+  --apply
+```
+
+`--apply` requires explicit `--subscription`, the exact trusted `--repository`
+`peterjokumsen/peterjokumsen-nx-workspace` and
+`--acknowledge-shared-token-risk`. Live preflight/what-if require explicit
+subscription and repository context; `--tenant <id>` may additionally pin the
+expected tenant and is validated against the Azure account. Default dry-run is
+credential-free and deterministic, printing the resolved Bicep template and
+parameters, Free-tier single SWA/resource-group target, native preview policy,
+operation-specific GitHub Environments/identities/OIDC federations, RBAC scopes
+and actions, secret names (never values), cost guardrails and blocked activation.
+
+The command reuses the canonical registry, `scripts/deployment/identities.mjs`
+matrix, environment naming conventions and `.biceps/main.bicep` modules. Apply
+performs preflight first, validates existing resources and rules, then executes
+only missing operations:
+
+- Creates/reuses one resource group and one Free-tier SWA per application via the
+  existing Bicep template; existing compatible resources are reused, not
+  recreated. Non-Free SKUs, conflicting locations/staging policies and foreign
+  mappings fail closed. Native PR previews are enabled only where registered.
+- Creates missing GitHub Environments with automatic cleanup/preview settings and
+  a `main` deployment branch policy; production approval remains owner-
+  configurable and existing protection rules are preserved. Missing protected
+  environments require owner-configured reviewers first.
+- Creates/reuses distinct Entra app registrations/service principals per matrix
+  identity with exact environment-bound federated credentials (issuer
+  `https://token.actions.githubusercontent.com`, audience
+  `api://AzureADTokenExchange`, no client passwords).
+- Creates/reuses least-privilege custom role definitions/assignments scoped only
+  to the app's own SWA resource with operation-specific actions; cleanup never
+  receives `listSecrets`, production/cleanup never receive provisioning rights,
+  and any broader/cross-resource existing assignment conflicts and fails closed.
+- Populates only missing environment-scoped client/tenant/subscription ID secrets;
+  existing secret names are reused and never overwritten, and conflicting
+  repository-level fallback secrets are rejected. Verification checks names,
+  environments, federations, roles, resources and policies; GitHub secret values
+  are write-only and cannot be read back, so value equality cannot be verified.
+- Never triggers deployment, sets production/Family Quest authorization, creates
+  standalone staging resources or deletes old resources/credentials. Partial
+  failures stop immediately with a resumable command; rerunning re-observes
+  target state and continues only missing operations. Rollback is manual owner
+  review/removal of only newly created resources/identities/roles/secrets; do not
+  bulk-delete existing previews or credentials.
+
+Owner prerequisites: run with an explicit Azure operator context authorized to
+provision the registration's Bicep resources, create/read app registrations and
+federated credentials, and assign the scoped custom roles, plus GitHub CLI auth
+allowed to manage the repository's environments/secrets. These are separate
+operator approvals, not permissions granted to preview/cleanup/production
+deployment identities.
+
 ### Provider-supported boundary investigation and residual risk
 
 Azure Static Web Apps documents native pull request preview environments on the
