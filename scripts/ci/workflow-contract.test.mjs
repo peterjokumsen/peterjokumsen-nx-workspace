@@ -38,6 +38,25 @@ const ciContractsProject = JSON.parse(
   readFileSync(join(workspaceRoot, 'tools', 'ci', 'project.json'), 'utf8'),
 );
 
+function parseJobPermissions(block) {
+  const match = block.match(
+    /^    permissions:\n((?:      [a-z-]+: [a-z]+\n)+)/m,
+  );
+  if (!match) {
+    return {};
+  }
+  return Object.fromEntries(
+    match[1]
+      .trimEnd()
+      .split('\n')
+      .map((line) => line.trim().split(': ')),
+  );
+}
+
+function permissionRank(level) {
+  return { none: 0, read: 1, write: 2 }[level] ?? -1;
+}
+
 test('CI preserves required check identities and exactly seven repository lint checks', () => {
   assert.match(ci, /name: 'Repository checks 🔎'/);
   assert.match(ci, /name: 'Nx project checks 🧪'/);
@@ -279,6 +298,26 @@ test('CD calls one reusable project group per registry application without matri
   );
   assert.doesNotMatch(deploy, /secrets:/);
   const familyQuestCaller = jobBlock(deploy, 'deploy_family_quest');
+  for (const jobId of [
+    'deploy_blog',
+    'deploy_bb_score',
+    'deploy_bullet_journal',
+    'deploy_family_quest',
+  ]) {
+    const callerPermissions = parseJobPermissions(jobBlock(deploy, jobId));
+    for (const nestedJobId of ['staging_or_pr', 'cleanup', 'production']) {
+      const nestedPermissions = parseJobPermissions(
+        jobBlock(deployProject, nestedJobId),
+      );
+      for (const [scope, required] of Object.entries(nestedPermissions)) {
+        const granted = callerPermissions[scope] ?? 'none';
+        assert.ok(
+          permissionRank(granted) >= permissionRank(required),
+          `CD job '${jobId}' must allow '${scope}: ${required}' required by nested job '${nestedJobId}'.`,
+        );
+      }
+    }
+  }
   assert.match(
     familyQuestCaller,
     /production_azure_client_id_secret: FAMILY_QUEST_PRODUCTION_AZURE_CLIENT_ID(?=\n)/,
