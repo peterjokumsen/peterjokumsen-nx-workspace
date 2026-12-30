@@ -157,9 +157,13 @@ export function validateRbacReconcileOptions(options) {
       options.workspaceRoot.length > 0,
     '--workspace-root must be a path.',
   );
-  return {
-    mode: options.apply ? 'apply' : options.live ? 'live-reconcile' : 'dry-run',
-  };
+  let mode = 'dry-run';
+  if (options.apply) {
+    mode = 'apply';
+  } else if (options.live) {
+    mode = 'live-reconcile';
+  }
+  return { mode };
 }
 
 export function rbacReconcileUsage() {
