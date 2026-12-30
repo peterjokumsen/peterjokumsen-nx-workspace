@@ -41,7 +41,10 @@ warning that does not fail the deployment itself.
 - Preview cleanup runs plan-before-login, revalidates live closed PR state, and
   treats verified missing Azure resources/previews and already-deleted previews
   as idempotent success while failing closed on authorization or provider
-  errors. Preview deployments and cleanup for the same app/PR share one
+  errors. Deletion uses the ARM REST `DELETE` on the SWA build with the
+  supported `Microsoft.Web/staticSites/builds/delete` permission and accepts
+  the provider's 200/202/204 response without calling the unsupported
+  subscription-level operation-results permissions. Preview deployments and cleanup for the same app/PR share one
   shared non-cancelling per-app/per-PR concurrency group to serialize running
   preview mutations; deterministic lifecycle decisions
   (`scripts/deployment/preview-lifecycle.mjs`) use trusted live PR state and

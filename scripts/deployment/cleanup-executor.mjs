@@ -81,16 +81,12 @@ function environmentListArgs(plan) {
 
 function environmentDeleteArgs(plan) {
   return [
-    'staticwebapp',
-    'environment',
+    'rest',
+    '--method',
     'delete',
-    '--name',
-    plan.swaName,
-    '--resource-group',
-    plan.resourceGroup,
-    '--environment-name',
-    plan.environmentName,
-    '--yes',
+    '--url',
+    `/subscriptions/{subscriptionId}/resourceGroups/${plan.resourceGroup}/providers/Microsoft.Web/staticSites/${plan.swaName}/builds/${plan.environmentName}?api-version=2024-04-01`,
+    '--only-show-errors',
   ];
 }
 
