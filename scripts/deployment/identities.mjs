@@ -11,6 +11,35 @@ import {
 
 export const AZURE_IDENTITY_AUDIENCE = 'api://AzureADTokenExchange';
 
+const OPERATION_PERMISSIONS = Object.freeze({
+  preview: Object.freeze({
+    readDeploymentToken: true,
+    deletePreviewEnvironment: true,
+    provisionInfrastructure: false,
+  }),
+  cleanup: Object.freeze({
+    readDeploymentToken: false,
+    deletePreviewEnvironment: true,
+    provisionInfrastructure: false,
+  }),
+  production: Object.freeze({
+    readDeploymentToken: true,
+    deletePreviewEnvironment: false,
+    provisionInfrastructure: false,
+  }),
+  staging: Object.freeze({
+    readDeploymentToken: true,
+    deletePreviewEnvironment: false,
+    provisionInfrastructure: false,
+  }),
+});
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
 export function environmentSecretPrefix(environmentName) {
   return String(environmentName)
     .toUpperCase()
@@ -32,8 +61,6 @@ export function buildIdentityMatrix(config) {
   );
   return getEnvironmentRequirements(config).map((requirement) => {
     const app = byName.get(requirement.app);
-    const resourceOperation =
-      requirement.operation === 'production' ? 'production' : 'preview';
     return {
       environment: requirement.name,
       app: app.name,
@@ -44,7 +71,8 @@ export function buildIdentityMatrix(config) {
       oidcSubject: `repo:${EXPECTED_REPOSITORY}:environment:${requirement.name}`,
       audience: AZURE_IDENTITY_AUDIENCE,
       protection: requirement.protection,
-      resource: getSwaResource(app, resourceOperation),
+      resource: getSwaResource(app, requirement.operation),
+      permissions: { ...OPERATION_PERMISSIONS[requirement.operation] },
     };
   });
 }
@@ -65,34 +93,83 @@ function assertUniqueMatrixEntries(matrix) {
     'Azure identity secret name',
   );
   assertUnique(
+    matrix.map((entry) => entry.identityName),
+    'Azure identity name',
+  );
+  assertUnique(
     matrix.map((entry) => entry.oidcSubject),
     'Azure OIDC subject',
   );
 }
 
-function assertPreviewResourceIsolation(config, matrix) {
-  for (const app of config.applications) {
-    if (app.preview?.enabled !== true) {
+function isOperationEnabled(app, operation) {
+  if (operation === 'preview') {
+    return app.preview?.enabled === true;
+  }
+  if (operation === 'cleanup') {
+    return app.cleanup?.enabled === true;
+  }
+  return app.production?.enabled === true;
+}
+
+function assertEnabledOperationsRepresented(app, entries) {
+  for (const operation of ['preview', 'cleanup', 'production']) {
+    if (!isOperationEnabled(app, operation)) {
       continue;
     }
-    const production = getSwaResource(app, 'production');
-    for (const operation of ['preview', 'cleanup']) {
-      const target = matrix.find(
-        (entry) => entry.app === app.name && entry.operation === operation,
-      );
-      if (!target) {
-        throw new Error(
-          `Missing Azure identity matrix entry for '${app.name}:${operation}'.`,
-        );
-      }
-      const sharesResource =
-        target.resource.swaName === production.swaName ||
-        target.resource.resourceGroup === production.resourceGroup;
-      if (sharesResource) {
-        throw new Error(
-          `Environment matrix for '${app.name}:${operation}' must not share a production SWA resource or resource group.`,
-        );
-      }
+    assert(
+      entries.some((entry) => entry.operation === operation),
+      `Missing Azure identity matrix entry for '${app.name}:${operation}'.`,
+    );
+  }
+}
+
+function assertEntryTarget(entry, app, expected) {
+  assert(
+    entry.resource.swaName === expected.swaName &&
+      entry.resource.resourceGroup === expected.resourceGroup,
+    `Environment matrix for '${entry.environment}' must target '${app.name}' existing SWA resource '${expected.swaName}' / '${expected.resourceGroup}'.`,
+  );
+  assert(
+    entry.permissions.provisionInfrastructure === false,
+    `Identity for '${entry.environment}' must not receive application provisioning permissions.`,
+  );
+  if (entry.operation === 'cleanup') {
+    assert(
+      entry.permissions.readDeploymentToken === false,
+      `Cleanup identity for '${entry.environment}' must not read the SWA deployment token.`,
+    );
+  }
+}
+
+function assertUniqueResourceOwners(entry, seen) {
+  for (const [field, label] of [
+    ['swaName', 'SWA resource'],
+    ['resourceGroup', 'resource group'],
+  ]) {
+    const value = entry.resource[field];
+    const owners = seen[field];
+    const owner = owners.get(value);
+    assert(
+      owner === undefined || owner === entry.app,
+      `Identity for '${entry.environment}' must not share ${label} '${value}' with '${owner}'.`,
+    );
+    owners.set(value, entry.app);
+  }
+}
+
+function assertResourceIsolation(config, matrix) {
+  const seen = {
+    swaName: new Map(),
+    resourceGroup: new Map(),
+  };
+  for (const app of config.applications) {
+    const expected = getSwaResource(app, 'production');
+    const entries = matrix.filter((entry) => entry.app === app.name);
+    assertEnabledOperationsRepresented(app, entries);
+    for (const entry of entries) {
+      assertEntryTarget(entry, app, expected);
+      assertUniqueResourceOwners(entry, seen);
     }
   }
 }
@@ -100,7 +177,7 @@ function assertPreviewResourceIsolation(config, matrix) {
 export function validateIdentityMatrix(config) {
   const matrix = buildIdentityMatrix(config);
   assertUniqueMatrixEntries(matrix);
-  assertPreviewResourceIsolation(config, matrix);
+  assertResourceIsolation(config, matrix);
   return matrix;
 }
 

@@ -135,17 +135,116 @@ privilege RBAC, absence of repository-level secret fallback and owner
 acknowledgment before live cutover; it is not claimed to be an Azure-enforced
 isolation boundary.
 
-Before migration, the owner must inspect existing app registrations,
-federated credentials and Azure role assignments, add environment-scoped
-federated credentials with the exact subjects above plus least-privilege roles,
-validate dry-run logins under each environment, and remove obsolete
-repository/ref-scoped credentials only after the new path succeeds. Live
-cutover requires explicit owner acknowledgment of the resource-wide SWA
-deployment-token limitation because no provider-supported per-environment token
-or RBAC scope can enforce the intra-application boundary. Production resource
-provisioning remains a separately owner-authorized infrastructure operation;
-normal application-only deployments must not require subscription-level
-provisioning grants.
+### Identity, environment and resource matrix
+
+Each credential-bearing GitHub Environment has its own Microsoft Entra
+identity, environment-scoped secret names and least-privilege role assignment
+at its own application's existing SWA resource scope. The authoritative
+machine-readable matrix is `node scripts/deployment/identities.mjs matrix`.
+Public applications intentionally share their existing SWA resource and
+resource group across preview, cleanup and production operations; only the
+GitHub Environment, federated identity and Azure SWA environment target differ.
+
+| GitHub Environment          | Operation  | Azure identity                          | Existing SWA / resource group                             | Secrets                             | Intended capabilities                                             |
+| --------------------------- | ---------- | --------------------------------------- | --------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------- |
+| `blog-preview`              | preview    | `blog-preview-deployer`                 | `blog-static-web-app` / `blog-swa-rg`                     | `BLOG_PREVIEW_AZURE_*`              | token read; preview environment read/delete                       |
+| `blog-cleanup`              | cleanup    | `blog-cleanup-deployer`                 | `blog-static-web-app` / `blog-swa-rg`                     | `BLOG_CLEANUP_AZURE_*`              | preview environment read/delete only; no token read               |
+| `blog-production`           | production | `blog-production-deployer`              | `blog-static-web-app` / `blog-swa-rg`                     | `BLOG_PRODUCTION_AZURE_*`           | token read only; no environment delete or provisioning            |
+| `bb-score-preview`          | preview    | `bb-score-preview-deployer`             | `bb-score-static-web-app` / `bb-score-swa-rg`             | `BB_SCORE_PREVIEW_AZURE_*`          | token read; preview environment read/delete                       |
+| `bb-score-cleanup`          | cleanup    | `bb-score-cleanup-deployer`             | `bb-score-static-web-app` / `bb-score-swa-rg`             | `BB_SCORE_CLEANUP_AZURE_*`          | preview environment read/delete only; no token read               |
+| `bb-score-production`       | production | `bb-score-production-deployer`          | `bb-score-static-web-app` / `bb-score-swa-rg`             | `BB_SCORE_PRODUCTION_AZURE_*`       | token read only; no environment delete or provisioning            |
+| `bullet-journal-preview`    | preview    | `bullet-journal-preview-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg` | `BULLET_JOURNAL_PREVIEW_AZURE_*`    | token read; preview environment read/delete                       |
+| `bullet-journal-cleanup`    | cleanup    | `bullet-journal-cleanup-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg` | `BULLET_JOURNAL_CLEANUP_AZURE_*`    | preview environment read/delete only; no token read               |
+| `bullet-journal-production` | production | `bullet-journal-production-deployer`    | `bullet-journal-static-web-app` / `bullet-journal-swa-rg` | `BULLET_JOURNAL_PRODUCTION_AZURE_*` | token read only; no environment delete or provisioning            |
+| `family-quest-production`   | production | existing isolated Family Quest identity | `family-quest-static-web-app` / `family-quest-swa-rg`     | existing isolated secrets           | unchanged protected production; live PR previews/cleanup disabled |
+
+`*` expands to `CLIENT_ID`, `TENANT_ID` and `SUBSCRIPTION_ID`. The federated
+credential subject is
+`repo:peterjokumsen/peterjokumsen-nx-workspace:environment:<environment-name>`
+with the issuer and audience above. The `blog`, `bb-score` and
+`bullet-journal` identities must have no permission on another application's
+SWA or resource group and no permission on Family Quest resources. Family Quest
+keeps its existing protected `family-quest-production` environment, isolated
+credentials, authorization variable and disabled live previews/cleanup;
+nothing in this stack authorizes Family Quest staging or preview activation.
+
+### Least-privilege provisioning procedure (owner action)
+
+1. Do **not** create preview SWA resources, preview resource groups or extra
+   Bicep templates. The existing application SWA resources and resource groups
+   are the deployment targets.
+2. Create one Entra ID app registration/service principal per matrix identity
+   (no client secrets). Add one federated credential per identity with the
+   exact environment subject, issuer and audience above.
+3. Create per-resource custom roles (or equivalent least-privilege assignments)
+   scoped only to the identity's own application SWA resource:
+   - preview: `Microsoft.Web/staticSites/read`,
+     `Microsoft.Web/staticSites/listSecrets/action`,
+     `Microsoft.Web/staticSites/builds/read`,
+     `Microsoft.Web/staticSites/builds/delete` and operation-results read
+     required by preview environment reconciliation/deletion;
+   - cleanup: `Microsoft.Web/staticSites/read`,
+     `Microsoft.Web/staticSites/builds/read`,
+     `Microsoft.Web/staticSites/builds/delete` and operation-results read;
+     never `listSecrets`;
+   - production: `Microsoft.Web/staticSites/read` and
+     `Microsoft.Web/staticSites/listSecrets/action`; no environment delete and
+     no subscription provisioning permissions.
+4. Store each row's three secrets only at its GitHub Environment scope using
+   the exact matrix names. Remove legacy repository/org-scoped `AZURE_CLIENT_ID`,
+   `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `FAMILY_QUEST_AZURE_*`
+   secrets after migration so a missing environment secret cannot fall back.
+5. Validate with `node scripts/deployment/identities.mjs matrix`,
+   `node scripts/deployment/route-deployment.mjs preflight`, and per-environment
+   dry-run logins; verify cross-application and Family Quest access is denied.
+   Existing valid native preview environments on the existing SWAs must not be
+   bulk-deleted as a migration step.
+
+### Provider-supported boundary investigation and residual risk
+
+Azure Static Web Apps documents native pull request preview environments on the
+same SWA resource (`https://learn.microsoft.com/azure/static-web-apps/preview-environments`)
+and resource-level deployment token management
+(`https://learn.microsoft.com/azure/static-web-apps/deployment-token-management`).
+The deployment token authenticates to the whole Static Web App resource and can
+target any environment on that resource; Azure does not expose a
+per-environment token or a preview-scoped RBAC permission that restricts a
+token-bearing identity to preview deployments only. The only Azure-enforced
+boundary is a separate SWA resource, which the owner architecture prohibits for
+these public applications. Consequently preview and production are **not** an
+Azure-enforced intra-application security boundary: a compromised trusted
+workflow or preview credential could deploy to the production environment of
+the same app. No provider-supported stricter mechanism preserves this
+architecture today.
+
+This residual risk is accepted only after explicit owner acknowledgment before
+live cutover. Mitigations that remain mandatory are: separate environment-bound
+OIDC identities and environment-scoped credentials for every operation; strict
+trusted main-branch workflow/scripts; exact CI artifact/manifest provenance and
+operation-specific route bindings; canonical PR/production environment targets
+with cleanup restricted to the exact PR number; least-privilege per-resource
+RBAC; cross-application and Family Quest isolation; and no repository-level
+secret fallback or subscription Contributor grants.
+
+### Production Bicep provisioning privileges
+
+Existing production Bicep (`.biceps/main.bicep`) uses subscription scope to
+create the resource group, DNS record, App Insights workspace/component and SWA.
+Normal application-only deployments must not require subscription-level
+provisioning: the deployment action verifies the existing SWA resource, runs an
+app-only token/SWA deploy when infrastructure is unchanged, and fails closed
+when infrastructure provisioning is required but not separately authorized.
+The action input `provisioning-authorized` defaults to `false` and CD never sets
+it to `true`. Separately owner-authorized infrastructure provisioning remains a
+distinct privileged operation using `.biceps/main.bicep`; it must use its own
+least-privilege provisioning assignment (or time-bound authorized operator
+process) rather than granting Subscription Contributor or provisioning rights
+to any preview/cleanup/production deployment identity. Provisioning rollback:
+after an authorized provisioning run, remove the temporary provisioning grant,
+verify normal production deployment works with only resource-scoped
+read/listSecrets permissions, and revert Bicep/code changes with the prior
+template if needed. Live provisioning itself remains owner-gated and is not
+performed by this stack.
 
 ## Family Quest authorization gap and staging
 
@@ -156,14 +255,16 @@ contract keeps that behavior until owner-authorized wiring under #247/#258; it
 does not activate live previews, cleanup or a separate staging deployment. A
 live Family Quest staging resource is not represented in the current registry.
 
-## Rollback
+## Rollback and migration safety
 
-1. Revert the CD stack layer commit(s) to the previous workflow revision;
-   registry and environment settings are separate from workflow logic.
-2. Keep the preconfigured GitHub Environments and their protection rules in
-   place (deleting/recreating environments would lose approval policies).
-3. If OIDC subject migration was performed, restore the prior ref-scoped
+1. Before cutover, keep the existing identities/credentials and native preview
+   environment history intact; do not bulk-delete existing valid previews.
+2. If OIDC subject migration was performed, restore the prior ref-scoped
    federated credential before reverting environment-scoped credentials, and
    re-verify Azure RBAC least privilege.
-4. Confirm the previous CD run validates the originating CI manifest and that
+3. Revert the CD stack layer commit(s) to the previous workflow revision; the
+   registry and environment settings are separate from workflow logic.
+4. Keep the preconfigured GitHub Environments and their protection rules in
+   place (deleting/recreating environments would lose approval policies).
+5. Confirm the previous CD run validates the originating CI manifest and that
    denied/skipped jobs request no approval or secrets.

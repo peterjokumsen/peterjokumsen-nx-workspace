@@ -70,6 +70,10 @@ jobs:
       fromJSON(inputs.binding).preview.operation == 'preview' &&
       fromJSON(inputs.binding).preview.credentialProfile == inputs.credential_profile &&
       fromJSON(inputs.binding).preview.environmentName != '' &&
+      fromJSON(inputs.binding).preview.swaName != '' &&
+      fromJSON(inputs.binding).preview.resourceGroup != '' &&
+      fromJSON(inputs.binding).preview.deployEnvironment != 'production' &&
+      fromJSON(inputs.binding).preview.deployEnvironment == format('{0}', fromJSON(inputs.binding).preview.prNumber) &&
       fromJSON(inputs.binding).preview.runId == format('{0}', github.event.workflow_run.id) &&
       fromJSON(inputs.binding).preview.runAttempt == format('{0}', github.event.workflow_run.run_attempt) &&
       fromJSON(inputs.binding).preview.headSha == github.event.workflow_run.head_sha &&
@@ -150,7 +154,7 @@ jobs:
           deploy-environment: ${{ fromJSON(inputs.binding).preview.deployEnvironment }}
           sha: ${{ fromJSON(inputs.binding).preview.artifactSha }}
           infrastructure-changed: ${{ fromJSON(inputs.binding).preview.infrastructureChanged }}
-          resource-exists: unknown
+          pull-request-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
           workspace-root: .
           azure-client-id: ${{ secrets[inputs.preview_azure_client_id_secret] }}
           azure-tenant-id: ${{ secrets[inputs.preview_azure_tenant_id_secret] }}
@@ -175,6 +179,10 @@ jobs:
       fromJSON(inputs.binding).cleanup.operation == 'cleanup' &&
       fromJSON(inputs.binding).cleanup.credentialProfile == inputs.credential_profile &&
       fromJSON(inputs.binding).cleanup.environmentName != '' &&
+      fromJSON(inputs.binding).cleanup.swaName != '' &&
+      fromJSON(inputs.binding).cleanup.resourceGroup != '' &&
+      fromJSON(inputs.binding).cleanup.deployEnvironment != 'production' &&
+      fromJSON(inputs.binding).cleanup.deployEnvironment == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
       format('{0}', github.event.pull_request.number) == format('{0}', fromJSON(inputs.binding).cleanup.prNumber) &&
       github.event_name == 'pull_request' &&
       github.event.action == 'closed' &&
@@ -240,6 +248,9 @@ jobs:
       fromJSON(inputs.binding).production.operation == 'production' &&
       fromJSON(inputs.binding).production.credentialProfile == inputs.credential_profile &&
       fromJSON(inputs.binding).production.environmentName != '' &&
+      fromJSON(inputs.binding).production.swaName != '' &&
+      fromJSON(inputs.binding).production.resourceGroup != '' &&
+      fromJSON(inputs.binding).production.deployEnvironment == 'production' &&
       fromJSON(inputs.binding).production.runId == format('{0}', github.event.workflow_run.id) &&
       fromJSON(inputs.binding).production.runAttempt == format('{0}', github.event.workflow_run.run_attempt) &&
       fromJSON(inputs.binding).production.headSha == github.event.workflow_run.head_sha &&
@@ -317,7 +328,6 @@ jobs:
           deploy-environment: ${{ fromJSON(inputs.binding).production.deployEnvironment }}
           sha: ${{ fromJSON(inputs.binding).production.artifactSha }}
           infrastructure-changed: ${{ fromJSON(inputs.binding).production.infrastructureChanged }}
-          resource-exists: unknown
           workspace-root: .
           azure-client-id: ${{ secrets[inputs.production_azure_client_id_secret] }}
           azure-tenant-id: ${{ secrets[inputs.production_azure_tenant_id_secret] }}

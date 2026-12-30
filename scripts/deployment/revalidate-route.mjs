@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 import { parseModeArgs, readJsonFile, runCliMain } from '../ci/cli-args.mjs';
 import { isRecord } from '../ci/validation.mjs';
-import { getEnvironmentName, loadDeploymentConfig } from './config.mjs';
+import {
+  canonicalPullRequestNumber,
+  getEnvironmentName,
+  getSwaResource,
+  loadDeploymentConfig,
+} from './config.mjs';
 import {
   createCleanupRoutes,
   createDeploymentRoutes,
@@ -13,6 +18,8 @@ const BINDING_FIELDS = [
   'operation',
   'environmentName',
   'deployEnvironment',
+  'swaName',
+  'resourceGroup',
   'artifactName',
   'runId',
   'runAttempt',
@@ -66,6 +73,25 @@ function validateSuppliedBinding({ binding, app, operation, registry }) {
     binding.environmentName === expectedEnvironment,
     `Environment '${String(binding.environmentName)}' is not the allowlisted '${expectedEnvironment}'.`,
   );
+  const expectedResource = getSwaResource(registry, operation);
+  assert(
+    binding.swaName === expectedResource.swaName &&
+      binding.resourceGroup === expectedResource.resourceGroup,
+    `Resource target '${String(binding.swaName)}' / '${String(binding.resourceGroup)}' is not the registered '${expectedResource.swaName}' / '${expectedResource.resourceGroup}'.`,
+  );
+  if (operation === 'production') {
+    assert(
+      binding.deployEnvironment === 'production',
+      'Production routes must target the production environment.',
+    );
+  } else {
+    const prNumber = canonicalPullRequestNumber(binding.prNumber);
+    assert(
+      binding.deployEnvironment !== 'production' &&
+        binding.deployEnvironment === String(prNumber),
+      `Route '${routeKey(app, operation)}' must target the exact pull request preview environment '${prNumber}'.`,
+    );
+  }
   return expectedEnvironment;
 }
 

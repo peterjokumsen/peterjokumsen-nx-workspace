@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -407,6 +407,40 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   );
   assert.match(
     jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.deployEnvironment != 'production'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.deployEnvironment == format\('\{0\}', fromJSON\(inputs\.binding\)\.preview\.prNumber\)/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /fromJSON\(inputs\.binding\)\.preview\.swaName != ''/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'production'),
+    /fromJSON\(inputs\.binding\)\.production\.deployEnvironment == 'production'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /fromJSON\(inputs\.binding\)\.cleanup\.deployEnvironment != 'production'/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'cleanup'),
+    /fromJSON\(inputs\.binding\)\.cleanup\.deployEnvironment == format\('\{0\}', fromJSON\(inputs\.binding\)\.cleanup\.prNumber\)/,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
+    /pull-request-number: \$\{\{ fromJSON\(inputs\.binding\)\.preview\.prNumber \}\}/,
+  );
+  assert.doesNotMatch(deployProject, /resource-exists: unknown/);
+  assert.doesNotMatch(deployProject, /preview-static-web-app|preview-swa-rg/);
+  assert.equal(
+    existsSync(join(workspaceRoot, '.biceps', 'preview-swa.bicep')),
+    false,
+  );
+  assert.match(
+    jobBlock(deployProject, 'staging_or_pr'),
     /fromJSON\(inputs\.binding\)\.preview\.headSha == github\.event\.workflow_run\.head_sha/,
   );
   assert.match(
@@ -425,6 +459,33 @@ test('reusable project workflow exposes three conditional stage jobs with truste
     jobBlock(deployProject, 'cleanup'),
     /github\.event\.pull_request\.base\.repo\.full_name == github\.repository/,
   );
+});
+
+test('deployment action uses existing SWA resources and requires separate provisioning authorization', () => {
+  const action = readFileSync(
+    join(workspaceRoot, '.github/actions/deploy-app-artifact/action.yml'),
+    'utf8',
+  );
+  assert.match(action, /pull-request-number:/);
+  assert.match(action, /provisioning-authorized:/);
+  assert.match(
+    action,
+    /provisioning-authorized:\n\s+description:[^\n]*\n\s+required: false\n\s+default: 'false'/,
+  );
+  assert.match(action, /Require separately authorized provisioning/);
+  assert.match(
+    action,
+    /if: steps\.provision_plan\.outputs\.run == 'true' && inputs\.provisioning-authorized != 'true'/,
+  );
+  assert.match(
+    action,
+    /if: steps\.provision_plan\.outputs\.run == 'true' && inputs\.provisioning-authorized == 'true'/,
+  );
+  assert.match(action, /Verify existing SWA and plan provisioning/);
+  assert.match(action, /az staticwebapp show --name "\$swa_name"/);
+  assert.match(action, /az staticwebapp environment show/);
+  assert.doesNotMatch(action, /preview-static-web-app|preview-swa-rg/);
+  assert.match(action, /refusing to report a production link/);
 });
 
 test('prepare job validates actual environments and exposes per-project bindings', () => {

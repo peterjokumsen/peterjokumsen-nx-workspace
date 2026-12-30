@@ -30,6 +30,12 @@ warning that does not fail the deployment itself.
   artifact/environment converges to the same state.
 - On failure, the job retries up to 3 times before failing.
 - Ultracache 401 messages are treated as non-blocking warnings.
+- Public applications deploy pull requests to the native SWA preview
+  environment (canonical PR number) and main to production on their same
+  existing SWA resource and resource group. The action verifies the existing
+  resource, and normal app-only deployments never invoke subscription-scope
+  Bicep; missing/changed infrastructure fails closed unless separately
+  authorized. Preview URLs must resolve to a non-production hostname.
 
 ## Verification
 

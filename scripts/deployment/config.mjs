@@ -439,33 +439,39 @@ export function getProvisioningPlan(
   if (event !== 'push' || !app.production.provision.enabled) {
     return {
       run: false,
+      requiresSeparateAuthorization: false,
       reason: 'Provisioning only runs for enabled production applications.',
     };
   }
   if (resourceExists === false) {
     return {
       run: true,
+      requiresSeparateAuthorization: true,
       reason:
-        'Required Azure resource is missing; idempotent provisioning required.',
+        'Required Azure resource is missing; separately authorized provisioning required.',
     };
   }
   if (resourceExists !== true) {
     return {
       run: true,
+      requiresSeparateAuthorization: true,
       reason:
-        'Azure resource existence was not verified; run idempotent provisioning rather than assuming a cache hit.',
+        'Azure resource existence was not verified; verify the existing resource before treating this as an app-only deployment.',
     };
   }
   if (infrastructureChanged) {
     return {
       run: true,
-      reason: 'Infrastructure files changed; apply the Bicep template.',
+      requiresSeparateAuthorization: true,
+      reason:
+        'Infrastructure files changed; separately authorized provisioning required before app-only deployment.',
     };
   }
   return {
     run: false,
+    requiresSeparateAuthorization: false,
     reason:
-      'Infrastructure unchanged and required resource verified; app-only redeploy.',
+      'Infrastructure unchanged and required resource verified; app-only deployment requires no subscription provisioning.',
   };
 }
 

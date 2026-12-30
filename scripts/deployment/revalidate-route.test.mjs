@@ -94,7 +94,7 @@ test('revalidation rejects tampered bindings, stale SHA, superseded main and gat
   };
   const assertFails = (
     options,
-    pattern = /stale|no longer authorized|not authorized|not the allowlisted|superseded|not registered|required/,
+    pattern = /stale|no longer authorized|not authorized|not the allowlisted|not the registered|must target|superseded|not registered|required/,
   ) =>
     assert.throws(
       () =>
@@ -123,6 +123,14 @@ test('revalidation rejects tampered bindings, stale SHA, superseded main and gat
   assertFails({
     ...baseOptions,
     binding: { ...production, deployEnvironment: 'staging' },
+  });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, swaName: 'other-static-web-app' },
+  });
+  assertFails({
+    ...baseOptions,
+    binding: { ...production, resourceGroup: 'other-swa-rg' },
   });
   assertFails({
     ...baseOptions,
@@ -229,7 +237,29 @@ test('revalidation keeps PR head SHA distinct from the exact CI artifact SHA', (
             binding: { ...binding, deployEnvironment: '43' },
           },
         }),
-      /deployEnvironment is stale/,
+      /must target the exact pull request preview environment '42'/,
+    );
+    assert.throws(
+      () =>
+        revalidateProjectRoute({
+          ...input,
+          options: {
+            ...options,
+            binding: { ...binding, deployEnvironment: 'production' },
+          },
+        }),
+      /must target the exact pull request preview environment '42'/,
+    );
+    assert.throws(
+      () =>
+        revalidateProjectRoute({
+          ...input,
+          options: {
+            ...options,
+            binding: { ...binding, swaName: 'other-static-web-app' },
+          },
+        }),
+      /not the registered/,
     );
     assert.throws(
       () =>
@@ -339,5 +369,33 @@ test('cleanup revalidation requires trusted closed state and rejects disabled pr
         },
       }),
     /concurrencyKey is stale/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
+        livePrState: closedLiveState(),
+        options: {
+          ...options,
+          binding: { ...binding, deployEnvironment: 'production' },
+        },
+      }),
+    /must target the exact pull request preview environment '42'/,
+  );
+  assert.throws(
+    () =>
+      revalidateProjectRoute({
+        config,
+        mode: 'cleanup',
+        context: closeEvent(),
+        livePrState: closedLiveState(),
+        options: {
+          ...options,
+          binding: { ...binding, swaName: 'blog-static-web-app' },
+        },
+      }),
+    /not the registered 'bb-score-static-web-app'/,
   );
 });

@@ -59,6 +59,9 @@ test('actual route CLI project bindings feed operation-specific CLI validators e
     const previewBinding = projectBinding.preview;
     assert.equal(previewBinding.authorized, true);
     assert.equal(previewBinding.environmentName, 'blog-preview');
+    assert.equal(previewBinding.deployEnvironment, '42');
+    assert.equal(previewBinding.swaName, 'blog-static-web-app');
+    assert.equal(previewBinding.resourceGroup, 'blog-swa-rg');
     assert.equal('preview' in previewBinding, false);
     const previewRevalidated = runNodeCli(revalidateScript, [
       'route',
@@ -99,6 +102,13 @@ test('actual route CLI project bindings feed operation-specific CLI validators e
       readFileSync(closeOutput, 'utf8'),
     );
     const cleanupBinding = JSON.parse(closeRouteOutput.project_blog).cleanup;
+    assert.equal(cleanupBinding.deployEnvironment, '42');
+    assert.equal(cleanupBinding.swaName, previewBinding.swaName);
+    assert.equal(cleanupBinding.resourceGroup, previewBinding.resourceGroup);
+    assert.notEqual(
+      cleanupBinding.environmentName,
+      previewBinding.environmentName,
+    );
     const cleanupLive = join(closeDir, 'live.json');
     writeFileSync(
       cleanupLive,
@@ -154,6 +164,13 @@ test('actual route CLI project bindings feed operation-specific CLI validators e
     const productionBinding = JSON.parse(
       pushRouteOutput.project_blog,
     ).production;
+    assert.equal(productionBinding.deployEnvironment, 'production');
+    assert.equal(productionBinding.swaName, previewBinding.swaName);
+    assert.equal(productionBinding.resourceGroup, previewBinding.resourceGroup);
+    assert.notEqual(
+      productionBinding.environmentName,
+      previewBinding.environmentName,
+    );
     const productionRevalidated = runNodeCli(revalidateScript, [
       'route',
       '--app',
