@@ -169,18 +169,26 @@ function collectProtectionErrors(requirement, environment) {
   const reviewers = countReviewers(environment);
   const waitTimer = waitTimerMinutes(environment);
   if (requirement.protection === 'automatic' && reviewers > 0) {
+    const label =
+      requirement.operation === 'cleanup'
+        ? 'Cleanup environment'
+        : 'Automatic environment';
     errors.push(
-      `Cleanup environment '${requirement.name}' must execute automatically; remove required reviewers so preview cleanup is not stranded.`,
+      `${label} '${requirement.name}' must execute automatically; remove required reviewers so automatic jobs are not stranded.`,
     );
   }
   if (requirement.protection === 'automatic' && waitTimer > 0) {
+    const label =
+      requirement.operation === 'cleanup'
+        ? 'Cleanup environment'
+        : 'Automatic environment';
     errors.push(
-      `Cleanup environment '${requirement.name}' must execute automatically; remove the wait timer.`,
+      `${label} '${requirement.name}' must execute automatically; remove the wait timer.`,
     );
   }
   if (requirement.protection === 'protected' && reviewers === 0) {
     errors.push(
-      `Protected production environment '${requirement.name}' must retain required reviewer protection.`,
+      `Protected environment '${requirement.name}' must retain required reviewer protection.`,
     );
   }
   return errors;

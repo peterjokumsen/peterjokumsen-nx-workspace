@@ -227,7 +227,11 @@ export function createCliOnboardingAdapter({
           null,
       };
     },
-    async runBicepWhatIf({ bicep, subscriptionId }) {
+    async runBicepWhatIf({
+      bicep,
+      subscriptionId,
+      validationLevel = 'ProviderNoRbac',
+    }) {
       return azJson([
         'deployment',
         'sub',
@@ -240,13 +244,16 @@ export function createCliOnboardingAdapter({
         bicep.template,
         '--subscription',
         subscriptionId,
+        '--validation-level',
+        validationLevel,
+        '--no-pretty-print',
         '--parameters',
         ...bicepParameterArgs(bicep.parameters),
         '--output',
         'json',
       ]);
     },
-    async deployBicep({ bicep, subscriptionId }) {
+    async deployBicep({ bicep, subscriptionId, mode = 'Incremental' }) {
       return azJson([
         'deployment',
         'sub',
@@ -259,6 +266,8 @@ export function createCliOnboardingAdapter({
         bicep.template,
         '--subscription',
         subscriptionId,
+        '--mode',
+        mode,
         '--parameters',
         ...bicepParameterArgs(bicep.parameters),
         '--output',
@@ -439,6 +448,10 @@ export function createCliOnboardingAdapter({
         name: policy?.name ?? null,
         type: policy?.type ?? null,
       }));
+    },
+    async resolveUserId({ login }) {
+      const raw = ghJson(['api', `users/${encodeURIComponent(login)}`]);
+      return raw?.id ?? null;
     },
     async createEnvironment({ repository, environment, configuration }) {
       const result = runCommand(

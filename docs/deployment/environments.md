@@ -21,6 +21,33 @@ application has an authorized live staging deployment target today, so no
 existing protected `family-quest-production` environment, isolated credentials
 and disabled live PR previews/cleanup are preserved unchanged.
 
+## Infrastructure environments
+
+Two separate infrastructure environments and OIDC identities are registered in
+the canonical registry (`infrastructure.environments`) and identity matrix:
+
+| GitHub Environment   | Operation      | Protection                                         | Identity                      | Secrets                      |
+| -------------------- | -------------- | -------------------------------------------------- | ----------------------------- | ---------------------------- |
+| `azure-what-if`      | `what-if`      | automatic; trusted-main CI/CD read-only plan only  | `azure-what-if-deployer`      | `AZURE_WHAT_IF_AZURE_*`      |
+| `azure-provisioning` | `provisioning` | protected; required reviewer approval on job start | `azure-provisioning-deployer` | `AZURE_PROVISIONING_AZURE_*` |
+
+`azure-what-if` is automatic and read-only: it runs subscription-scope Bicep
+what-if with `--validation-level ProviderNoRbac --no-pretty-print` on Azure CLI
+`2.76.0` or later and has only management-plane read plus explicit
+`Microsoft.Resources/deployments/whatIf/action` and `validate/action`
+permissions. It never receives mutation, deployment write, SWA token, RBAC or
+Graph/identity-administration permissions.
+
+`azure-provisioning` is manual `workflow_dispatch` only and requires protected
+environment approval on the credential-bearing job. Its subscription role has
+narrow deployment permissions (`resourceGroups/write` for creation,
+`deployments/write`, deployment read/validate/what-if and subscription/resource
+group read) and no delete, Contributor, RBAC or identity administration
+permissions. Provider write permissions are intentionally separate,
+resource-group-scoped roles granted only when explicitly authorized for the
+application resource groups and the DNS resource group (for example through
+`deployment:setup -- --infrastructure --authorize-provider-permissions`).
+
 ## Azure Static Web App resource targets
 
 GitHub Environment names are authorization and OIDC-federation identifiers, not
@@ -59,6 +86,12 @@ environments remain near-R0):
   approval/branch restrictions can be added independently per environment.
 - `family-quest-production` — **preserve existing protection rules**; do not
   relax reviewers, branch restrictions or wait timers.
+- `azure-what-if` — automatic; no reviewers or wait timer; custom branch
+  policy allowing only `main`.
+- `azure-provisioning` — protected with at least one required reviewer and a
+  custom branch policy allowing only `main`; approvals gate subscription
+  provisioning. Keep the environment protected even when no provisioning run
+  is active.
 
 Do not rely on GitHub implicitly creating an environment when a job first
 references it; implicitly created environments have no protection rules. Verify
@@ -77,8 +110,9 @@ closed when:
   job can implicitly create an unprotected environment);
 - a cleanup environment has required reviewers or a wait timer, because
   cleanup must stay automatic and must not be stranded by an approval policy;
-- the protected `family-quest-production` environment has lost its required
-  reviewer protection;
+- the protected `family-quest-production` or `azure-provisioning` environment
+  has lost its required reviewer protection, or automatic `azure-what-if`
+  gained reviewers or a wait timer;
 - a custom deployment branch policy excludes `main`; or
 - the GitHub API returns an error (including authorization or rate-limit
   failures — these are never reported as verified configuration).
@@ -145,18 +179,20 @@ Public applications intentionally share their existing SWA resource and
 resource group across preview, cleanup and production operations; only the
 GitHub Environment, federated identity and Azure SWA environment target differ.
 
-| GitHub Environment          | Operation  | Azure identity                          | Existing SWA / resource group                             | Secrets                             | Intended capabilities                                             |
-| --------------------------- | ---------- | --------------------------------------- | --------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------- |
-| `blog-preview`              | preview    | `blog-preview-deployer`                 | `blog-static-web-app` / `blog-swa-rg`                     | `BLOG_PREVIEW_AZURE_*`              | token read; preview environment read/delete                       |
-| `blog-cleanup`              | cleanup    | `blog-cleanup-deployer`                 | `blog-static-web-app` / `blog-swa-rg`                     | `BLOG_CLEANUP_AZURE_*`              | preview environment read/delete only; no token read               |
-| `blog-production`           | production | `blog-production-deployer`              | `blog-static-web-app` / `blog-swa-rg`                     | `BLOG_PRODUCTION_AZURE_*`           | token read only; no environment delete or provisioning            |
-| `bb-score-preview`          | preview    | `bb-score-preview-deployer`             | `bb-score-static-web-app` / `bb-score-swa-rg`             | `BB_SCORE_PREVIEW_AZURE_*`          | token read; preview environment read/delete                       |
-| `bb-score-cleanup`          | cleanup    | `bb-score-cleanup-deployer`             | `bb-score-static-web-app` / `bb-score-swa-rg`             | `BB_SCORE_CLEANUP_AZURE_*`          | preview environment read/delete only; no token read               |
-| `bb-score-production`       | production | `bb-score-production-deployer`          | `bb-score-static-web-app` / `bb-score-swa-rg`             | `BB_SCORE_PRODUCTION_AZURE_*`       | token read only; no environment delete or provisioning            |
-| `bullet-journal-preview`    | preview    | `bullet-journal-preview-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg` | `BULLET_JOURNAL_PREVIEW_AZURE_*`    | token read; preview environment read/delete                       |
-| `bullet-journal-cleanup`    | cleanup    | `bullet-journal-cleanup-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg` | `BULLET_JOURNAL_CLEANUP_AZURE_*`    | preview environment read/delete only; no token read               |
-| `bullet-journal-production` | production | `bullet-journal-production-deployer`    | `bullet-journal-static-web-app` / `bullet-journal-swa-rg` | `BULLET_JOURNAL_PRODUCTION_AZURE_*` | token read only; no environment delete or provisioning            |
-| `family-quest-production`   | production | existing isolated Family Quest identity | `family-quest-static-web-app` / `family-quest-swa-rg`     | existing isolated secrets           | unchanged protected production; live PR previews/cleanup disabled |
+| GitHub Environment          | Operation    | Azure identity                          | Existing SWA / resource group                                         | Secrets                             | Intended capabilities                                                      |
+| --------------------------- | ------------ | --------------------------------------- | --------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------- |
+| `blog-preview`              | preview      | `blog-preview-deployer`                 | `blog-static-web-app` / `blog-swa-rg`                                 | `BLOG_PREVIEW_AZURE_*`              | token read; preview environment read/delete                                |
+| `blog-cleanup`              | cleanup      | `blog-cleanup-deployer`                 | `blog-static-web-app` / `blog-swa-rg`                                 | `BLOG_CLEANUP_AZURE_*`              | preview environment read/delete only; no token read                        |
+| `blog-production`           | production   | `blog-production-deployer`              | `blog-static-web-app` / `blog-swa-rg`                                 | `BLOG_PRODUCTION_AZURE_*`           | token read only; no environment delete or provisioning                     |
+| `bb-score-preview`          | preview      | `bb-score-preview-deployer`             | `bb-score-static-web-app` / `bb-score-swa-rg`                         | `BB_SCORE_PREVIEW_AZURE_*`          | token read; preview environment read/delete                                |
+| `bb-score-cleanup`          | cleanup      | `bb-score-cleanup-deployer`             | `bb-score-static-web-app` / `bb-score-swa-rg`                         | `BB_SCORE_CLEANUP_AZURE_*`          | preview environment read/delete only; no token read                        |
+| `bb-score-production`       | production   | `bb-score-production-deployer`          | `bb-score-static-web-app` / `bb-score-swa-rg`                         | `BB_SCORE_PRODUCTION_AZURE_*`       | token read only; no environment delete or provisioning                     |
+| `bullet-journal-preview`    | preview      | `bullet-journal-preview-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg`             | `BULLET_JOURNAL_PREVIEW_AZURE_*`    | token read; preview environment read/delete                                |
+| `bullet-journal-cleanup`    | cleanup      | `bullet-journal-cleanup-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg`             | `BULLET_JOURNAL_CLEANUP_AZURE_*`    | preview environment read/delete only; no token read                        |
+| `bullet-journal-production` | production   | `bullet-journal-production-deployer`    | `bullet-journal-static-web-app` / `bullet-journal-swa-rg`             | `BULLET_JOURNAL_PRODUCTION_AZURE_*` | token read only; no environment delete or provisioning                     |
+| `family-quest-production`   | production   | existing isolated Family Quest identity | `family-quest-static-web-app` / `family-quest-swa-rg`                 | existing isolated secrets           | unchanged protected production; live PR previews/cleanup disabled          |
+| `azure-what-if`             | what-if      | `azure-what-if-deployer`                | subscription scope (read-only)                                        | `AZURE_WHAT_IF_AZURE_*`             | read + validated what-if/validate only; no writes/tokens/RBAC              |
+| `azure-provisioning`        | provisioning | `azure-provisioning-deployer`           | subscription scope (narrow) + separately authorized RG provider roles | `AZURE_PROVISIONING_AZURE_*`        | approved revalidated deployment; no delete/Contributor/RBAC/identity admin |
 
 `*` expands to `CLIENT_ID`, `TENANT_ID` and `SUBSCRIPTION_ID`. The federated
 credential subject is
@@ -190,11 +226,35 @@ nothing in this stack authorizes Family Quest staging or preview activation.
    - production: `Microsoft.Web/staticSites/read` and
      `Microsoft.Web/staticSites/listSecrets/action`; no environment delete and
      no subscription provisioning permissions.
-4. Store each row's three secrets only at its GitHub Environment scope using
+4. Create the two infrastructure identities with the same no-client-secret OIDC
+   pattern and exact environment subjects above. Assign:
+   - `azure-what-if-deployer`: a custom read-only subscription role with the
+     `what-if` matrix actions (management-plane reads plus
+     `Microsoft.Resources/deployments/whatIf/action` and
+     `Microsoft.Resources/deployments/validate/action`), including
+     `Microsoft.Web/staticSites/read`, static site config read,
+     `Microsoft.OperationalInsights/workspaces/read`,
+     `Microsoft.Insights/components/read`, DNS zone/CNAME read and the
+     subscription/resource-group/deployment reads. Never grant writes, deletes,
+     tokens, RBAC or Graph permissions. Use Azure CLI `2.76.0` or later for
+     `ProviderNoRbac`.
+   - `azure-provisioning-deployer`: a custom subscription role with only
+     subscription/resource-group reads, `resourceGroups/write`,
+     `deployments/read`, `deployments/write`, `deployments/operations/read`,
+     `deployments/validate/action` and `deployments/whatIf/action`. Do not use
+     Contributor or any delete/RBAC/identity permission. Separately create
+     scoped provider roles at each application resource group
+     (`blog-swa-rg`, `bb-score-swa-rg`, `bullet-journal-swa-rg`, and the same
+     pattern for other registered apps as authorized) for static site/config and
+     App Insights/Log Analytics writes, and at `peterjokumsen-dns-rg` for DNS
+     CNAME read/write. Grant those provider roles only after separate target
+     resource-group authorization; provisioning never receives broad provider
+     write access at subscription scope.
+5. Store each row's three secrets only at its GitHub Environment scope using
    the exact matrix names. Remove legacy repository/org-scoped `AZURE_CLIENT_ID`,
    `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `FAMILY_QUEST_AZURE_*`
    secrets after migration so a missing environment secret cannot fall back.
-5. Validate with `node scripts/deployment/identities.mjs matrix`,
+6. Validate with `node scripts/deployment/identities.mjs matrix`,
    `node scripts/deployment/route-deployment.mjs preflight`, and per-environment
    dry-run logins; verify cross-application and Family Quest access is denied.
    Existing valid native preview environments on the existing SWAs must not be
@@ -275,12 +335,59 @@ only missing operations:
   review/removal of only newly created resources/identities/roles/secrets; do not
   bulk-delete existing previews or credentials.
 
+### Infrastructure environment and identity bootstrap (`deployment:setup -- --infrastructure`)
+
+The repository has no standalone `setup-azure-infrastructure.py`; its canonical
+equivalent is the existing Node onboarding command with
+`--infrastructure`. It reuses the registry, `.biceps/main.bicep`, environment
+names and identity matrix rather than duplicating a second infrastructure
+matrix:
+
+```bash
+# Credential-free local plan for the two infrastructure environments/identities
+pnpm run deployment:setup -- --infrastructure
+
+# Read-only live preflight (Azure/GitHub read operations only)
+pnpm run deployment:setup -- --infrastructure \
+  --subscription <subscription-id> \
+  --repository peterjokumsen/peterjokumsen-nx-workspace \
+  --preflight
+
+# Explicit apply: environments (with protected reviewer), identities, OIDC
+# federations, subscription role and environment-scoped secrets; no app or
+# production/Family Quest activation and no Bicep resource provisioning.
+pnpm run deployment:setup -- --infrastructure \
+  --subscription <subscription-id> \
+  --repository peterjokumsen/peterjokumsen-nx-workspace \
+  --provisioning-reviewer <github-login> \
+  --apply
+
+# Add separately authorized target resource-group provider roles/scopes
+pnpm run deployment:setup -- --infrastructure \
+  --subscription <subscription-id> \
+  --repository peterjokumsen/peterjokumsen-nx-workspace \
+  --provisioning-reviewer <github-login> \
+  --authorize-provider-permissions \
+  --apply
+```
+
+The infrastructure mode is credential-free by default, requires explicit
+`--subscription` and trusted `--repository` for live modes, requires
+`--provisioning-reviewer` when creating a missing protected `azure-provisioning`
+environment, and only creates the two infrastructure environments/identities,
+their OIDC federations, the narrow subscription role assignments, optional
+separately authorized provider RG roles and the six environment-scoped secrets.
+It never creates application SWAs/resource groups, never activates production
+or Family Quest, is idempotent/resumable after partial failures, and fails
+closed on conflicting existing roles/identities/environments/secrets. On reruns
+it observes existing state and continues only missing operations.
+
 Owner prerequisites: run with an explicit Azure operator context authorized to
 provision the registration's Bicep resources, create/read app registrations and
 federated credentials, and assign the scoped custom roles, plus GitHub CLI auth
 allowed to manage the repository's environments/secrets. These are separate
-operator approvals, not permissions granted to preview/cleanup/production
-deployment identities.
+operator approvals, not permissions granted to preview/cleanup/production or
+infrastructure deployment identities.
 
 ### Provider-supported boundary investigation and residual risk
 
@@ -308,25 +415,57 @@ with cleanup restricted to the exact PR number; least-privilege per-resource
 RBAC; cross-application and Family Quest isolation; and no repository-level
 secret fallback or subscription Contributor grants.
 
-### Production Bicep provisioning privileges
+### Infrastructure what-if and provisioning workflow
 
-Existing production Bicep (`.biceps/main.bicep`) uses subscription scope to
-create the resource group, DNS record, App Insights workspace/component and SWA.
-Normal application-only deployments must not require subscription-level
-provisioning: the deployment action verifies the existing SWA resource, runs an
-app-only token/SWA deploy when infrastructure is unchanged, and fails closed
-when infrastructure provisioning is required but not separately authorized.
-The action input `provisioning-authorized` defaults to `false` and CD never sets
-it to `true`. Separately owner-authorized infrastructure provisioning remains a
-distinct privileged operation using `.biceps/main.bicep`; it must use its own
-least-privilege provisioning assignment (or time-bound authorized operator
-process) rather than granting Subscription Contributor or provisioning rights
-to any preview/cleanup/production deployment identity. Provisioning rollback:
-after an authorized provisioning run, remove the temporary provisioning grant,
-verify normal production deployment works with only resource-scoped
-read/listSecrets permissions, and revert Bicep/code changes with the prior
-template if needed. Live provisioning itself remains owner-gated and is not
-performed by this stack.
+Existing Bicep (`.biceps/main.bicep`) uses subscription scope to create the
+application resource group, DNS record, App Insights/Log Analytics and SWA.
+Normal application deployments never execute Bicep: the reusable deployment
+action resolves and verifies the existing SWA, deploys the packaged artifact
+with the environment-scoped token identity, and fails closed with guidance when
+the registered SWA is missing. Application preview, cleanup and production
+behavior remains app-only and requires no subscription provisioning rights.
+
+Infrastructure changes are handled separately:
+
+- Trusted-main CD calls the reusable `_infrastructure.yml` workflow for
+  `what-if` only when CI reports both a successful main push and
+  `infrastructure_changed == true`. The what-if job uses `azure-what-if`
+  (automatic, read-only), downloads the validated CI manifest, checks Azure CLI
+  `>= 2.76.0`, runs `az deployment sub what-if --validation-level ProviderNoRbac`
+  and uploads only a redacted `infrastructure-plan` artifact plus summary. It
+  runs only for eligible registered applications and excludes Family Quest and
+  activation-gated apps; PRs and failed/untrusted CI runs never authenticate.
+- Plan classification distinguishes `verified-no-op`, `changed`, `missing`,
+  `drifted`, `indeterminate`, destructive deletions and incomplete/unsupported
+  analyses. Plans bind the exact trusted commit, app, subscription, canonical
+  Bicep parameters, template digest and workflow-run provenance in a SHA-256
+  fingerprint; summaries include only redacted change types/resource IDs and
+  property paths, never before/after values or diagnostics secrets.
+- To provision, an owner dispatches `provision-infrastructure.yml` from `main`
+  with `app`, `subscription` and `plan_run_id` (the trusted CD what-if run
+  containing the approved artifact). The reusable workflow's credential-bearing
+  provisioning job declares the protected `azure-provisioning` environment, so
+  required reviewers approve before any secret is read or Azure login occurs.
+  It verifies the plan workflow run provenance, validates plan binding against
+  current main/app/subscription/template/fingerprint, skips verified no-op
+  plans without login, and rejects stale, unauthorized, destructive, drifted or
+  incomplete plans. After approval and login it checks the explicit subscription
+  matches the environment secret, runs a fresh `Provider` what-if, compares it
+  to the approved fingerprint, deploys only `--mode Incremental`, and verifies
+  the Free-tier SWA target. No delete, Contributor, RBAC or identity-admin
+  permission is granted to the provisioning identity.
+
+Owner prerequisites remain: configure `azure-what-if` and `azure-provisioning`
+environments and their exact environment-scoped secrets, create the two OIDC
+identities and least-privilege roles (including explicitly authorized
+resource-group provider roles), confirm Azure CLI `>= 2.76.0`, and approve
+provisioning runs in the protected environment. Live provisioning is not run by
+CI; it occurs only after owner approval. Rollback: revert the Bicep/code change
+and dispatch a fresh what-if/provisioning run for the prior commit, or remove
+only the provisioning run's newly created resources after owner review; revoke
+the provider roles/identity credentials if unintended provisioning is
+suspected, then re-verify app-only deployment still works with only
+resource-scoped read/listSecrets permissions.
 
 ## Family Quest authorization gap and staging
 

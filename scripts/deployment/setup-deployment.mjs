@@ -17,6 +17,7 @@ import {
 function redactedPlan(plan) {
   return {
     schemaVersion: plan.schemaVersion,
+    kind: plan.kind ?? 'application',
     mode: plan.mode,
     target: plan.target,
     application: plan.application,
@@ -31,7 +32,16 @@ function redactedPlan(plan) {
       secretNames: identity.secretNames,
       permissions: identity.permissions,
       rbac: identity.rbac,
+      ...(identity.additionalRbac
+        ? { additionalRbac: identity.additionalRbac }
+        : {}),
+      ...(identity.providerPermissions
+        ? { providerPermissions: identity.providerPermissions }
+        : {}),
     })),
+    ...(plan.providerPermissions
+      ? { providerPermissions: plan.providerPermissions }
+      : {}),
     sharedTokenRisk: plan.sharedTokenRisk,
     costGuardrails: plan.costGuardrails,
     activation: plan.activation,
@@ -83,10 +93,17 @@ export async function runOnboarding({
     };
   }
   if (mode === 'what-if') {
-    const whatIf = await adapter.runBicepWhatIf({
-      bicep: plan.bicep,
-      subscriptionId: plan.target.subscriptionId,
-    });
+    const whatIf =
+      plan.kind === 'infrastructure-bootstrap'
+        ? {
+            skipped: true,
+            reason:
+              'Infrastructure bootstrap configures repository environments/identities; use application --what-if or the infrastructure what-if workflow for Bicep analysis.',
+          }
+        : await adapter.runBicepWhatIf({
+            bicep: plan.bicep,
+            subscriptionId: plan.target.subscriptionId,
+          });
     return {
       status: 'ready',
       mode,

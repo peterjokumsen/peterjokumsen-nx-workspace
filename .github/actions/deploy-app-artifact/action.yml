@@ -1,5 +1,5 @@
 name: 'Deploy Application Artifact 🚀'
-description: 'Deploy and verify a packaged application artifact using the registered existing SWA resource'
+description: 'Deploy and verify a packaged application artifact using the registered existing SWA resource (app-only; never provisions infrastructure)'
 inputs:
   app:
     description: 'Registered application name'
@@ -16,18 +16,10 @@ inputs:
   sha:
     description: 'Exact validated commit SHA'
     required: true
-  infrastructure-changed:
-    description: 'Whether infrastructure files changed in the originating CI run'
-    required: false
-    default: 'false'
   pull-request-number:
     description: 'Canonical pull request number for preview deployment targets'
     required: false
     default: ''
-  provisioning-authorized:
-    description: 'Separately owner-authorized infrastructure provisioning (normally false)'
-    required: false
-    default: 'false'
   workspace-root:
     description: 'Workspace root containing trusted deployment scripts'
     required: false
@@ -48,7 +40,7 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - name: 'Resolve SWA target 🧭'
+    - name: 'Resolve existing SWA target 🧭'
       shell: bash
       env:
         APP: ${{ inputs.app }}
@@ -58,7 +50,7 @@ runs:
         WORKSPACE_ROOT: ${{ inputs.workspace-root }}
       run: |
         set -euo pipefail
-        plan="$RUNNER_TEMP/provision-plan.json"
+        plan="$RUNNER_TEMP/app-target.json"
         args=(--app "$APP" --event "$EVENT" --sha "$SHA" --workspace-root "$WORKSPACE_ROOT")
         if [ "$EVENT" = "pull_request" ]; then
           test -n "$PR_NUMBER"
@@ -73,86 +65,34 @@ runs:
         tenant-id: ${{ inputs.azure-tenant-id }}
         subscription-id: ${{ inputs.azure-subscription-id }}
 
-    - name: 'Verify existing SWA and plan provisioning 🔎'
-      id: provision_plan
+    - name: 'Verify existing SWA resource 🔎'
       shell: bash
       env:
         APP: ${{ inputs.app }}
-        EVENT: ${{ inputs.event }}
-        SHA: ${{ inputs.sha }}
-        INFRA_CHANGED: ${{ inputs.infrastructure-changed }}
-        PR_NUMBER: ${{ inputs.pull-request-number }}
-        WORKSPACE_ROOT: ${{ inputs.workspace-root }}
+        PLAN: ${{ runner.temp }}/app-target.json
       run: |
         set -euo pipefail
-        plan="$RUNNER_TEMP/provision-plan.json"
-        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$plan")
-        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$plan")
+        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
+        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$PLAN")
         set +e
         output=$(az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query name --output tsv 2>&1)
         status=$?
         set -e
         if [ "$status" -eq 0 ] && [ -n "$output" ]; then
-          resource_exists=true
-        elif printf '%s' "$output" | grep -Eiq 'ResourceNotFound|ResourceGroupNotFound|StaticWebAppNotFound|NotFound'; then
-          resource_exists=false
+          exit 0
+        fi
+        if printf '%s' "$output" | grep -Eiq 'ResourceNotFound|ResourceGroupNotFound|StaticWebAppNotFound|NotFound'; then
+          echo "::error::${APP} existing SWA resource '${swa_name}' in '${resource_group}' is missing. Normal application deployments are app-only and never provision infrastructure. Run the trusted-main infrastructure what-if plan, dispatch the owner-approved infrastructure provisioning workflow, and redeploy the application."
         else
-          echo "::error::Unable to verify ${APP} SWA resource '${swa_name}' / '${resource_group}': ${output}"
-          exit 1
+          echo "::error::Unable to verify ${APP} SWA resource '${swa_name}' in '${resource_group}': ${output}"
         fi
-        args=(--app "$APP" --event "$EVENT" --sha "$SHA" --infrastructure-changed "$INFRA_CHANGED" --resource-exists "$resource_exists" --workspace-root "$WORKSPACE_ROOT")
-        if [ "$EVENT" = "pull_request" ]; then
-          args+=(--pr "$PR_NUMBER")
-        fi
-        node scripts/deployment/config.mjs provisioning-plan "${args[@]}" > "$plan"
-        run=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).run ? "true" : "false")' "$plan")
-        echo "run=$run" >> "$GITHUB_OUTPUT"
-        echo "resource_exists=$resource_exists" >> "$GITHUB_OUTPUT"
-
-    - name: 'Require separately authorized provisioning 🛡️'
-      if: steps.provision_plan.outputs.run == 'true' && inputs.provisioning-authorized != 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        echo "::error::Infrastructure provisioning is required for '${{ inputs.app }}' but this application deployment is not separately authorized for subscription-scope provisioning. Run the owner-authorized infrastructure provisioning procedure, then redeploy the application."
         exit 1
-
-    - name: 'Deploy Bicep with separate authorization 🚀'
-      if: steps.provision_plan.outputs.run == 'true' && inputs.provisioning-authorized == 'true'
-      shell: bash
-      env:
-        PLAN: ${{ runner.temp }}/provision-plan.json
-      run: |
-        set -euo pipefail
-        template=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).template)' "$PLAN")
-        name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).deploymentName)' "$PLAN")
-        location=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).parameters.location)' "$PLAN")
-        mapfile -t params < <(node -e 'const p = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).parameters; for (const [key, value] of Object.entries(p)) console.log(`${key}=${value}`)' "$PLAN")
-        az deployment sub create \
-          --name "$name" \
-          --location "$location" \
-          --template-file "$template" \
-          --parameters "${params[@]}"
-
-    - name: 'Verify SWA resource 🔎'
-      shell: bash
-      env:
-        PLAN: ${{ runner.temp }}/provision-plan.json
-        APP: ${{ inputs.app }}
-      run: |
-        set -euo pipefail
-        swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
-        resource_group=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).resourceGroup)' "$PLAN")
-        if ! az staticwebapp show --name "$swa_name" --resource-group "$resource_group" --query name --output tsv >/dev/null 2>&1; then
-          echo "::error::${APP} existing SWA resource '${swa_name}' is missing; previews and normal deployments do not provision infrastructure."
-          exit 1
-        fi
 
     - name: 'Get SWA deployment token 🔑'
       id: swa_token
       shell: bash
       env:
-        PLAN: ${{ runner.temp }}/provision-plan.json
+        PLAN: ${{ runner.temp }}/app-target.json
       run: |
         set -euo pipefail
         swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")
@@ -184,7 +124,7 @@ runs:
         APP: ${{ inputs.app }}
         EVENT: ${{ inputs.event }}
         DEPLOY_ENV: ${{ inputs.deploy-environment }}
-        PLAN: ${{ runner.temp }}/provision-plan.json
+        PLAN: ${{ runner.temp }}/app-target.json
       run: |
         set -euo pipefail
         swa_name=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).swaName)' "$PLAN")

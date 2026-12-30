@@ -45,6 +45,7 @@ jobs:
       run_id: ${{ steps.route.outputs.run_id }}
       run_attempt: ${{ steps.route.outputs.run_attempt }}
       pr_number: ${{ steps.route.outputs.pr_number }}
+      infrastructure_changed: ${{ steps.route.outputs.infrastructure_changed }}
       authorized_routes: ${{ steps.route.outputs.authorized_routes }}
       project_blog: ${{ steps.route.outputs.project_blog }}
       project_bb_score: ${{ steps.route.outputs.project_bb_score }}
@@ -135,6 +136,44 @@ jobs:
               console.log("| " + r.label + " · " + r.operation + " | " + decision + " | " + r.reason + " | " + env + " |");
             }
           ' "$ROUTES" >> "$GITHUB_STEP_SUMMARY"
+
+  # Trusted-main infrastructure what-if only for affected infrastructure
+  # changes. PR validation remains credential-free and no PR content executes
+  # with subscription credentials.
+  infrastructure_what_if:
+    needs: prepare_deployment
+    if: |
+      needs.prepare_deployment.result == 'success' &&
+      needs.prepare_deployment.outputs.validated == 'true' &&
+      needs.prepare_deployment.outputs.event == 'push' &&
+      needs.prepare_deployment.outputs.infrastructure_changed == 'true' &&
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/deploy.yml@refs/heads/main', github.repository) &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    name: 'Infrastructure what-if'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_infrastructure.yml
+    with:
+      operation: what-if
+      commit_sha: ${{ needs.prepare_deployment.outputs.sha }}
+      ci_run_id: ${{ needs.prepare_deployment.outputs.run_id }}
+      plan_run_id: ''
+      app: ''
+      subscription: ''
+      what_if_azure_client_id_secret: AZURE_WHAT_IF_AZURE_CLIENT_ID
+      what_if_azure_tenant_id_secret: AZURE_WHAT_IF_AZURE_TENANT_ID
+      what_if_azure_subscription_id_secret: AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID
+      provisioning_azure_client_id_secret: ''
+      provisioning_azure_tenant_id_secret: ''
+      provisioning_azure_subscription_id_secret: ''
 
   # Project group: Blog. Static project calls avoid operation matrices and
   # unresolved display expressions; child jobs skip before runners/credentials.

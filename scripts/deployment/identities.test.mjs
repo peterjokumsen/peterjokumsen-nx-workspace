@@ -12,9 +12,9 @@ import {
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const config = loadDeploymentConfig(workspaceRoot);
 
-test('identity matrix provides unique environment secrets for existing app SWA resources', () => {
+test('identity matrix provides unique environment secrets for app SWA and infrastructure identities', () => {
   const matrix = validateIdentityMatrix(config);
-  assert.equal(matrix.length, 10);
+  assert.equal(matrix.length, 12);
   const names = matrix.flatMap((entry) => Object.values(entry.secretNames));
   assert.equal(new Set(names).size, names.length);
   const identityNames = matrix.map((entry) => entry.identityName);
@@ -30,10 +30,67 @@ test('identity matrix provides unique environment secrets for existing app SWA r
       entry.secretNames.clientId,
       `${entry.environment.toUpperCase().replaceAll('-', '_')}_AZURE_CLIENT_ID`,
     );
-    assert.equal(entry.permissions.provisionInfrastructure, false);
+    if (entry.app !== 'infrastructure') {
+      assert.equal(entry.permissions.provisionInfrastructure, false);
+    }
     assert.ok(entry.permissions.rbacActions.length > 0);
     assert.ok(
       entry.permissions.rbacActions.every((action) => !action.includes('*')),
+    );
+  }
+  const whatIf = matrix.find((entry) => entry.environment === 'azure-what-if');
+  const provisioning = matrix.find(
+    (entry) => entry.environment === 'azure-provisioning',
+  );
+  assert.equal(whatIf.identityName, 'azure-what-if-deployer');
+  assert.equal(provisioning.identityName, 'azure-provisioning-deployer');
+  assert.deepEqual(whatIf.secretNames, {
+    clientId: 'AZURE_WHAT_IF_AZURE_CLIENT_ID',
+    tenantId: 'AZURE_WHAT_IF_AZURE_TENANT_ID',
+    subscriptionId: 'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID',
+  });
+  assert.deepEqual(provisioning.secretNames, {
+    clientId: 'AZURE_PROVISIONING_AZURE_CLIENT_ID',
+    tenantId: 'AZURE_PROVISIONING_AZURE_TENANT_ID',
+    subscriptionId: 'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID',
+  });
+  assert.equal(whatIf.permissions.validationLevel, 'ProviderNoRbac');
+  assert.equal(whatIf.permissions.minimumAzureCliVersion, '2.76.0');
+  assert.equal(whatIf.permissions.provisionInfrastructure, false);
+  assert.equal(provisioning.permissions.provisionInfrastructure, true);
+  assert.ok(
+    whatIf.permissions.rbacActions.includes(
+      'Microsoft.Resources/deployments/whatIf/action',
+    ),
+  );
+  assert.ok(
+    whatIf.permissions.rbacActions.every(
+      (action) =>
+        action.endsWith('/read') ||
+        action.endsWith('/whatIf/action') ||
+        action.endsWith('/validate/action'),
+    ),
+  );
+  assert.ok(
+    provisioning.permissions.rbacActions.includes(
+      'Microsoft.Resources/subscriptions/resourceGroups/write',
+    ),
+  );
+  for (const entry of [whatIf, provisioning]) {
+    assert.equal(entry.permissions.readDeploymentToken, false);
+    assert.equal(entry.permissions.deletePreviewEnvironment, false);
+    assert.ok(
+      !entry.permissions.rbacActions.some((action) =>
+        /\/(?:delete|listSecrets|roleAssignments)\//.test(action),
+      ),
+    );
+  }
+  assert.equal(provisioning.permissions.providerPermissionSets.length, 2);
+  for (const set of provisioning.permissions.providerPermissionSets) {
+    assert.ok(
+      set.actions.every(
+        (action) => !/\/(?:delete|listSecrets|roleAssignments)\//.test(action),
+      ),
     );
   }
   for (const appName of ['blog', 'bb-score', 'bullet-journal']) {

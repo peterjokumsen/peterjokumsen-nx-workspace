@@ -21,7 +21,6 @@ import {
   createDeploymentIntents,
   getApplication,
   getBuildConfiguration,
-  getProvisioningPlan,
   getSwaResource,
   loadDeploymentConfig,
 } from './config.mjs';
@@ -86,39 +85,7 @@ test('deployment registry validates all registered applications and build config
   assert.throws(() => getApplication(config, 'unknown-app'));
 });
 
-test('provisioning plan never treats cache presence as proof of Azure resources', () => {
-  const app = getApplication(config, 'blog');
-  assert.equal(
-    getProvisioningPlan(config, app, 'pull_request', { resourceExists: false })
-      .run,
-    false,
-  );
-  const unverified = getProvisioningPlan(config, app, 'push', {
-    resourceExists: undefined,
-  });
-  assert.equal(unverified.run, true);
-  assert.equal(unverified.requiresSeparateAuthorization, true);
-  assert.match(unverified.reason, /not verified/i);
-  const appOnly = getProvisioningPlan(config, app, 'push', {
-    infrastructureChanged: false,
-    resourceExists: true,
-  });
-  assert.equal(appOnly.run, false);
-  assert.equal(appOnly.requiresSeparateAuthorization, false);
-  assert.match(appOnly.reason, /requires no subscription provisioning/);
-  const infraChanged = getProvisioningPlan(config, app, 'push', {
-    infrastructureChanged: true,
-    resourceExists: true,
-  });
-  assert.equal(infraChanged.run, true);
-  assert.equal(infraChanged.requiresSeparateAuthorization, true);
-  assert.equal(
-    getProvisioningPlan(config, app, 'push', {
-      infrastructureChanged: false,
-      resourceExists: false,
-    }).run,
-    true,
-  );
+test('app-only deployment intents carry no provisioning or Bicep data while infrastructure parameters retain guardrails', () => {
   const bicep = buildBicepParameters(
     config,
     getApplication(config, 'family-quest'),
@@ -130,6 +97,16 @@ test('provisioning plan never treats cache presence as proof of Azure resources'
   );
   assert.equal(bicep.parameters.dailyQuotaGb, '0.05');
   assert.equal(bicep.parameters.appInsightsSamplingPercentage, '50');
+
+  const intents = createDeploymentIntents({
+    config,
+    manifest: pushManifest(),
+  });
+  for (const intent of intents) {
+    assert.equal(Object.hasOwn(intent, 'provision'), false);
+    assert.equal(Object.hasOwn(intent, 'bicep'), false);
+    assert.equal(intent.infraChanged, false);
+  }
 });
 
 test('deployment intents derive only manifest deployable and eligible applications', () => {
@@ -170,12 +147,9 @@ test('deployment intents derive only manifest deployable and eligible applicatio
   assert.equal(authorizedFq.environmentName, 'family-quest-production');
   assert.equal(authorizedFq.requiresResourceReadiness, true);
   assert.equal(authorizedFq.cleanupEnabled, false);
-  assert.equal(authorizedFq.provision.run, true);
-  assert.equal(authorizedFq.provision.requiresSeparateAuthorization, true);
-  assert.equal(
-    authorizedFq.provision.reason,
-    'Infrastructure files changed; separately authorized provisioning required before app-only deployment.',
-  );
+  assert.equal(authorizedFq.infraChanged, true);
+  assert.equal(Object.hasOwn(authorizedFq, 'provision'), false);
+  assert.equal(Object.hasOwn(authorizedFq, 'bicep'), false);
 
   const prIntents = createDeploymentIntents({
     config,
@@ -451,11 +425,12 @@ test('CLI modes emit plans and the shared actions wire the tested scripts', () =
   assert.match(deployAction, /scripts\/deployment\/retry\.mjs/);
   assert.match(deployAction, /scripts\/deployment\/readiness\.mjs/);
   assert.match(deployAction, /::add-mask::/);
-  assert.match(deployAction, /Require separately authorized provisioning/);
-  assert.match(deployAction, /provisioning-authorized != 'true'/);
+  assert.match(deployAction, /Normal application deployments are app-only/);
+  assert.doesNotMatch(deployAction, /az deployment sub create/);
+  assert.doesNotMatch(deployAction, /provisioning-authorized/);
 });
 
-test('provisioning plan CLI targets the same existing SWA for native preview and production', () => {
+test('app-only target CLI resolves the existing SWA for native preview and production without provisioning', () => {
   const script = fileURLToPath(new URL('./config.mjs', import.meta.url));
   const preview = spawnSync(
     process.execPath,
@@ -470,8 +445,6 @@ test('provisioning plan CLI targets the same existing SWA for native preview and
       '42',
       '--sha',
       headSha,
-      '--resource-exists',
-      'true',
       '--workspace-root',
       workspaceRoot,
     ],
@@ -479,10 +452,12 @@ test('provisioning plan CLI targets the same existing SWA for native preview and
   );
   assert.equal(preview.status, 0, preview.stderr);
   const previewPlan = JSON.parse(preview.stdout);
-  assert.equal(previewPlan.run, false);
+  assert.equal(previewPlan.appOnly, true);
+  assert.equal(previewPlan.infrastructureProvisioning, false);
   assert.equal(previewPlan.deployEnvironment, '42');
   assert.equal(previewPlan.swaName, 'blog-static-web-app');
   assert.equal(previewPlan.resourceGroup, 'blog-swa-rg');
+  assert.equal(Object.hasOwn(previewPlan, 'template'), false);
 
   const production = spawnSync(
     process.execPath,
@@ -495,8 +470,6 @@ test('provisioning plan CLI targets the same existing SWA for native preview and
       'push',
       '--sha',
       headSha,
-      '--resource-exists',
-      'true',
       '--workspace-root',
       workspaceRoot,
     ],
@@ -504,34 +477,9 @@ test('provisioning plan CLI targets the same existing SWA for native preview and
   );
   assert.equal(production.status, 0, production.stderr);
   const productionPlan = JSON.parse(production.stdout);
-  assert.equal(productionPlan.run, false);
-  assert.equal(productionPlan.requiresSeparateAuthorization, false);
+  assert.equal(productionPlan.appOnly, true);
+  assert.equal(productionPlan.infrastructureProvisioning, false);
   assert.equal(productionPlan.deployEnvironment, 'production');
   assert.equal(productionPlan.swaName, previewPlan.swaName);
   assert.equal(productionPlan.resourceGroup, previewPlan.resourceGroup);
-
-  const changed = spawnSync(
-    process.execPath,
-    [
-      script,
-      'provisioning-plan',
-      '--app',
-      'blog',
-      '--event',
-      'push',
-      '--sha',
-      headSha,
-      '--infrastructure-changed',
-      'true',
-      '--resource-exists',
-      'true',
-      '--workspace-root',
-      workspaceRoot,
-    ],
-    { cwd: workspaceRoot, encoding: 'utf8' },
-  );
-  assert.equal(changed.status, 0, changed.stderr);
-  const changedPlan = JSON.parse(changed.stdout);
-  assert.equal(changedPlan.run, true);
-  assert.equal(changedPlan.requiresSeparateAuthorization, true);
 });

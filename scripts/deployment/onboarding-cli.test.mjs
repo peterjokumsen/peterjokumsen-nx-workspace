@@ -153,11 +153,14 @@ if (tool === 'az') {
   } else if (args[0] === 'api') {
     const methodIndex = args.indexOf('--method');
     const method = methodIndex === -1 ? 'GET' : args[methodIndex + 1];
-    const path = args.find((arg) => arg.startsWith('repos/'));
-    if (method === 'PUT' && path.includes('/environments/')) {
+    const path = args.find((arg) => arg.startsWith('repos/') || arg.startsWith('users/'));
+    if (path.startsWith('users/')) {
+      out({ id: 4321, login: path.slice('users/'.length) });
+    } else if (method === 'PUT' && path.includes('/environments/')) {
       const environment = decodeURIComponent(path.match(/\\/environments\\/([^/?]+)/)[1]);
       const body = JSON.parse(readStdin());
-      state.environments.push({ name: environment, protection_rules: [], deployment_branch_policy: body.deployment_branch_policy || null });
+      const reviewers = Array.isArray(body.reviewers) ? body.reviewers : [];
+      state.environments.push({ name: environment, protection_rules: reviewers.length ? [{ type: 'required_reviewers', reviewers }] : [], deployment_branch_policy: body.deployment_branch_policy || null });
       save();
       out({ name: environment });
     } else if (method === 'POST' && path.includes('/deployment-branch-policies')) {
@@ -239,15 +242,14 @@ function createFakeCli(initialState) {
   };
 }
 
-function runSetup(workspaceDir, args, fake) {
+function runSetup(workspaceDir, args, fake, targetArgs = ['--app', 'my-app']) {
   const result = spawnSync(
     'pnpm',
     [
       'run',
       'deployment:setup',
       '--',
-      '--app',
-      'my-app',
+      ...targetArgs,
       '--workspace-root',
       workspaceDir,
       ...args,
@@ -414,4 +416,61 @@ test('actual deployment:setup CLI resumes after partial secret failure without d
   assert.equal(conflictState.resourceGroup, null);
   assert.equal(conflictState.environments.length, 0);
   assert.equal(conflictState.appRegistrations.length, 0);
+});
+
+test('actual deployment:setup CLI infrastructure bootstrap plans and applies environment preparation', (t) => {
+  const workspace = writeSyntheticWorkspace((config) => {
+    config.applications.pop();
+  });
+  const fake = createFakeCli();
+  t.after(() => {
+    fake.cleanup();
+    rmSync(workspace, { recursive: true, force: true });
+  });
+  const infrastructure = ['--infrastructure'];
+  const dryRun = runSetup(workspace, [], fake, infrastructure);
+  assert.equal(dryRun.result.status, 0, dryRun.result.stderr);
+  assert.equal(dryRun.body.status, 'planned');
+  assert.equal(dryRun.body.plan.kind, 'infrastructure-bootstrap');
+  assert.equal(existsSync(fake.callsPath), false);
+
+  const applyArgs = [
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--repository',
+    TEST_REPOSITORY,
+    '--provisioning-reviewer',
+    'owner-login',
+    '--authorize-provider-permissions',
+    '--apply',
+  ];
+  const apply = runSetup(workspace, applyArgs, fake, infrastructure);
+  assert.equal(apply.result.status, 0, apply.result.stderr);
+  assert.equal(apply.body.status, 'completed');
+  assert.equal(apply.body.verification.valid, true);
+  const state = fake.readState();
+  assert.equal(state.resourceGroup, null);
+  assert.equal(state.staticWebApp, null);
+  assert.deepEqual(state.environments.map((env) => env.name).sort(), [
+    'azure-provisioning',
+    'azure-what-if',
+  ]);
+  const provisioningEnv = state.environments.find(
+    (env) => env.name === 'azure-provisioning',
+  );
+  assert.deepEqual(provisioningEnv.protection_rules[0].reviewers, [
+    { type: 'User', id: 4321 },
+  ]);
+  assert.equal(state.appRegistrations.length, 2);
+  assert.equal(state.servicePrincipals.length, 2);
+  assert.equal(Object.values(state.federatedCredentials).flat().length, 2);
+  assert.equal(Object.keys(state.roleDefinitions).length, 6);
+  assert.equal(Object.values(state.roleAssignments).flat().length, 6);
+  assert.equal(Object.values(state.environmentSecrets).flat().length, 6);
+
+  const rerun = runSetup(workspace, applyArgs, fake, infrastructure);
+  assert.equal(rerun.result.status, 0, rerun.result.stderr);
+  assert.equal(rerun.body.status, 'completed');
+  assert.equal(rerun.body.completed.length, 0);
+  assert.equal(Object.keys(fake.readState().roleDefinitions).length, 6);
 });

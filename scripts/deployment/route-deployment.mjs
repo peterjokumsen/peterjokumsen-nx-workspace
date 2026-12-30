@@ -61,6 +61,7 @@ function fail(reason) {
     authorizedRoutes: [],
     bindingsByOperation: emptyBindings(),
     projectBindings: {},
+    infrastructureChanged: false,
     summary: { registered: 0, authorized: 0, skipped: 0 },
   };
 }
@@ -432,6 +433,7 @@ function successResult({ result, manifest, routes, config, intents }) {
     authorizedRoutes,
     bindingsByOperation,
     projectBindings,
+    infrastructureChanged: manifest.infrastructureChanged === true,
     summary: {
       registered: routes.length,
       authorized: authorizedRoutes.length,
@@ -714,6 +716,7 @@ function githubOutputValues(result) {
     bindings_cleanup: JSON.stringify(bindings.cleanup ?? {}),
     bindings_production: JSON.stringify(bindings.production ?? {}),
     ...projectOutputs,
+    infrastructure_changed: result.infrastructureChanged ? 'true' : 'false',
     summary: JSON.stringify(result.summary ?? {}),
   };
 }

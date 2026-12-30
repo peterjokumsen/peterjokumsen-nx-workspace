@@ -153,7 +153,6 @@ jobs:
           artifact-dir: ${{ runner.temp }}/${{ inputs.app }}
           deploy-environment: ${{ fromJSON(inputs.binding).preview.deployEnvironment }}
           sha: ${{ fromJSON(inputs.binding).preview.artifactSha }}
-          infrastructure-changed: ${{ fromJSON(inputs.binding).preview.infrastructureChanged }}
           pull-request-number: ${{ fromJSON(inputs.binding).preview.prNumber }}
           workspace-root: .
           azure-client-id: ${{ secrets[inputs.preview_azure_client_id_secret] }}
@@ -327,7 +326,6 @@ jobs:
           artifact-dir: ${{ runner.temp }}/${{ inputs.app }}
           deploy-environment: ${{ fromJSON(inputs.binding).production.deployEnvironment }}
           sha: ${{ fromJSON(inputs.binding).production.artifactSha }}
-          infrastructure-changed: ${{ fromJSON(inputs.binding).production.infrastructureChanged }}
           workspace-root: .
           azure-client-id: ${{ secrets[inputs.production_azure_client_id_secret] }}
           azure-tenant-id: ${{ secrets[inputs.production_azure_tenant_id_secret] }}

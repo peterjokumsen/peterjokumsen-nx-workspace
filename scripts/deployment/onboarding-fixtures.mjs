@@ -114,6 +114,7 @@ export function createFakeOnboardingAdapter({
   federatedCredentials = {},
   roleDefinitions = {},
   roleAssignments = {},
+  users = {},
 } = {}) {
   const state = {
     account: { ...account },
@@ -133,6 +134,7 @@ export function createFakeOnboardingAdapter({
     federatedCredentials: structuredClone(federatedCredentials),
     roleDefinitions: structuredClone(roleDefinitions),
     roleAssignments: structuredClone(roleAssignments),
+    users: structuredClone(users),
     secretValues: {},
   };
   const calls = [];
@@ -291,13 +293,24 @@ export function createFakeOnboardingAdapter({
       record('listBranchPolicies', { environment });
       return structuredClone(state.branchPolicies[environment] ?? []);
     },
+    async resolveUserId({ login }) {
+      record('resolveUserId', { login });
+      const id = state.users[login];
+      return id === undefined ? null : id;
+    },
     async createEnvironment({ environment, configuration }) {
       record('createEnvironment', { environment });
       maybeFail('createEnvironment');
       if (!state.environments.some((entry) => entry.name === environment)) {
+        const reviewers = Array.isArray(configuration?.reviewers)
+          ? configuration.reviewers
+          : [];
         state.environments.push({
           name: environment,
-          protection_rules: [],
+          protection_rules:
+            reviewers.length > 0
+              ? [{ type: 'required_reviewers', reviewers }]
+              : [],
           deployment_branch_policy:
             configuration?.deployment_branch_policy ?? null,
         });

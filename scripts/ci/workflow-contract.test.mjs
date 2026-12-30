@@ -20,6 +20,14 @@ const deployProject = readFileSync(
   join(workspaceRoot, '.github/workflows/_deploy-project.yml'),
   'utf8',
 );
+const infrastructureWorkflow = readFileSync(
+  join(workspaceRoot, '.github/workflows/_infrastructure.yml'),
+  'utf8',
+);
+const provisionWorkflow = readFileSync(
+  join(workspaceRoot, '.github/workflows/provision-infrastructure.yml'),
+  'utf8',
+);
 const cleanup = readFileSync(
   join(workspaceRoot, '.github/workflows/cleanup-previews.yml'),
   'utf8',
@@ -461,31 +469,232 @@ test('reusable project workflow exposes three conditional stage jobs with truste
   );
 });
 
-test('deployment action uses existing SWA resources and requires separate provisioning authorization', () => {
+test('deployment action is app-only, verifies the existing SWA and never runs Bicep', () => {
   const action = readFileSync(
     join(workspaceRoot, '.github/actions/deploy-app-artifact/action.yml'),
     'utf8',
   );
   assert.match(action, /pull-request-number:/);
-  assert.match(action, /provisioning-authorized:/);
-  assert.match(
-    action,
-    /provisioning-authorized:\n\s+description:[^\n]*\n\s+required: false\n\s+default: 'false'/,
-  );
-  assert.match(action, /Require separately authorized provisioning/);
-  assert.match(
-    action,
-    /if: steps\.provision_plan\.outputs\.run == 'true' && inputs\.provisioning-authorized != 'true'/,
-  );
-  assert.match(
-    action,
-    /if: steps\.provision_plan\.outputs\.run == 'true' && inputs\.provisioning-authorized == 'true'/,
-  );
-  assert.match(action, /Verify existing SWA and plan provisioning/);
+  assert.doesNotMatch(action, /provisioning-authorized:/);
+  assert.doesNotMatch(action, /infrastructure-changed:/);
+  assert.match(action, /Verify existing SWA resource/);
+  assert.match(action, /Normal application deployments are app-only/);
+  assert.match(action, /Run the trusted-main infrastructure what-if plan/);
   assert.match(action, /az staticwebapp show --name "\$swa_name"/);
   assert.match(action, /az staticwebapp environment show/);
+  assert.doesNotMatch(
+    action,
+    /az deployment sub create|az deployment sub what-if/,
+  );
   assert.doesNotMatch(action, /preview-static-web-app|preview-swa-rg/);
   assert.match(action, /refusing to report a production link/);
+});
+
+test('CD wires trusted-main infrastructure what-if only for changed infrastructure with what-if secret names', () => {
+  const prepare = jobBlock(deploy, 'prepare_deployment');
+  assert.match(
+    prepare,
+    /infrastructure_changed: \$\{\{ steps\.route\.outputs\.infrastructure_changed \}\}/,
+  );
+  const caller = jobBlock(deploy, 'infrastructure_what_if');
+  assert.match(
+    caller,
+    /needs\.prepare_deployment\.outputs\.infrastructure_changed == 'true'/,
+  );
+  assert.match(caller, /needs\.prepare_deployment\.outputs\.event == 'push'/);
+  assert.match(
+    caller,
+    /needs\.prepare_deployment\.outputs\.validated == 'true'/,
+  );
+  assert.match(caller, /uses: \.\/\.github\/workflows\/_infrastructure\.yml/);
+  assert.match(caller, /operation: what-if/);
+  assert.match(
+    caller,
+    /commit_sha: \$\{\{ needs\.prepare_deployment\.outputs\.sha \}\}/,
+  );
+  assert.match(
+    caller,
+    /ci_run_id: \$\{\{ needs\.prepare_deployment\.outputs\.run_id \}\}/,
+  );
+  assert.match(
+    caller,
+    /what_if_azure_client_id_secret: AZURE_WHAT_IF_AZURE_CLIENT_ID/,
+  );
+  assert.match(
+    caller,
+    /what_if_azure_tenant_id_secret: AZURE_WHAT_IF_AZURE_TENANT_ID/,
+  );
+  assert.match(
+    caller,
+    /what_if_azure_subscription_id_secret: AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID/,
+  );
+  assert.doesNotMatch(caller, /AZURE_PROVISIONING_/);
+  assert.doesNotMatch(caller, /secrets:/);
+});
+
+test('reusable infrastructure workflow isolates read-only what-if and approved provisioning identities', () => {
+  assert.match(infrastructureWorkflow, /on:\n  workflow_call:/);
+  assert.doesNotMatch(infrastructureWorkflow, /^\s+secrets: inherit$/m);
+  assert.doesNotMatch(infrastructureWorkflow, /^    secrets:/m);
+  const whatIf = jobBlock(infrastructureWorkflow, 'what_if');
+  assert.match(whatIf, /environment: azure-what-if/);
+  assert.doesNotMatch(whatIf, /environment: azure-provisioning/);
+  assert.match(
+    whatIf,
+    /inputs\.what_if_azure_client_id_secret == 'AZURE_WHAT_IF_AZURE_CLIENT_ID'/,
+  );
+  assert.match(
+    whatIf,
+    /inputs\.what_if_azure_tenant_id_secret == 'AZURE_WHAT_IF_AZURE_TENANT_ID'/,
+  );
+  assert.match(
+    whatIf,
+    /inputs\.what_if_azure_subscription_id_secret == 'AZURE_WHAT_IF_AZURE_SUBSCRIPTION_ID'/,
+  );
+  assert.match(whatIf, /github\.event_name == 'workflow_run'/);
+  assert.match(whatIf, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(whatIf, /github\.event\.workflow_run\.head_branch == 'main'/);
+  assert.match(
+    whatIf,
+    /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/,
+  );
+  assert.match(
+    whatIf,
+    /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
+  );
+  assert.match(whatIf, /scripts\/deployment\/infrastructure\.mjs check-cli/);
+  assert.match(whatIf, /scripts\/deployment\/infrastructure\.mjs plan/);
+  assert.match(whatIf, /--commit-sha "\$COMMIT_SHA"/);
+  assert.match(whatIf, /secrets\[inputs\.what_if_azure_client_id_secret\]/);
+  assert.match(whatIf, /secrets\[inputs\.what_if_azure_tenant_id_secret\]/);
+  assert.match(
+    whatIf,
+    /secrets\[inputs\.what_if_azure_subscription_id_secret\]/,
+  );
+  assert.doesNotMatch(whatIf, /secrets\[inputs\.provisioning_/);
+  assert.doesNotMatch(
+    whatIf,
+    /az deployment sub create|infrastructure\.mjs provision/,
+  );
+  assert.match(whatIf, /name: infrastructure-plan/);
+  assert.match(whatIf, /if: always\(\) && \(steps\.plan\.outcome != 'success'/);
+
+  const provision = jobBlock(infrastructureWorkflow, 'provision');
+  assert.match(provision, /environment: azure-provisioning/);
+  assert.doesNotMatch(provision, /environment: azure-what-if/);
+  assert.match(provision, /github\.event_name == 'workflow_dispatch'/);
+  assert.match(provision, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    provision,
+    /github\.workflow_ref == format\('\{0\}\/\.github\/workflows\/provision-infrastructure\.yml@refs\/heads\/main', github\.repository\)/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_azure_client_id_secret == 'AZURE_PROVISIONING_AZURE_CLIENT_ID'/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_azure_tenant_id_secret == 'AZURE_PROVISIONING_AZURE_TENANT_ID'/,
+  );
+  assert.match(
+    provision,
+    /inputs\.provisioning_azure_subscription_id_secret == 'AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID'/,
+  );
+  assert.match(
+    provision,
+    /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
+  );
+  assert.match(
+    provision,
+    /repository: peterjokumsen\/peterjokumsen-nx-workspace\n          ref: main/,
+  );
+  assert.match(
+    provision,
+    /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8/,
+  );
+  assert.match(provision, /run-id: \$\{\{ inputs\.plan_run_id \}\}/);
+  assert.match(provision, /name: infrastructure-plan/);
+  assert.match(provision, /actions\/runs\/\$\{PLAN_RUN_ID\}/);
+  assert.match(provision, /run\.path === "\.github\/workflows\/deploy\.yml"/);
+  assert.match(provision, /run\.head_sha === process\.argv\[2\]/);
+  assert.match(provision, /scripts\/deployment\/infrastructure\.mjs validate/);
+  assert.match(provision, /scripts\/deployment\/infrastructure\.mjs provision/);
+  assert.match(
+    provision,
+    /if: steps\.validate\.outputs\.action == 'provision'/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_azure_client_id_secret\]/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_azure_tenant_id_secret\]/,
+  );
+  assert.match(
+    provision,
+    /secrets\[inputs\.provisioning_azure_subscription_id_secret\]/,
+  );
+  assert.doesNotMatch(provision, /secrets\[inputs\.what_if_/);
+  const validateIndex = provision.indexOf(
+    'scripts/deployment/infrastructure.mjs validate',
+  );
+  const loginIndex = provision.indexOf("name: 'AZ CLI login 🔑'");
+  assert.ok(validateIndex !== -1 && validateIndex < loginIndex);
+  assert.match(
+    provision,
+    /EXPLICIT_SUBSCRIPTION: \$\{\{ inputs\.subscription \}\}/,
+  );
+  assert.match(
+    provision,
+    /if \[ "\$AZURE_SUBSCRIPTION_ID" != "\$EXPLICIT_SUBSCRIPTION" \]/,
+  );
+  assert.match(
+    provision,
+    /--plan-file "\$RUNNER_TEMP\/approved-plan\/\$APP\.json"/,
+  );
+  assert.match(provision, /--app "\$APP"/);
+  assert.match(provision, /--plan-run-id "\$PLAN_RUN_ID"/);
+});
+
+test('manual provisioning workflow is trusted-main dispatch only and never exposes what-if credentials', () => {
+  assert.match(provisionWorkflow, /^name: Provision infrastructure$/m);
+  assert.match(provisionWorkflow, /on:\n  workflow_dispatch:\n/);
+  assert.doesNotMatch(provisionWorkflow, /pull_request:|workflow_run:/);
+  for (const input of ['app', 'subscription', 'plan_run_id']) {
+    assert.match(
+      provisionWorkflow,
+      new RegExp(
+        `      ${input}:\\n        description:[^\\n]*\\n        required: true`,
+      ),
+    );
+  }
+  const caller = jobBlock(provisionWorkflow, 'provision');
+  assert.match(
+    caller,
+    /github\.repository == 'peterjokumsen\/peterjokumsen-nx-workspace'/,
+  );
+  assert.match(caller, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(
+    caller,
+    /permissions:\n      contents: read\n      actions: read\n      id-token: write/,
+  );
+  assert.match(caller, /uses: \.\/\.github\/workflows\/_infrastructure\.yml/);
+  assert.match(caller, /operation: provisioning/);
+  assert.match(
+    caller,
+    /provisioning_azure_client_id_secret: AZURE_PROVISIONING_AZURE_CLIENT_ID/,
+  );
+  assert.match(
+    caller,
+    /provisioning_azure_tenant_id_secret: AZURE_PROVISIONING_AZURE_TENANT_ID/,
+  );
+  assert.match(
+    caller,
+    /provisioning_azure_subscription_id_secret: AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID/,
+  );
+  assert.doesNotMatch(caller, /AZURE_WHAT_IF_/);
+  assert.doesNotMatch(provisionWorkflow, /secrets:/);
 });
 
 test('prepare job validates actual environments and exposes per-project bindings', () => {

@@ -1,0 +1,50 @@
+name: Provision infrastructure
+# Manual trusted-main provisioning entry point. The reusable workflow's
+# credential-bearing provisioning job is bound to the protected
+# azure-provisioning environment and revalidates the approved plan before any
+# subscription credential is used.
+run-name: >-
+  Provision infrastructure: ${{ inputs.app }}
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'Registered eligible application to provision'
+        required: true
+        type: string
+      subscription:
+        description: 'Explicit subscription id matching the provisioning identity'
+        required: true
+        type: string
+      plan_run_id:
+        description: 'Trusted main CD what-if workflow run id containing the approved plan'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  provision:
+    name: 'Infrastructure provisioning'
+    if: |
+      github.repository == 'peterjokumsen/peterjokumsen-nx-workspace' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/provision-infrastructure.yml@refs/heads/main', github.repository)
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_infrastructure.yml
+    with:
+      operation: provisioning
+      commit_sha: ''
+      ci_run_id: ''
+      plan_run_id: ${{ inputs.plan_run_id }}
+      app: ${{ inputs.app }}
+      subscription: ${{ inputs.subscription }}
+      what_if_azure_client_id_secret: ''
+      what_if_azure_tenant_id_secret: ''
+      what_if_azure_subscription_id_secret: ''
+      provisioning_azure_client_id_secret: AZURE_PROVISIONING_AZURE_CLIENT_ID
+      provisioning_azure_tenant_id_secret: AZURE_PROVISIONING_AZURE_TENANT_ID
+      provisioning_azure_subscription_id_secret: AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID

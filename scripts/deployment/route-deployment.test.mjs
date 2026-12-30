@@ -77,6 +77,8 @@ test('registry preflight declares explicit allowlisted and required environments
   const preflight = preflightEnvironmentRegistry(config);
   assert.equal(preflight.validated, true);
   assert.deepEqual(preflight.requiredEnvironments, [
+    'azure-provisioning',
+    'azure-what-if',
     'bb-score-cleanup',
     'bb-score-preview',
     'bb-score-production',
@@ -107,7 +109,7 @@ test('registry preflight declares explicit allowlisted and required environments
   const environments = [...preflight.requiredEnvironments].map((name) => ({
     name,
     protection_rules:
-      name === 'family-quest-production'
+      name === 'family-quest-production' || name === 'azure-provisioning'
         ? [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }]
         : [],
     deployment_branch_policy: null,
@@ -146,7 +148,7 @@ test('registry preflight declares explicit allowlisted and required environments
       assert.equal(output.validated, 'true');
       assert.deepEqual(JSON.parse(output.authorized_routes), []);
       const body = JSON.parse(parsed.stdout);
-      assert.equal(body.environments.length, 10);
+      assert.equal(body.environments.length, 12);
     } finally {
       cleanupTempDir(dir);
     }

@@ -7,12 +7,15 @@ function assert(condition, message) {
 }
 
 export function onboardingResumeCommand(plan) {
+  const target =
+    plan.kind === 'infrastructure-bootstrap'
+      ? ['--infrastructure']
+      : [`--app ${plan.target.app}`, '--acknowledge-shared-token-risk'];
   return [
     'pnpm run deployment:setup --',
-    `--app ${plan.target.app}`,
+    ...target,
     `--subscription ${plan.target.subscriptionId}`,
     `--repository ${plan.target.repository}`,
-    '--acknowledge-shared-token-risk',
     '--apply',
   ].join(' ');
 }
@@ -109,6 +112,27 @@ function secretValueFor({ plan, state, runtime, action }) {
   throw new Error(`Unknown secret kind '${String(action.secretKind)}'.`);
 }
 
+async function resolveReviewerConfiguration(action, adapter) {
+  const configuration = { ...action.configuration };
+  if (
+    !Array.isArray(action.reviewerLogins) ||
+    action.reviewerLogins.length === 0
+  ) {
+    return configuration;
+  }
+  const reviewers = [];
+  for (const login of action.reviewerLogins) {
+    const resolved = await adapter.resolveUserId({ login });
+    const id = typeof resolved === 'object' ? resolved?.id : resolved;
+    assert(
+      id !== undefined && id !== null && String(id).length > 0,
+      `Unable to resolve GitHub reviewer '${login}'.`,
+    );
+    reviewers.push({ type: 'User', id });
+  }
+  return { ...configuration, reviewers };
+}
+
 async function performAction({ action, plan, state, runtime, adapter }) {
   const repository = plan.target.repository;
   switch (action.type) {
@@ -118,13 +142,15 @@ async function performAction({ action, plan, state, runtime, adapter }) {
         subscriptionId: plan.target.subscriptionId,
       });
       return;
-    case 'create_environment':
+    case 'create_environment': {
+      const configuration = await resolveReviewerConfiguration(action, adapter);
       await adapter.createEnvironment({
         repository,
         environment: action.environment,
-        configuration: action.configuration,
+        configuration,
       });
       return;
+    }
     case 'create_branch_policy':
       await adapter.createBranchPolicy({
         repository,

@@ -34,6 +34,19 @@ unaffected operations skip before runner allocation, environment approval or
 credential access. Project bindings carry exact CI run/attempt and separate PR
 head versus artifact SHAs; only validated routing authorizes a job.
 
+Infrastructure changes are isolated from app deployments. Trusted-main CD calls
+the reusable `_infrastructure.yml` workflow for a read-only `azure-what-if`
+plan only when the CI manifest reports eligible changed infrastructure; it
+uploads a redacted plan artifact and summary (no-op, changed, missing, drifted,
+indeterminate, destructive/incomplete). Normal `_deploy-project.yml` app jobs
+never execute Bicep and verify the existing SWA before app-only deployment.
+Provisioning is manual via `provision-infrastructure.yml` (`workflow_dispatch`
+on `main` with `app`, `subscription` and `plan_run_id`); its credential-bearing
+job uses the protected `azure-provisioning` environment, requires reviewer
+approval, validates the approved plan binding, skips verified no-ops, and
+revalidates a fresh Provider what-if before Incremental deployment. Both
+infrastructure identities remain least-privilege and environment-scoped.
+
 CD's routing contract (`scripts/deployment/route-deployment.mjs`) maps each
 registered application and operation to an explicit allowlisted GitHub
 Environment (`<project>-preview`, `<project>-production`, `<project>-cleanup`,

@@ -47,17 +47,37 @@ function mockFetch(environments, { status = 200, branchPolicies = {} } = {}) {
   return { fetchImpl, requests };
 }
 
-test('environment requirements classify cleanup automatic and protected production', () => {
+test('environment requirements classify cleanup/what-if automatic and protected production/provisioning', () => {
   const requirements = getEnvironmentRequirements(config);
-  assert.equal(requirements.length, 10);
+  assert.equal(requirements.length, 12);
   for (const requirement of requirements) {
-    if (requirement.operation === 'cleanup') {
+    if (
+      requirement.operation === 'cleanup' ||
+      requirement.operation === 'what-if'
+    ) {
       assert.equal(requirement.protection, 'automatic');
     }
-    if (requirement.name === 'family-quest-production') {
+    if (
+      requirement.name === 'family-quest-production' ||
+      requirement.name === 'azure-provisioning'
+    ) {
       assert.equal(requirement.protection, 'protected');
     }
   }
+  assert.ok(
+    requirements.some(
+      (requirement) =>
+        requirement.name === 'azure-what-if' &&
+        requirement.app === 'infrastructure',
+    ),
+  );
+  assert.ok(
+    requirements.some(
+      (requirement) =>
+        requirement.name === 'azure-provisioning' &&
+        requirement.app === 'infrastructure',
+    ),
+  );
 });
 
 test('validates actual environment existence and protection before execution', async () => {
@@ -65,7 +85,7 @@ test('validates actual environment existence and protection before execution', a
   const { fetchImpl, requests } = mockFetch(conditionEnv(requirements));
   const result = await validateGitHubEnvironments({ config, fetchImpl });
   assert.equal(result.validated, true);
-  assert.equal(result.environments.length, 10);
+  assert.equal(result.environments.length, 12);
   assert.match(
     requests[0],
     /\/repos\/peterjokumsen\/peterjokumsen-nx-workspace\/environments/,
@@ -97,7 +117,7 @@ test('fails closed on unprotected required production or protection on cleanup',
       config,
       fetchImpl: mockFetch(unprotected).fetchImpl,
     }),
-    /Protected production environment 'family-quest-production' must retain required reviewer protection/,
+    /Protected environment 'family-quest-production' must retain required reviewer protection/,
   );
 
   const protectedCleanup = conditionEnv(requirements).map((env) =>
@@ -129,6 +149,35 @@ test('fails closed on unprotected required production or protection on cleanup',
       fetchImpl: mockFetch(delayedCleanup).fetchImpl,
     }),
     /Cleanup environment 'bullet-journal-cleanup' must execute automatically.*wait timer/,
+  );
+
+  const protectedWhatIf = conditionEnv(requirements).map((env) =>
+    env.name === 'azure-what-if'
+      ? {
+          ...env,
+          protection_rules: [
+            { type: 'required_reviewers', reviewers: [{ type: 'User' }] },
+          ],
+        }
+      : env,
+  );
+  await assert.rejects(
+    validateGitHubEnvironments({
+      config,
+      fetchImpl: mockFetch(protectedWhatIf).fetchImpl,
+    }),
+    /Automatic environment 'azure-what-if' must execute automatically/,
+  );
+
+  const unprotectedProvisioning = conditionEnv(requirements).map((env) =>
+    env.name === 'azure-provisioning' ? { ...env, protection_rules: [] } : env,
+  );
+  await assert.rejects(
+    validateGitHubEnvironments({
+      config,
+      fetchImpl: mockFetch(unprotectedProvisioning).fetchImpl,
+    }),
+    /Protected environment 'azure-provisioning' must retain required reviewer protection/,
   );
 });
 

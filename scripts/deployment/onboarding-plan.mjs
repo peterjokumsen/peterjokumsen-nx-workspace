@@ -12,6 +12,8 @@ import {
 import {
   AZURE_IDENTITY_AUDIENCE,
   AZURE_IDENTITY_ISSUER,
+  INFRASTRUCTURE_MINIMUM_AZURE_CLI_VERSION,
+  INFRASTRUCTURE_WHAT_IF_VALIDATION_LEVEL,
   validateIdentityMatrix,
 } from './identities.mjs';
 
@@ -20,6 +22,7 @@ export const ONBOARDING_REPOSITORY = EXPECTED_REPOSITORY;
 export const ONBOARDING_SHARED_TOKEN_ACK_FLAG =
   '--acknowledge-shared-token-risk';
 export const FAMILY_QUEST_APP = 'family-quest';
+export const INFRASTRUCTURE_DNS_RESOURCE_GROUP = 'peterjokumsen-dns-rg';
 
 const VALUE_FLAGS = new Set([
   'app',
@@ -27,12 +30,15 @@ const VALUE_FLAGS = new Set([
   'repository',
   'tenant',
   'workspace-root',
+  'provisioning-reviewer',
 ]);
 const BOOLEAN_FLAGS = new Set([
   'apply',
   'preflight',
   'what-if',
   'acknowledge-shared-token-risk',
+  'authorize-provider-permissions',
+  'infrastructure',
   'help',
 ]);
 const BOOLEAN_OPTION_KEYS = Object.freeze({
@@ -40,6 +46,8 @@ const BOOLEAN_OPTION_KEYS = Object.freeze({
   preflight: 'preflight',
   'what-if': 'whatIf',
   'acknowledge-shared-token-risk': 'acknowledgeSharedTokenRisk',
+  'authorize-provider-permissions': 'authorizeProviderPermissions',
+  infrastructure: 'infrastructure',
   help: 'help',
 });
 const VALUE_OPTION_KEYS = Object.freeze({
@@ -48,6 +56,7 @@ const VALUE_OPTION_KEYS = Object.freeze({
   repository: 'repository',
   tenant: 'tenant',
   'workspace-root': 'workspaceRoot',
+  'provisioning-reviewer': 'provisioningReviewer',
 });
 
 function assert(condition, message) {
@@ -102,15 +111,18 @@ export function parseOnboardingArgs(argv, { cwd = process.cwd() } = {}) {
     options[VALUE_OPTION_KEYS[rawFlag]] = value;
   }
   return {
-    app: options.app,
+    app: options.app ?? null,
     subscription: options.subscription ?? null,
     repository: options.repository ?? null,
     tenant: options.tenant ?? null,
     workspaceRoot: options.workspaceRoot ?? cwd,
+    provisioningReviewer: options.provisioningReviewer ?? null,
     apply: options.apply === true,
     preflight: options.preflight === true,
     whatIf: options.whatIf === true,
     acknowledgeSharedTokenRisk: options.acknowledgeSharedTokenRisk === true,
+    authorizeProviderPermissions: options.authorizeProviderPermissions === true,
+    infrastructure: options.infrastructure === true,
     help: options.help === true,
   };
 }
@@ -118,20 +130,24 @@ export function parseOnboardingArgs(argv, { cwd = process.cwd() } = {}) {
 export function onboardingUsage() {
   return [
     'Usage: pnpm run deployment:setup -- --app <registered-app> [options]',
+    '       pnpm run deployment:setup -- --infrastructure [options]',
     '',
     'Default mode is a credential-free local dry-run plan. Live operations require',
     '--subscription and an explicit trusted --repository.',
     '',
     'Options:',
-    '  --app <name>                         Registered application to onboard (required)',
+    '  --app <name>                         Registered application to onboard',
+    '  --infrastructure                     Plan/bootstrap repository infrastructure identities/environments',
     '  --subscription <id-or-name>          Explicit Azure subscription target',
     '  --repository <owner/repo>            Explicit trusted repository context',
     '  --tenant <id>                        Optional tenant expectation for live checks',
     '  --workspace-root <path>              Workspace root (default: cwd)',
     '  --preflight                          Read-only Azure/GitHub preflight',
     '  --what-if                            Read-only Azure preflight plus Bicep what-if',
-    '  --apply                              Execute approved onboarding mutations',
-    `  --acknowledge-shared-token-risk      Required for --apply (${ONBOARDING_SHARED_TOKEN_ACK_FLAG})`,
+    '  --apply                              Execute approved onboarding/bootstrap mutations',
+    '  --provisioning-reviewer <login>      Required reviewer login when creating protected azure-provisioning',
+    '  --authorize-provider-permissions     Include separately reviewed target RG provider RBAC assignments',
+    `  --acknowledge-shared-token-risk      Required for application --apply (${ONBOARDING_SHARED_TOKEN_ACK_FLAG})`,
     '  --help                               Show this help',
   ].join('\n');
 }
@@ -168,10 +184,32 @@ export function validateOnboardingOptions(options) {
   if (options.help) {
     return { mode: 'help' };
   }
-  assert(
-    typeof options.app === 'string' && /^[a-z0-9-]+$/.test(options.app),
-    '--app <registered-app> is required.',
-  );
+  if (options.infrastructure) {
+    assert(
+      options.app === null,
+      '--infrastructure cannot be combined with --app.',
+    );
+    assert(
+      options.provisioningReviewer === null ||
+        /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(
+          options.provisioningReviewer,
+        ),
+      '--provisioning-reviewer must be a GitHub username.',
+    );
+  } else {
+    assert(
+      typeof options.app === 'string' && /^[a-z0-9-]+$/.test(options.app),
+      '--app <registered-app> is required.',
+    );
+    assert(
+      options.provisioningReviewer === null,
+      '--provisioning-reviewer is only valid with --infrastructure.',
+    );
+    assert(
+      options.authorizeProviderPermissions !== true,
+      '--authorize-provider-permissions is only valid with --infrastructure.',
+    );
+  }
   validateTargetValue(options.subscription, '--subscription');
   validateTargetValue(options.tenant, '--tenant');
   assert(
@@ -215,21 +253,33 @@ function scopeSubscription(subscriptionId) {
 
 function subscriptionScope(subscriptionId, resource) {
   const subscription = scopeSubscription(subscriptionId);
-  const resourceGroupScope = `/subscriptions/${subscription}/resourceGroups/${resource.resourceGroup}`;
+  const subscriptionScopePath = `/subscriptions/${subscription}`;
+  const resourceGroupScope = resource
+    ? `${subscriptionScopePath}/resourceGroups/${resource.resourceGroup}`
+    : null;
   return {
     subscription,
+    subscriptionScope: subscriptionScopePath,
     resourceGroupScope,
-    swaScope: `${resourceGroupScope}/providers/Microsoft.Web/staticSites/${resource.swaName}`,
+    swaScope:
+      resource && resourceGroupScope
+        ? `${resourceGroupScope}/providers/Microsoft.Web/staticSites/${resource.swaName}`
+        : null,
   };
 }
 
 function roleNameFor(entry) {
-  return `${entry.app}-${entry.operation}-swa-deployer`;
+  return entry.app === 'infrastructure'
+    ? `${entry.operation}-infrastructure-deployer`
+    : `${entry.app}-${entry.operation}-swa-deployer`;
 }
 
 function buildRbac(entry, scopes) {
+  const infrastructure = entry.app === 'infrastructure';
   const roleDefinitionGuid = deterministicGuid(
-    `static-web-app-role:${entry.app}:${entry.operation}`,
+    infrastructure
+      ? `infrastructure-role:${entry.operation}`
+      : `static-web-app-role:${entry.app}:${entry.operation}`,
   );
   return {
     environment: entry.environment,
@@ -239,13 +289,21 @@ function buildRbac(entry, scopes) {
     roleName: roleNameFor(entry),
     roleDefinitionGuid,
     roleDefinitionId: `/subscriptions/${scopes.subscription}/providers/Microsoft.Authorization/roleDefinitions/${roleDefinitionGuid}`,
-    assignableScope: scopes.resourceGroupScope,
-    assignmentScope: scopes.swaScope,
+    assignableScope: infrastructure
+      ? scopes.subscriptionScope
+      : scopes.resourceGroupScope,
+    assignmentScope: infrastructure
+      ? scopes.subscriptionScope
+      : scopes.swaScope,
     actions: [...entry.permissions.rbacActions],
   };
 }
 
-function desiredEnvironment(entry) {
+function desiredEnvironment(entry, options = {}) {
+  const reviewerLogin =
+    entry.app === 'infrastructure' && entry.operation === 'provisioning'
+      ? (options.provisioningReviewer ?? null)
+      : null;
   return {
     name: entry.environment,
     app: entry.app,
@@ -253,7 +311,8 @@ function desiredEnvironment(entry) {
     protection: entry.protection,
     automatic: entry.protection !== 'protected',
     waitTimerMinutes: 0,
-    reviewers: [],
+    reviewers: reviewerLogin ? [reviewerLogin] : [],
+    reviewerLogin,
     deploymentBranchPolicy: {
       customBranchPolicies: true,
       allow: ['main'],
@@ -297,6 +356,20 @@ function validateOnboardingApplication(app, checks) {
   checks.push('application enabled and eligible for onboarding');
 }
 
+function clonePermissions(permissions) {
+  return {
+    ...permissions,
+    rbacActions: [...permissions.rbacActions],
+    ...(permissions.providerPermissionSets
+      ? {
+          providerPermissionSets: permissions.providerPermissionSets.map(
+            (set) => ({ ...set, actions: [...set.actions] }),
+          ),
+        }
+      : {}),
+  };
+}
+
 function buildIdentityPlan({ app, matrixEntries, options }) {
   const resource = getSwaResource(app, 'production');
   const scopes = subscriptionScope(options.subscription, resource);
@@ -317,12 +390,107 @@ function buildIdentityPlan({ app, matrixEntries, options }) {
       federationCredentialName: `github-${entry.environment}`,
       protection: entry.protection,
       resource: { ...entry.resource },
-      permissions: {
-        ...entry.permissions,
-        rbacActions: [...entry.permissions.rbacActions],
-      },
+      permissions: clonePermissions(entry.permissions),
       rbac,
     };
+  });
+}
+
+function providerPermissionScopes(config, provisioningEntry, scopes) {
+  if (!provisioningEntry) {
+    return [];
+  }
+  const sets = provisioningEntry.permissions.providerPermissionSets ?? [];
+  const appSet = sets.find((set) => set.kind === 'application-resource-group');
+  const dnsSet = sets.find((set) => set.kind === 'dns-resource-group');
+  assert(
+    appSet && dnsSet,
+    'Provisioning provider permission sets are missing.',
+  );
+  const eligibleApps = config.applications.filter(
+    (app) =>
+      app.enabled &&
+      app.production.enabled &&
+      app.production.provision.enabled &&
+      !app.production.authorizationVariable &&
+      app.name !== FAMILY_QUEST_APP,
+  );
+  return [
+    ...eligibleApps.map((app) => ({
+      kind: 'application-resource-group',
+      app: app.name,
+      scope: `${scopes.subscriptionScope}/resourceGroups/${app.production.resourceGroup}`,
+      roleName: `azure-provisioning-provider-${app.name}`,
+      actions: [...appSet.actions],
+    })),
+    {
+      kind: 'dns-resource-group',
+      scope: `${scopes.subscriptionScope}/resourceGroups/${INFRASTRUCTURE_DNS_RESOURCE_GROUP}`,
+      roleName: 'azure-provisioning-provider-dns',
+      actions: [...dnsSet.actions],
+    },
+  ];
+}
+
+function buildProviderRbacBindings(scope) {
+  const roleDefinitionGuid = deterministicGuid(
+    `infrastructure-provider-role:${scope.kind}:${scope.scope}`,
+  );
+  return {
+    environment: 'azure-provisioning',
+    app: 'infrastructure',
+    operation: `provider:${scope.kind}:${scope.app ?? 'dns'}`,
+    identityName: 'azure-provisioning-deployer',
+    roleName: scope.roleName,
+    roleDefinitionGuid,
+    roleDefinitionId: `/subscriptions/${scope.scope.split('/')[2]}/providers/Microsoft.Authorization/roleDefinitions/${roleDefinitionGuid}`,
+    assignableScope: scope.scope,
+    assignmentScope: scope.scope,
+    actions: [...scope.actions],
+  };
+}
+
+function buildInfrastructureIdentityPlan({ config, matrixEntries, options }) {
+  const scopes = subscriptionScope(options.subscription);
+  const provisioningEntry = matrixEntries.find(
+    (entry) => entry.operation === 'provisioning',
+  );
+  const providerScopes = providerPermissionScopes(
+    config,
+    provisioningEntry,
+    scopes,
+  );
+  return matrixEntries.map((entry) => {
+    const rbac = buildRbac(entry, scopes);
+    const identity = {
+      environment: entry.environment,
+      app: entry.app,
+      operation: entry.operation,
+      identityName: entry.identityName,
+      credentialProfile: entry.credentialProfile,
+      secretNames: { ...entry.secretNames },
+      oidc: {
+        subject: entry.oidcSubject,
+        issuer: entry.issuer ?? AZURE_IDENTITY_ISSUER,
+        audience: entry.audience ?? AZURE_IDENTITY_AUDIENCE,
+      },
+      federationCredentialName: `github-${entry.environment}`,
+      protection: entry.protection,
+      resource: { ...entry.resource },
+      permissions: clonePermissions(entry.permissions),
+      rbac,
+    };
+    if (entry.operation === 'provisioning') {
+      identity.providerPermissions = {
+        requiresSeparateAuthorization: true,
+        authorized: options.authorizeProviderPermissions === true,
+        scopes: providerScopes,
+      };
+      if (options.authorizeProviderPermissions === true) {
+        identity.additionalRbac = providerScopes.map(buildProviderRbacBindings);
+      }
+    }
+    return identity;
   });
 }
 
@@ -344,11 +512,125 @@ function validateResourceTarget(config, app, workspaceRoot) {
   return resource;
 }
 
+function buildInfrastructureBootstrapPlan({ options, workspaceRoot }) {
+  const { mode } = validateOnboardingOptions(options);
+  const checks = [];
+  const config = loadDeploymentConfig(workspaceRoot);
+  assert(
+    existsSync(join(workspaceRoot, config.infrastructure.template)),
+    `Bicep template '${config.infrastructure.template}' is missing from the workspace.`,
+  );
+  const matrix = validateIdentityMatrix(config);
+  const matrixEntries = matrix
+    .filter((entry) => entry.app === 'infrastructure')
+    .sort((left, right) =>
+      left.operation === 'what-if' ? -1 : right.operation === 'what-if' ? 1 : 0,
+    );
+  assert(
+    matrixEntries.length === 2,
+    'Infrastructure identity matrix must provide what-if and provisioning identities.',
+  );
+  const environments = matrixEntries.map((entry) =>
+    desiredEnvironment(entry, options),
+  );
+  const identities = buildInfrastructureIdentityPlan({
+    config,
+    matrixEntries,
+    options,
+  });
+  const provisioningIdentity = identities.find(
+    (identity) => identity.operation === 'provisioning',
+  );
+  checks.push(
+    'repository infrastructure identities reused from canonical matrix',
+    'no application SWA or preview resources created by bootstrap',
+    'no production, staging or Family Quest activation',
+    'provider permissions require separate target resource-group authorization',
+  );
+  return {
+    schemaVersion: ONBOARDING_SCHEMA_VERSION,
+    kind: 'infrastructure-bootstrap',
+    mode,
+    target: {
+      app: 'infrastructure',
+      subscriptionId: options.subscription,
+      tenantId: options.tenant,
+      repository: options.repository ?? ONBOARDING_REPOSITORY,
+      repositoryExplicit: options.repository === ONBOARDING_REPOSITORY,
+    },
+    application: {
+      name: 'infrastructure',
+      project: 'infrastructure',
+      subDomain: '',
+      scope: 'infrastructure',
+      credentials: 'infrastructure',
+      previewEnabled: false,
+      cleanupEnabled: false,
+      productionEnabled: false,
+      environments: {
+        preview: null,
+        cleanup: null,
+        production: null,
+        staging: null,
+      },
+    },
+    resources: null,
+    bicep: null,
+    environments,
+    identities,
+    federations: identities.map((identity) => ({
+      identityName: identity.identityName,
+      environment: identity.environment,
+      name: identity.federationCredentialName,
+      subject: identity.oidc.subject,
+      issuer: identity.oidc.issuer,
+      audience: identity.oidc.audience,
+    })),
+    rbac: identities.flatMap((identity) => [
+      identity.rbac,
+      ...(identity.additionalRbac ?? []),
+    ]),
+    secrets: identities.map((identity) => ({
+      environment: identity.environment,
+      identityName: identity.identityName,
+      secretNames: { ...identity.secretNames },
+    })),
+    providerPermissions: provisioningIdentity?.providerPermissions ?? null,
+    sharedTokenRisk: {
+      required: false,
+      acknowledged: options.acknowledgeSharedTokenRisk === true,
+      limitation:
+        'Infrastructure bootstrap identities do not retrieve SWA deployment tokens; the application SWA resource-wide token limitation remains documented separately.',
+    },
+    costGuardrails: {
+      sku: 'none',
+      tier: 'none',
+      resourceGroupCount: 0,
+      staticWebAppCount: 0,
+      dedicatedPreviewResourceCount: 0,
+      paidTiersAllowed: false,
+      telemetry: null,
+      environmentCount: environments.length,
+      identityCount: identities.length,
+    },
+    activation: {
+      deployTriggered: false,
+      productionActivated: false,
+      familyQuestActivated: false,
+      stagingEnvironmentCreated: false,
+    },
+    checks,
+  };
+}
+
 export function buildOnboardingPlan({
   appName,
   options,
   workspaceRoot = options.workspaceRoot ?? process.cwd(),
 }) {
+  if (options.infrastructure) {
+    return buildInfrastructureBootstrapPlan({ options, workspaceRoot });
+  }
   const { mode } = validateOnboardingOptions(options);
   const checks = [];
   const config = loadDeploymentConfig(workspaceRoot);
@@ -394,6 +676,7 @@ export function buildOnboardingPlan({
   );
   return {
     schemaVersion: ONBOARDING_SCHEMA_VERSION,
+    kind: 'application',
     mode,
     target: {
       app: app.name,
@@ -505,7 +788,23 @@ function validatePlanTarget(plan) {
   );
 }
 
-function validatePlanSafety(plan) {
+function validateActivation(plan) {
+  assert(
+    !plan.activation.deployTriggered &&
+      !plan.activation.productionActivated &&
+      !plan.activation.familyQuestActivated &&
+      !plan.activation.stagingEnvironmentCreated,
+    'Onboarding must not activate deployments, production, Family Quest or staging.',
+  );
+  assert(
+    plan.environments.every(
+      (environment) => environment.operation !== 'staging',
+    ),
+    'Standalone staging environments are not authorized for onboarding.',
+  );
+}
+
+function validateApplicationPlanSafety(plan) {
   assert(
     plan.resources.staticWebApp.sku === 'Free' &&
       plan.resources.staticWebApp.tier === 'Free',
@@ -517,22 +816,44 @@ function validatePlanSafety(plan) {
       plan.costGuardrails.dedicatedPreviewResourceCount === 0,
     'Onboarding must provision exactly one SWA/resource group and no dedicated preview resources.',
   );
+}
+
+function validateInfrastructurePlanSafety(plan) {
   assert(
-    plan.environments.every(
-      (environment) => environment.operation !== 'staging',
-    ),
-    'Standalone staging environments are not authorized for onboarding.',
+    plan.resources === null &&
+      plan.bicep === null &&
+      plan.costGuardrails.staticWebAppCount === 0 &&
+      plan.costGuardrails.resourceGroupCount === 0 &&
+      plan.costGuardrails.dedicatedPreviewResourceCount === 0 &&
+      plan.costGuardrails.paidTiersAllowed === false,
+    'Infrastructure bootstrap must not create application SWA, resource group or paid resources.',
   );
   assert(
-    !plan.activation.deployTriggered &&
-      !plan.activation.productionActivated &&
-      !plan.activation.familyQuestActivated &&
-      !plan.activation.stagingEnvironmentCreated,
-    'Onboarding must not activate deployments, production, Family Quest or staging.',
+    plan.environments.length === 2 &&
+      plan.identities.length === 2 &&
+      plan.costGuardrails.environmentCount === 2 &&
+      plan.costGuardrails.identityCount === 2,
+    'Infrastructure bootstrap must configure exactly the two repository infrastructure environments/identities.',
+  );
+  assert(
+    plan.providerPermissions?.requiresSeparateAuthorization === true &&
+      plan.providerPermissions.scopes.every((scope) =>
+        scope.scope.includes('/resourceGroups/'),
+      ),
+    'Infrastructure provider permissions must be separately authorized at target resource-group scopes.',
   );
 }
 
-function validateIdentityPlan(identity, plan) {
+function validatePlanSafety(plan) {
+  validateActivation(plan);
+  if (plan.kind === 'infrastructure-bootstrap') {
+    validateInfrastructurePlanSafety(plan);
+  } else {
+    validateApplicationPlanSafety(plan);
+  }
+}
+
+function validateCommonIdentity(identity) {
   assert(
     identity.oidc.subject ===
       `repo:${ONBOARDING_REPOSITORY}:environment:${identity.environment}`,
@@ -543,6 +864,9 @@ function validateIdentityPlan(identity, plan) {
       identity.oidc.audience === AZURE_IDENTITY_AUDIENCE,
     `Identity '${identity.identityName}' has an incorrect OIDC issuer/audience.`,
   );
+}
+
+function validateApplicationIdentityPlan(identity, plan) {
   assert(
     identity.permissions.rbacActions.length > 0 &&
       identity.permissions.rbacActions.every(
@@ -577,16 +901,121 @@ function validateIdentityPlan(identity, plan) {
   );
 }
 
+function validateInfrastructureActions(actions, label, allowWhatIf) {
+  assert(
+    actions.length > 0 &&
+      actions.every(
+        (action) =>
+          !action.includes('*') &&
+          !/\/(?:delete|listSecrets|roleAssignments|servicePrincipals)\//i.test(
+            action,
+          ) &&
+          !/^Microsoft\.(?:Authorization|Graph)\//i.test(action) &&
+          (allowWhatIf ||
+            (!action.endsWith('/whatIf/action') &&
+              !action.endsWith('/validate/action'))),
+      ),
+    `${label} contains forbidden or over-privileged actions.`,
+  );
+}
+
+function validateInfrastructureIdentityPlan(identity, plan) {
+  assert(
+    identity.permissions.readDeploymentToken === false &&
+      identity.permissions.deletePreviewEnvironment === false,
+    `Infrastructure identity '${identity.identityName}' must not access SWA tokens or preview deletion.`,
+  );
+  if (identity.operation === 'what-if') {
+    assert(
+      identity.permissions.provisionInfrastructure === false &&
+        identity.permissions.validationLevel ===
+          INFRASTRUCTURE_WHAT_IF_VALIDATION_LEVEL &&
+        identity.permissions.minimumAzureCliVersion ===
+          INFRASTRUCTURE_MINIMUM_AZURE_CLI_VERSION,
+      'What-if identity must use ProviderNoRbac and supported Azure CLI version without provisioning.',
+    );
+    validateInfrastructureActions(
+      identity.permissions.rbacActions,
+      `What-if identity '${identity.identityName}'`,
+      true,
+    );
+    assert(
+      identity.permissions.rbacActions.every(
+        (action) =>
+          action.endsWith('/read') ||
+          action.endsWith('/whatIf/action') ||
+          action.endsWith('/validate/action'),
+      ) &&
+        identity.rbac.assignmentScope.startsWith('/subscriptions/') &&
+        identity.rbac.assignmentScope.split('/').length === 3,
+      'What-if identity must have management-plane read-only subscription access.',
+    );
+    return;
+  }
+  assert(
+    identity.permissions.provisionInfrastructure === true &&
+      identity.permissions.rbacActions.includes(
+        'Microsoft.Resources/subscriptions/resourceGroups/write',
+      ) &&
+      identity.permissions.rbacActions.includes(
+        'Microsoft.Resources/deployments/write',
+      ),
+    'Provisioning identity requires narrow resource-group/deployment subscription permissions.',
+  );
+  validateInfrastructureActions(
+    identity.permissions.rbacActions,
+    `Provisioning identity '${identity.identityName}'`,
+    true,
+  );
+  assert(
+    identity.rbac.assignmentScope.startsWith('/subscriptions/') &&
+      identity.rbac.assignmentScope.split('/').length === 3,
+    'Provisioning subscription role must be scoped to the explicit subscription.',
+  );
+  if (plan.providerPermissions?.authorized === true) {
+    assert(
+      identity.additionalRbac.length === plan.providerPermissions.scopes.length,
+      'Authorized provider permissions require exact additional RBAC bindings.',
+    );
+    for (const binding of identity.additionalRbac) {
+      assert(
+        binding.environment === 'azure-provisioning' &&
+          binding.assignmentScope === binding.assignableScope &&
+          binding.assignmentScope.includes('/resourceGroups/'),
+        'Provider RBAC bindings must be scoped to target resource groups.',
+      );
+      validateInfrastructureActions(
+        binding.actions,
+        `Provider RBAC '${binding.roleName}'`,
+        false,
+      );
+    }
+  } else {
+    assert(
+      !identity.additionalRbac || identity.additionalRbac.length === 0,
+      'Provider permissions require explicit separate authorization.',
+    );
+  }
+}
+
+function validateIdentityPlan(identity, plan) {
+  validateCommonIdentity(identity);
+  if (plan.kind === 'infrastructure-bootstrap') {
+    validateInfrastructureIdentityPlan(identity, plan);
+  } else {
+    validateApplicationIdentityPlan(identity, plan);
+  }
+}
+
 export function validateOnboardingPlan(plan) {
   assert(
     plan.schemaVersion === ONBOARDING_SCHEMA_VERSION,
     'Unsupported onboarding plan schema.',
   );
   validatePlanTarget(plan);
-  if (plan.mode === 'apply') {
+  if (plan.mode === 'apply' && plan.sharedTokenRisk.required === true) {
     assert(
-      plan.sharedTokenRisk.required === true &&
-        plan.sharedTokenRisk.acknowledged === true,
+      plan.sharedTokenRisk.acknowledged === true,
       `--apply requires explicit acknowledgment of the resource-wide SWA token limitation via ${ONBOARDING_SHARED_TOKEN_ACK_FLAG}.`,
     );
   }

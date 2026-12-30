@@ -8,6 +8,10 @@ function normalize(value) {
   return String(value ?? '').toLowerCase();
 }
 
+function getRbacBindings(identity) {
+  return [identity.rbac, ...(identity.additionalRbac ?? [])];
+}
+
 function sameSet(left, right) {
   if (left.length !== right.length) {
     return false;
@@ -215,7 +219,10 @@ function evaluateEnvironments(plan, state, actions, conflicts, reuse) {
   for (const desired of plan.environments) {
     const environment = existing.get(desired.name);
     if (!environment) {
-      if (desired.protection === 'protected') {
+      if (
+        desired.protection === 'protected' &&
+        (!Array.isArray(desired.reviewers) || desired.reviewers.length === 0)
+      ) {
         conflicts.push(
           `Protected environment '${desired.name}' must be created with owner-configured required reviewers before onboarding; preserving fail-closed protection.`,
         );
@@ -226,6 +233,9 @@ function evaluateEnvironments(plan, state, actions, conflicts, reuse) {
           type: 'create_environment',
           environment: desired.name,
           configuration: environmentConfiguration(desired),
+          ...(desired.protection === 'protected'
+            ? { reviewerLogins: [...desired.reviewers] }
+            : {}),
         },
         {
           type: 'create_branch_policy',
@@ -313,6 +323,7 @@ function evaluateFederatedCredential(
 
 function validateRoleDefinition(
   identity,
+  binding,
   definitions,
   actions,
   conflicts,
@@ -323,53 +334,56 @@ function validateRoleDefinition(
       type: 'create_role_definition',
       identityName: identity.identityName,
       roleDefinition: {
-        name: identity.rbac.roleDefinitionGuid,
-        displayName: identity.rbac.roleName,
-        description: `Least-privilege ${identity.operation} deployment role for ${identity.app} native SWA.`,
-        actions: [...identity.rbac.actions],
-        assignableScopes: [identity.rbac.assignableScope],
+        name: binding.roleDefinitionGuid,
+        displayName: binding.roleName,
+        description: `Least-privilege ${binding.operation} role for ${binding.app}.`,
+        actions: [...binding.actions],
+        assignableScopes: [binding.assignableScope],
       },
     });
     return;
   }
   if (definitions.length > 1) {
     conflicts.push(
-      `Multiple custom role definitions found for '${identity.rbac.roleName}'; refusing ambiguous RBAC state.`,
+      `Multiple custom role definitions found for '${binding.roleName}'; refusing ambiguous RBAC state.`,
     );
     return;
   }
   const definition = definitions[0];
-  const expectedScopes = [identity.rbac.assignableScope];
   const valid =
     definition.isCustom !== false &&
-    sameSet(definition.actions ?? [], identity.rbac.actions) &&
-    sameSet(definition.assignableScopes ?? [], expectedScopes);
+    sameSet(definition.actions ?? [], binding.actions) &&
+    sameSet(definition.assignableScopes ?? [], [binding.assignableScope]);
   if (!valid) {
     conflicts.push(
-      `Existing role definition '${identity.rbac.roleName}' conflicts with least-privilege actions/assignable scope for '${identity.identityName}'; preserving existing role.`,
+      `Existing role definition '${binding.roleName}' conflicts with least-privilege actions/assignable scope for '${identity.identityName}'; preserving existing role.`,
     );
     return;
   }
-  reuse.push(`roleDefinition:${identity.identityName}`);
+  reuse.push(
+    `roleDefinition:${identity.identityName}:${binding.roleDefinitionGuid}`,
+  );
 }
 
-function isExpectedAssignment(assignment, identity) {
+function isExpectedAssignment(assignment, binding) {
   return (
     normalize(assignment.roleDefinitionId) ===
-      normalize(identity.rbac.roleDefinitionId) &&
-    normalize(assignment.scope) === normalize(identity.rbac.assignmentScope)
+      normalize(binding.roleDefinitionId) &&
+    normalize(assignment.scope) === normalize(binding.assignmentScope)
   );
 }
 
 function evaluateRoleAssignments(
   identity,
+  bindings,
   assignments,
   actions,
   conflicts,
   reuse,
 ) {
   const unexpected = assignments.filter(
-    (assignment) => !isExpectedAssignment(assignment, identity),
+    (assignment) =>
+      !bindings.some((binding) => isExpectedAssignment(assignment, binding)),
   );
   if (unexpected.length > 0) {
     conflicts.push(
@@ -383,18 +397,24 @@ function evaluateRoleAssignments(
     );
     return;
   }
-  if (
-    assignments.some((assignment) => isExpectedAssignment(assignment, identity))
-  ) {
-    reuse.push(`roleAssignment:${identity.identityName}`);
-    return;
+  for (const binding of bindings) {
+    if (
+      assignments.some((assignment) =>
+        isExpectedAssignment(assignment, binding),
+      )
+    ) {
+      reuse.push(
+        `roleAssignment:${identity.identityName}:${binding.roleDefinitionGuid}`,
+      );
+      continue;
+    }
+    actions.push({
+      type: 'create_role_assignment',
+      identityName: identity.identityName,
+      roleDefinitionId: binding.roleDefinitionId,
+      scope: binding.assignmentScope,
+    });
   }
-  actions.push({
-    type: 'create_role_assignment',
-    identityName: identity.identityName,
-    roleDefinitionId: identity.rbac.roleDefinitionId,
-    scope: identity.rbac.assignmentScope,
-  });
 }
 
 function evaluateSecrets(
@@ -444,6 +464,7 @@ function evaluateIdentity({
     return;
   }
   const appRegistration = registrations.length === 1 ? registrations[0] : null;
+  const bindings = getRbacBindings(identity);
   if (!appRegistration) {
     actions.push(
       {
@@ -459,19 +480,22 @@ function evaluateIdentity({
       },
     );
     evaluateFederatedCredential(identity, [], actions, conflicts, reuse);
-    validateRoleDefinition(
-      identity,
-      roleDefinitions,
-      actions,
-      conflicts,
-      reuse,
-    );
-    actions.push({
-      type: 'create_role_assignment',
-      identityName: identity.identityName,
-      roleDefinitionId: identity.rbac.roleDefinitionId,
-      scope: identity.rbac.assignmentScope,
-    });
+    for (const binding of bindings) {
+      validateRoleDefinition(
+        identity,
+        binding,
+        roleDefinitions[binding.roleDefinitionGuid] ?? [],
+        actions,
+        conflicts,
+        reuse,
+      );
+      actions.push({
+        type: 'create_role_assignment',
+        identityName: identity.identityName,
+        roleDefinitionId: binding.roleDefinitionId,
+        scope: binding.assignmentScope,
+      });
+    }
     evaluateSecrets(
       identity,
       false,
@@ -504,17 +528,29 @@ function evaluateIdentity({
     conflicts,
     reuse,
   );
-  validateRoleDefinition(identity, roleDefinitions, actions, conflicts, reuse);
+  for (const binding of bindings) {
+    validateRoleDefinition(
+      identity,
+      binding,
+      roleDefinitions[binding.roleDefinitionGuid] ?? [],
+      actions,
+      conflicts,
+      reuse,
+    );
+  }
   if (principals.length === 0) {
-    actions.push({
-      type: 'create_role_assignment',
-      identityName: identity.identityName,
-      roleDefinitionId: identity.rbac.roleDefinitionId,
-      scope: identity.rbac.assignmentScope,
-    });
+    for (const binding of bindings) {
+      actions.push({
+        type: 'create_role_assignment',
+        identityName: identity.identityName,
+        roleDefinitionId: binding.roleDefinitionId,
+        scope: binding.assignmentScope,
+      });
+    }
   } else if (principals.length === 1) {
     evaluateRoleAssignments(
       identity,
+      bindings,
       identityState.roleAssignments,
       actions,
       conflicts,
@@ -535,15 +571,19 @@ export async function collectOnboardingState({ plan, adapter }) {
   const account = await adapter.getAccount({
     subscriptionId: plan.target.subscriptionId,
   });
-  const resourceGroup = await adapter.showResourceGroup({
-    subscriptionId: plan.target.subscriptionId,
-    name: plan.resources.resourceGroup.name,
-  });
-  const staticWebApp = await adapter.showStaticWebApp({
-    subscriptionId: plan.target.subscriptionId,
-    resourceGroup: plan.resources.resourceGroup.name,
-    name: plan.resources.staticWebApp.name,
-  });
+  const resourceGroup = plan.resources?.resourceGroup
+    ? await adapter.showResourceGroup({
+        subscriptionId: plan.target.subscriptionId,
+        name: plan.resources.resourceGroup.name,
+      })
+    : null;
+  const staticWebApp = plan.resources?.staticWebApp
+    ? await adapter.showStaticWebApp({
+        subscriptionId: plan.target.subscriptionId,
+        resourceGroup: plan.resources.resourceGroup.name,
+        name: plan.resources.staticWebApp.name,
+      })
+    : null;
   const environments = await adapter.listEnvironments({
     repository: plan.target.repository,
   });
@@ -573,10 +613,12 @@ export async function collectOnboardingState({ plan, adapter }) {
   }
   const roleDefinitions = {};
   for (const identity of plan.identities) {
-    roleDefinitions[identity.rbac.roleDefinitionGuid] =
-      await adapter.listRoleDefinitions({
-        roleDefinitionGuid: identity.rbac.roleDefinitionGuid,
-      });
+    for (const binding of getRbacBindings(identity)) {
+      roleDefinitions[binding.roleDefinitionGuid] =
+        await adapter.listRoleDefinitions({
+          roleDefinitionGuid: binding.roleDefinitionGuid,
+        });
+    }
   }
   const identities = {};
   for (const identity of plan.identities) {
@@ -608,7 +650,12 @@ export async function collectOnboardingState({ plan, adapter }) {
       servicePrincipals,
       federatedCredentials,
       roleAssignments,
-      roleDefinitions: roleDefinitions[identity.rbac.roleDefinitionGuid] ?? [],
+      roleDefinitions: Object.fromEntries(
+        getRbacBindings(identity).map((binding) => [
+          binding.roleDefinitionGuid,
+          roleDefinitions[binding.roleDefinitionGuid] ?? [],
+        ]),
+      ),
     };
   }
   return {
@@ -631,7 +678,9 @@ export function createOnboardingExecution({ plan, state }) {
   const conflicts = [];
   const reuse = [];
   evaluateAccount(plan, state.account, conflicts);
-  evaluateResources(plan, state, actions, conflicts, reuse);
+  if (plan.kind !== 'infrastructure-bootstrap') {
+    evaluateResources(plan, state, actions, conflicts, reuse);
+  }
   evaluateRepositorySecrets(plan, state, conflicts);
   evaluateEnvironments(plan, state, actions, conflicts, reuse);
   const environmentSecretNames = new Map(
@@ -649,10 +698,7 @@ export function createOnboardingExecution({ plan, state }) {
     evaluateIdentity({
       identity,
       identityState,
-      roleDefinitions:
-        identityState.roleDefinitions ??
-        state.roleDefinitions?.[identity.rbac.roleDefinitionGuid] ??
-        [],
+      roleDefinitions: identityState.roleDefinitions ?? {},
       reposSecretNamesByEnvironment: environmentSecretNames,
       actions,
       conflicts,

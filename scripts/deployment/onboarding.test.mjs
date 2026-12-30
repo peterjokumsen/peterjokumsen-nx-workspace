@@ -43,6 +43,12 @@ function withWorkspace(t, mutateConfig) {
   return dir;
 }
 
+function withBaseWorkspace(t) {
+  return withWorkspace(t, (config) => {
+    config.applications.pop();
+  });
+}
+
 function buildPlanFor(dir, extraArgs = []) {
   const options = onboardingOptions(dir, extraArgs);
   return {
@@ -1010,6 +1016,420 @@ test('protected environments, missing identity secrets and subscription mismatch
   );
   assert.equal(
     mismatched.calls.some((call) => MUTATING_METHODS.has(call.method)),
+    false,
+  );
+});
+
+test('infrastructure bootstrap plan reuses canonical matrix for environments, identities, RBAC and secrets without app resources', (t) => {
+  const dir = withBaseWorkspace(t);
+  const options = parseOnboardingArgs([
+    '--infrastructure',
+    '--workspace-root',
+    dir,
+  ]);
+  const plan = buildOnboardingPlan({
+    appName: null,
+    options,
+    workspaceRoot: dir,
+  });
+  assert.equal(plan.kind, 'infrastructure-bootstrap');
+  assert.equal(plan.mode, 'dry-run');
+  assert.equal(plan.resources, null);
+  assert.equal(plan.bicep, null);
+  assert.equal(plan.application.scope, 'infrastructure');
+  assert.deepEqual(
+    plan.environments.map((environment) => environment.name),
+    ['azure-what-if', 'azure-provisioning'],
+  );
+  assert.equal(plan.environments[0].protection, 'automatic');
+  assert.equal(plan.environments[1].protection, 'protected');
+  assert.equal(plan.environments[1].reviewerLogin, null);
+  assert.deepEqual(
+    plan.identities.map((identity) => identity.identityName),
+    ['azure-what-if-deployer', 'azure-provisioning-deployer'],
+  );
+  const whatIf = plan.identities.find(
+    (identity) => identity.operation === 'what-if',
+  );
+  const provisioning = plan.identities.find(
+    (identity) => identity.operation === 'provisioning',
+  );
+  assert.equal(whatIf.secretNames.clientId, 'AZURE_WHAT_IF_AZURE_CLIENT_ID');
+  assert.equal(
+    provisioning.secretNames.clientId,
+    'AZURE_PROVISIONING_AZURE_CLIENT_ID',
+  );
+  assert.equal(whatIf.permissions.validationLevel, 'ProviderNoRbac');
+  assert.equal(whatIf.permissions.minimumAzureCliVersion, '2.76.0');
+  assert.equal(whatIf.rbac.assignmentScope, '/subscriptions/<subscription>');
+  assert.equal(
+    provisioning.rbac.assignmentScope,
+    '/subscriptions/<subscription>',
+  );
+  assert.equal(provisioning.providerPermissions.authorized, false);
+  assert.equal(
+    provisioning.providerPermissions.requiresSeparateAuthorization,
+    true,
+  );
+  assert.deepEqual(
+    provisioning.providerPermissions.scopes.map((scope) => scope.scope),
+    [
+      '/subscriptions/<subscription>/resourceGroups/blog-swa-rg',
+      '/subscriptions/<subscription>/resourceGroups/bb-score-swa-rg',
+      '/subscriptions/<subscription>/resourceGroups/bullet-journal-swa-rg',
+      '/subscriptions/<subscription>/resourceGroups/peterjokumsen-dns-rg',
+    ],
+  );
+  assert.equal(provisioning.additionalRbac, undefined);
+  assert.equal(plan.sharedTokenRisk.required, false);
+  assert.equal(plan.costGuardrails.staticWebAppCount, 0);
+  assert.equal(plan.costGuardrails.resourceGroupCount, 0);
+  assert.equal(plan.costGuardrails.paidTiersAllowed, false);
+  assert.equal(plan.activation.productionActivated, false);
+  assert.equal(validateOnboardingPlan(plan).valid, true);
+
+  const applyOptions = parseOnboardingArgs([
+    '--infrastructure',
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--repository',
+    TEST_REPOSITORY,
+    '--workspace-root',
+    dir,
+    '--provisioning-reviewer',
+    'owner-login',
+    '--authorize-provider-permissions',
+    '--apply',
+  ]);
+  const applyPlan = buildOnboardingPlan({
+    appName: null,
+    options: applyOptions,
+    workspaceRoot: dir,
+  });
+  assert.equal(applyPlan.mode, 'apply');
+  assert.equal(applyPlan.environments[1].reviewerLogin, 'owner-login');
+  assert.deepEqual(applyPlan.environments[1].reviewers, ['owner-login']);
+  assert.equal(applyPlan.providerPermissions.authorized, true);
+  assert.equal(applyPlan.identities[1].additionalRbac.length, 4);
+  for (const binding of applyPlan.identities[1].additionalRbac) {
+    assert.equal(binding.assignmentScope, binding.assignableScope);
+    assert.match(binding.assignmentScope, /\/resourceGroups\//);
+    assert.ok(
+      binding.actions.every(
+        (action) => !/\/(?:delete|listSecrets|roleAssignments)\//.test(action),
+      ),
+    );
+  }
+  assert.equal(validateOnboardingPlan(applyPlan).valid, true);
+});
+
+test('infrastructure bootstrap apply prepares environments, identities, RBAC and secrets with safe reruns', async (t) => {
+  const dir = withBaseWorkspace(t);
+  const options = parseOnboardingArgs([
+    '--infrastructure',
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--repository',
+    TEST_REPOSITORY,
+    '--workspace-root',
+    dir,
+    '--provisioning-reviewer',
+    'owner-login',
+    '--apply',
+  ]);
+  const plan = buildOnboardingPlan({
+    appName: null,
+    options,
+    workspaceRoot: dir,
+  });
+  validateOnboardingPlan(plan);
+  const harness = createFakeOnboardingAdapter({
+    users: { 'owner-login': 4321 },
+  });
+  const state = await collectOnboardingState({
+    plan,
+    adapter: harness.adapter,
+  });
+  const execution = createOnboardingExecution({ plan, state });
+  assert.equal(execution.valid, true);
+  const count = (type) =>
+    execution.actions.filter((action) => action.type === type).length;
+  assert.equal(count('deploy_bicep'), 0);
+  assert.equal(count('create_environment'), 2);
+  assert.equal(count('create_branch_policy'), 2);
+  assert.equal(count('create_app_registration'), 2);
+  assert.equal(count('create_service_principal'), 2);
+  assert.equal(count('create_federated_credential'), 2);
+  assert.equal(count('create_role_definition'), 2);
+  assert.equal(count('create_role_assignment'), 2);
+  assert.equal(count('set_environment_secret'), 6);
+  assert.equal(
+    harness.calls.some(
+      (call) =>
+        call.method === 'showResourceGroup' ||
+        call.method === 'showStaticWebApp',
+    ),
+    false,
+  );
+  const result = await executeOnboarding({
+    plan,
+    execution,
+    state,
+    adapter: harness.adapter,
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.verification.valid, true);
+  assert.deepEqual(
+    harness.state.environments.map((environment) => environment.name).sort(),
+    ['azure-provisioning', 'azure-what-if'],
+  );
+  const provisioningEnv = harness.state.environments.find(
+    (environment) => environment.name === 'azure-provisioning',
+  );
+  assert.equal(provisioningEnv.protection_rules.length, 1);
+  assert.equal(provisioningEnv.protection_rules[0].type, 'required_reviewers');
+  assert.deepEqual(provisioningEnv.protection_rules[0].reviewers, [
+    { type: 'User', id: 4321 },
+  ]);
+  for (const environment of harness.state.environments) {
+    assert.deepEqual(harness.state.branchPolicies[environment.name], [
+      { name: 'main', type: 'branch' },
+    ]);
+  }
+  assert.equal(harness.state.appRegistrations.length, 2);
+  assert.equal(harness.state.servicePrincipals.length, 2);
+  assert.equal(
+    Object.values(harness.state.federatedCredentials).flat().length,
+    2,
+  );
+  assert.equal(Object.keys(harness.state.roleDefinitions).length, 2);
+  assert.equal(Object.values(harness.state.roleAssignments).flat().length, 2);
+  assert.equal(
+    harness.state.secretValues['azure-what-if'].AZURE_WHAT_IF_AZURE_CLIENT_ID,
+    harness.state.appRegistrations.find(
+      (entry) => entry.displayName === 'azure-what-if-deployer',
+    ).appId,
+  );
+  assert.equal(
+    harness.state.secretValues['azure-provisioning']
+      .AZURE_PROVISIONING_AZURE_TENANT_ID,
+    TEST_TENANT,
+  );
+  assert.equal(
+    harness.state.secretValues['azure-provisioning']
+      .AZURE_PROVISIONING_AZURE_SUBSCRIPTION_ID,
+    TEST_SUBSCRIPTION,
+  );
+  for (const assignment of Object.values(
+    harness.state.roleAssignments,
+  ).flat()) {
+    assert.equal(assignment.scope, `/subscriptions/${TEST_SUBSCRIPTION}`);
+  }
+
+  const rerunState = await collectOnboardingState({
+    plan,
+    adapter: harness.adapter,
+  });
+  const rerunExecution = createOnboardingExecution({
+    plan,
+    state: rerunState,
+  });
+  assert.equal(rerunExecution.valid, true);
+  assert.equal(rerunExecution.actions.length, 0);
+  assert.equal(harness.state.appRegistrations.length, 2);
+  assert.equal(harness.state.servicePrincipals.length, 2);
+  assert.equal(Object.keys(harness.state.roleDefinitions).length, 2);
+});
+
+test('infrastructure bootstrap supports authorized provider scopes and partial recovery', async (t) => {
+  const dir = withBaseWorkspace(t);
+  const options = parseOnboardingArgs([
+    '--infrastructure',
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--repository',
+    TEST_REPOSITORY,
+    '--workspace-root',
+    dir,
+    '--provisioning-reviewer',
+    'owner-login',
+    '--authorize-provider-permissions',
+    '--apply',
+  ]);
+  const plan = buildOnboardingPlan({
+    appName: null,
+    options,
+    workspaceRoot: dir,
+  });
+  validateOnboardingPlan(plan);
+  const harness = createFakeOnboardingAdapter({
+    users: { 'owner-login': 4321 },
+  });
+  harness.failNext('setEnvironmentSecret');
+  const initialState = await collectOnboardingState({
+    plan,
+    adapter: harness.adapter,
+  });
+  const first = await executeOnboarding({
+    plan,
+    execution: createOnboardingExecution({
+      plan,
+      state: initialState,
+    }),
+    state: initialState,
+    adapter: harness.adapter,
+  });
+  assert.equal(first.status, 'failed');
+  assert.match(first.resumeCommand, /--infrastructure/);
+  assert.equal(first.resumeCommand.includes('secret'), false);
+
+  const retryState = await collectOnboardingState({
+    plan,
+    adapter: harness.adapter,
+  });
+  const retryExecution = createOnboardingExecution({
+    plan,
+    state: retryState,
+  });
+  assert.equal(retryExecution.valid, true);
+  assert.ok(
+    retryExecution.actions.some(
+      (action) => action.type === 'set_environment_secret',
+    ),
+  );
+  const completed = await executeOnboarding({
+    plan,
+    execution: retryExecution,
+    state: retryState,
+    adapter: harness.adapter,
+  });
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.verification.valid, true);
+  assert.equal(harness.state.appRegistrations.length, 2);
+  assert.equal(Object.keys(harness.state.roleDefinitions).length, 6);
+  const provisioningPrincipal = harness.state.servicePrincipals.find(
+    (entry) =>
+      entry.appId ===
+      harness.state.appRegistrations.find(
+        (registration) =>
+          registration.displayName === 'azure-provisioning-deployer',
+      ).appId,
+  );
+  const assignments = harness.state.roleAssignments[provisioningPrincipal.id];
+  assert.equal(assignments.length, 5);
+  assert.equal(
+    assignments.filter(
+      (assignment) =>
+        assignment.scope === `/subscriptions/${TEST_SUBSCRIPTION}`,
+    ).length,
+    1,
+  );
+  assert.equal(
+    assignments.filter((assignment) =>
+      assignment.scope.includes('/resourceGroups/'),
+    ).length,
+    4,
+  );
+  for (const binding of plan.identities[1].additionalRbac) {
+    assert.ok(
+      assignments.some(
+        (assignment) =>
+          assignment.scope === binding.assignmentScope &&
+          assignment.roleDefinitionId === binding.roleDefinitionId,
+      ),
+    );
+  }
+});
+
+test('infrastructure bootstrap preflight and what-if are read-only and skip Bicep analysis', async (t) => {
+  const dir = withBaseWorkspace(t);
+  const liveArgs = [
+    '--infrastructure',
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--repository',
+    TEST_REPOSITORY,
+    '--workspace-root',
+    dir,
+    '--provisioning-reviewer',
+    'owner-login',
+  ];
+  const harness = createFakeOnboardingAdapter({
+    users: { 'owner-login': 4321 },
+  });
+  const preflight = await runOnboarding({
+    options: parseOnboardingArgs([...liveArgs, '--preflight']),
+    adapter: harness.adapter,
+  });
+  assert.equal(preflight.status, 'ready');
+  assert.equal(preflight.plan.kind, 'infrastructure-bootstrap');
+  assert.equal(preflight.plan.resources, null);
+  assert.ok(preflight.actions.length > 0);
+  assert.equal(
+    harness.calls.some((call) => MUTATING_METHODS.has(call.method)),
+    false,
+  );
+
+  const whatIf = await runOnboarding({
+    options: parseOnboardingArgs([...liveArgs, '--what-if']),
+    adapter: harness.adapter,
+  });
+  assert.equal(whatIf.status, 'ready');
+  assert.equal(whatIf.whatIf.skipped, true);
+  assert.match(whatIf.whatIf.reason, /infrastructure what-if workflow/);
+  assert.equal(
+    harness.calls.some(
+      (call) =>
+        MUTATING_METHODS.has(call.method) || call.method === 'runBicepWhatIf',
+    ),
+    false,
+  );
+  assert.throws(
+    () =>
+      validateOnboardingOptions(
+        parseOnboardingArgs([
+          '--infrastructure',
+          '--app',
+          'my-app',
+          '--workspace-root',
+          dir,
+        ]),
+      ),
+    /cannot be combined with --app/,
+  );
+});
+
+test('infrastructure bootstrap without reviewer refuses protected environment creation', async (t) => {
+  const dir = withBaseWorkspace(t);
+  const options = parseOnboardingArgs([
+    '--infrastructure',
+    '--subscription',
+    TEST_SUBSCRIPTION,
+    '--repository',
+    TEST_REPOSITORY,
+    '--workspace-root',
+    dir,
+    '--apply',
+  ]);
+  const plan = buildOnboardingPlan({
+    appName: null,
+    options,
+    workspaceRoot: dir,
+  });
+  validateOnboardingPlan(plan);
+  const harness = createFakeOnboardingAdapter();
+  const state = await collectOnboardingState({
+    plan,
+    adapter: harness.adapter,
+  });
+  const execution = createOnboardingExecution({ plan, state });
+  assert.equal(execution.valid, false);
+  assert.match(
+    execution.conflicts.join(' '),
+    /Protected environment 'azure-provisioning' must be created/,
+  );
+  assert.equal(
+    harness.calls.some((call) => MUTATING_METHODS.has(call.method)),
     false,
   );
 });
