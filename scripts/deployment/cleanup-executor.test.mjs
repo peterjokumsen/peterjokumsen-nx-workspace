@@ -132,9 +132,18 @@ test('existing preview is deleted and missing delete target is idempotent succes
   assert.equal(result.status, 'deleted');
   assert.equal(result.deleted, true);
   assert.equal(deleted.calls.length, 2);
+  assert.ok(deleted.calls[1].includes('--method'));
   assert.ok(deleted.calls[1].includes('delete'));
-  assert.ok(deleted.calls[1].includes('--environment-name'));
-  assert.ok(deleted.calls[1].includes('42'));
+  assert.ok(
+    deleted.calls[1].some(
+      (arg) =>
+        typeof arg === 'string' &&
+        arg.includes('/resourceGroups/bb-score-swa-rg/') &&
+        arg.includes(
+          '/providers/Microsoft.Web/staticSites/bb-score-static-web-app/builds/42?api-version=2024-04-01',
+        ),
+    ),
+  );
 
   const racedDelete = fakeAz((args) =>
     args.includes('list')
@@ -322,17 +331,27 @@ test('cleanup targets exact PR native preview on the same app SWA, never product
     });
     assert.equal(calls.length, 2);
     for (const args of calls) {
-      assert.ok(args.includes(scenario.swaName));
-      assert.ok(args.includes(scenario.resourceGroup));
+      const command = args.join(' ');
+      assert.ok(command.includes(scenario.swaName));
+      assert.ok(command.includes(scenario.resourceGroup));
       for (const forbidden of scenario.forbidden) {
-        assert.ok(!args.includes(forbidden));
+        assert.ok(!command.includes(forbidden));
       }
     }
     assert.ok(
       calls[0].some((arg) => arg.includes(`[?name=='${scenario.prNumber}']`)),
     );
-    assert.ok(calls[1].includes('--environment-name'));
-    assert.ok(calls[1].includes(String(scenario.prNumber)));
+    assert.ok(calls[1].includes('--method'));
+    assert.ok(calls[1].includes('delete'));
+    assert.ok(
+      calls[1].some(
+        (arg) =>
+          typeof arg === 'string' &&
+          arg.includes(
+            `/${scenario.swaName}/builds/${scenario.prNumber}?api-version=2024-04-01`,
+          ),
+      ),
+    );
   }
 });
 
