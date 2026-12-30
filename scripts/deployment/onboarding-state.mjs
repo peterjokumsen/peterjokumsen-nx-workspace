@@ -567,37 +567,38 @@ function evaluateIdentity({
   );
 }
 
-export async function collectOnboardingState({ plan, adapter }) {
-  const account = await adapter.getAccount({
-    subscriptionId: plan.target.subscriptionId,
-  });
+async function collectResources({ plan, adapter }) {
+  const subscriptionId = plan.target.subscriptionId;
   const resourceGroup = plan.resources?.resourceGroup
     ? await adapter.showResourceGroup({
-        subscriptionId: plan.target.subscriptionId,
+        subscriptionId,
         name: plan.resources.resourceGroup.name,
       })
     : null;
   const staticWebApp = plan.resources?.staticWebApp
     ? await adapter.showStaticWebApp({
-        subscriptionId: plan.target.subscriptionId,
+        subscriptionId,
         resourceGroup: plan.resources.resourceGroup.name,
         name: plan.resources.staticWebApp.name,
       })
     : null;
-  const environments = await adapter.listEnvironments({
-    repository: plan.target.repository,
-  });
+  return { resourceGroup, staticWebApp };
+}
+
+async function collectGithubState({ plan, adapter }) {
+  const repository = plan.target.repository;
+  const environments = await adapter.listEnvironments({ repository });
   const branchPolicies = {};
   for (const environment of environments) {
     if (environment.deployment_branch_policy?.custom_branch_policies === true) {
       branchPolicies[environment.name] = await adapter.listBranchPolicies({
-        repository: plan.target.repository,
+        repository,
         environment: environment.name,
       });
     }
   }
   const repositorySecrets = await adapter.listRepositorySecrets({
-    repository: plan.target.repository,
+    repository,
   });
   const environmentSecrets = {};
   for (const desired of plan.environments) {
@@ -606,13 +607,23 @@ export async function collectOnboardingState({ plan, adapter }) {
     );
     environmentSecrets[desired.name] = exists
       ? await adapter.listEnvironmentSecrets({
-          repository: plan.target.repository,
+          repository,
           environment: desired.name,
         })
       : [];
   }
+  return {
+    repository,
+    environments,
+    branchPolicies,
+    repositorySecrets,
+    environmentSecrets,
+  };
+}
+
+async function collectRoleDefinitions({ identities, adapter }) {
   const roleDefinitions = {};
-  for (const identity of plan.identities) {
+  for (const identity of identities) {
     for (const binding of getRbacBindings(identity)) {
       roleDefinitions[binding.roleDefinitionGuid] =
         await adapter.listRoleDefinitions({
@@ -620,57 +631,69 @@ export async function collectOnboardingState({ plan, adapter }) {
         });
     }
   }
-  const identities = {};
-  for (const identity of plan.identities) {
-    const appRegistrations = await adapter.listAppRegistrations({
-      displayName: identity.identityName,
+  return roleDefinitions;
+}
+
+async function collectIdentityState({ identity, adapter, roleDefinitions }) {
+  const appRegistrations = await adapter.listAppRegistrations({
+    displayName: identity.identityName,
+  });
+  const appRegistration =
+    appRegistrations.length === 1 ? appRegistrations[0] : null;
+  let servicePrincipals = [];
+  let federatedCredentials = [];
+  let roleAssignments = [];
+  if (appRegistration) {
+    servicePrincipals = await adapter.listServicePrincipals({
+      appId: appRegistration.appId,
     });
-    const appRegistration =
-      appRegistrations.length === 1 ? appRegistrations[0] : null;
-    let servicePrincipals = [];
-    let federatedCredentials = [];
-    let roleAssignments = [];
-    if (appRegistration) {
-      servicePrincipals = await adapter.listServicePrincipals({
-        appId: appRegistration.appId,
+    federatedCredentials = await adapter.listFederatedCredentials({
+      appObjectId: appRegistration.id ?? appRegistration.appId,
+    });
+    if (servicePrincipals.length === 1) {
+      roleAssignments = await adapter.listRoleAssignments({
+        principalId: servicePrincipals[0].id,
       });
-      federatedCredentials = await adapter.listFederatedCredentials({
-        appObjectId: appRegistration.id ?? appRegistration.appId,
-      });
-      if (servicePrincipals.length === 1) {
-        roleAssignments = await adapter.listRoleAssignments({
-          principalId: servicePrincipals[0].id,
-        });
-      }
     }
-    identities[identity.identityName] = {
-      identityName: identity.identityName,
-      appRegistrations,
-      appRegistration,
-      servicePrincipals,
-      federatedCredentials,
-      roleAssignments,
-      roleDefinitions: Object.fromEntries(
-        getRbacBindings(identity).map((binding) => [
-          binding.roleDefinitionGuid,
-          roleDefinitions[binding.roleDefinitionGuid] ?? [],
-        ]),
-      ),
-    };
   }
   return {
-    account,
-    resourceGroup,
-    staticWebApp,
-    github: {
-      repository: plan.target.repository,
-      environments,
-      branchPolicies,
-      repositorySecrets,
-      environmentSecrets,
-    },
-    identities,
+    identityName: identity.identityName,
+    appRegistrations,
+    appRegistration,
+    servicePrincipals,
+    federatedCredentials,
+    roleAssignments,
+    roleDefinitions: Object.fromEntries(
+      getRbacBindings(identity).map((binding) => [
+        binding.roleDefinitionGuid,
+        roleDefinitions[binding.roleDefinitionGuid] ?? [],
+      ]),
+    ),
   };
+}
+
+export async function collectOnboardingState({ plan, adapter }) {
+  const account = await adapter.getAccount({
+    subscriptionId: plan.target.subscriptionId,
+  });
+  const { resourceGroup, staticWebApp } = await collectResources({
+    plan,
+    adapter,
+  });
+  const github = await collectGithubState({ plan, adapter });
+  const roleDefinitions = await collectRoleDefinitions({
+    identities: plan.identities,
+    adapter,
+  });
+  const identities = {};
+  for (const identity of plan.identities) {
+    identities[identity.identityName] = await collectIdentityState({
+      identity,
+      adapter,
+      roleDefinitions,
+    });
+  }
+  return { account, resourceGroup, staticWebApp, github, identities };
 }
 
 export function createOnboardingExecution({ plan, state }) {

@@ -158,6 +158,12 @@ export function createCliOnboardingAdapter({
     return JSON.parse(result.stdout);
   };
   return {
+    async getAzureCliVersion() {
+      const payload = azJson(['version', '--output', 'json']);
+      return (
+        payload?.['azure-cli'] ?? payload?.azureCli ?? payload?.version ?? null
+      );
+    },
     async getAccount({ subscriptionId }) {
       const raw = azJson([
         'account',

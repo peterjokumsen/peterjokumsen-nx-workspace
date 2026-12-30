@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
@@ -112,9 +111,9 @@ export function computeTemplateDigest(workspaceRoot, templatePath) {
 }
 
 export function parseVersion(version) {
-  const match = String(version ?? '')
-    .trim()
-    .match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(
+    String(version ?? '').trim(),
+  );
   if (!match) {
     throw new Error(`Unsupported Azure CLI version '${String(version)}'.`);
   }
@@ -150,7 +149,7 @@ function redactText(value) {
       '[redacted-id]',
     )
     .replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[redacted-email]')
-    .replace(/\b(?:[A-Za-z0-9+/]{24,}={0,2}|[0-9a-f]{32,})\b/gi, '[redacted]')
+    .replace(/\b(?:[a-z0-9+/]{24,}={0,2}|[0-9a-f]{32,})\b/gi, '[redacted]')
     .trim()
     .slice(0, 240);
 }
@@ -168,13 +167,18 @@ function extractChangeArray(payload) {
   return null;
 }
 
+function extractArray(source, key) {
+  if (Array.isArray(source?.[key])) {
+    return source[key];
+  }
+  if (Array.isArray(source?.properties?.[key])) {
+    return source.properties[key];
+  }
+  return [];
+}
+
 function extractDiagnostics(payload) {
-  const raw = Array.isArray(payload?.diagnostics)
-    ? payload.diagnostics
-    : Array.isArray(payload?.properties?.diagnostics)
-      ? payload.properties.diagnostics
-      : [];
-  return raw
+  return extractArray(payload, 'diagnostics')
     .map((entry) =>
       redactText(
         isRecord(entry)
@@ -186,11 +190,7 @@ function extractDiagnostics(payload) {
 }
 
 function extractPropertyPaths(change) {
-  const delta = Array.isArray(change?.delta)
-    ? change.delta
-    : Array.isArray(change?.properties?.delta)
-      ? change.properties.delta
-      : [];
+  const delta = extractArray(change, 'delta');
   return [
     ...new Set(
       delta
@@ -271,23 +271,11 @@ function isFailedPayload(payload) {
   return false;
 }
 
-export function classifyWhatIfResult({
-  payload,
-  binding,
-  infrastructureChanged = true,
-}) {
-  const diagnostics = extractDiagnostics(payload);
-  const rawChanges = extractChangeArray(payload);
+function summarizeWhatIfChanges({ rawChanges, binding, diagnostics }) {
   let incomplete = false;
   let destructive = false;
   let missing = false;
   const changeSummary = [];
-  if (!rawChanges || isFailedPayload(payload)) {
-    incomplete = true;
-    if (diagnostics.length === 0) {
-      diagnostics.push('What-if response omitted verifiable change analysis.');
-    }
-  }
   for (const rawChange of rawChanges ?? []) {
     const change = normalizeChange(rawChange);
     if (change.invalid) {
@@ -315,26 +303,57 @@ export function classifyWhatIfResult({
       `${right.resourceId}:${right.changeType}`,
     ),
   );
-  const notable = changeSummary.some(
+  return { incomplete, destructive, missing, changeSummary };
+}
+
+function whatIfClassification({
+  incomplete,
+  missing,
+  notable,
+  infrastructureChanged,
+}) {
+  if (incomplete) {
+    return 'indeterminate';
+  }
+  if (!notable) {
+    return 'verified-no-op';
+  }
+  if (missing) {
+    return 'missing';
+  }
+  return infrastructureChanged === false ? 'drifted' : 'changed';
+}
+
+export function classifyWhatIfResult({
+  payload,
+  binding,
+  infrastructureChanged = true,
+}) {
+  const diagnostics = extractDiagnostics(payload);
+  const rawChanges = extractChangeArray(payload);
+  const failed = !rawChanges || isFailedPayload(payload);
+  if (failed && diagnostics.length === 0) {
+    diagnostics.push('What-if response omitted verifiable change analysis.');
+  }
+  const changes = summarizeWhatIfChanges({
+    rawChanges,
+    binding,
+    diagnostics,
+  });
+  const incomplete = failed || changes.incomplete;
+  const notable = changes.changeSummary.some(
     (change) => !NOOP_CHANGE_TYPES.has(change.changeType),
   );
-  let classification;
-  if (incomplete) {
-    classification = 'indeterminate';
-  } else if (!notable) {
-    classification = 'verified-no-op';
-  } else if (missing) {
-    classification = 'missing';
-  } else if (infrastructureChanged === false) {
-    classification = 'drifted';
-  } else {
-    classification = 'changed';
-  }
   return {
-    classification,
+    classification: whatIfClassification({
+      incomplete,
+      missing: changes.missing,
+      notable,
+      infrastructureChanged,
+    }),
     incomplete,
-    destructive,
-    changeSummary,
+    destructive: changes.destructive,
+    changeSummary: changes.changeSummary,
     diagnostics: [...new Set(diagnostics)].slice(0, 25),
   };
 }
@@ -358,7 +377,7 @@ export function getInfrastructureTargets({ config, manifest }) {
   }
   const targets = [];
   const skipped = [];
-  for (const name of [...new Set(candidateNames)]) {
+  for (const name of new Set(candidateNames)) {
     const app = getApplication(config, name);
     if (!app.enabled) {
       skipped.push({ app: name, reason: 'Application is disabled.' });
@@ -965,8 +984,7 @@ export async function provisionInfrastructurePlan({
   });
   assert(
     resourceGroup &&
-      swa &&
-      swa.skuName === 'Free' &&
+      swa?.skuName === 'Free' &&
       (swa.skuTier ?? 'Free') === 'Free' &&
       swa.stagingEnvironmentPolicy === plan.resource.stagingEnvironmentPolicy,
     'Provisioned infrastructure failed post-provision verification.',
@@ -984,39 +1002,48 @@ export async function provisionInfrastructurePlan({
   };
 }
 
-function renderSummary(result) {
-  const lines = [
-    '### Infrastructure plan 🏗️',
-    '',
-    `- Commit: \`${result.source.commitSha}\``,
-    `- Subscription: \`${result.target.subscriptionId}\``,
-    `- Classification: ${result.rejected ? 'rejected/incomplete' : result.hasChanges ? 'changes require review' : 'verified no-op'}`,
-    '',
-    '| Application | Classification | Changes | Destructive | Incomplete |',
-    '| --- | --- | --- | --- | --- |',
-  ];
+function summaryStatus(result) {
+  if (result.rejected) {
+    return 'rejected/incomplete';
+  }
+  return result.hasChanges ? 'changes require review' : 'verified no-op';
+}
+
+function renderPlanTable(result) {
+  const rows = [];
   for (const entry of result.plans) {
-    lines.push(
-      `| ${entry.app} | ${entry.classification} | ${entry.changeCount} | ${entry.destructive ? 'yes' : 'no'} | ${entry.incomplete ? 'yes' : 'no'} |`,
+    const destructive = entry.destructive ? 'yes' : 'no';
+    const incomplete = entry.incomplete ? 'yes' : 'no';
+    rows.push(
+      `| ${entry.app} | ${entry.classification} | ${entry.changeCount} | ${destructive} | ${incomplete} |`,
     );
   }
   for (const skipped of result.skipped ?? []) {
-    lines.push(`| ${skipped.app} | skipped | 0 | no | no |`);
+    rows.push(`| ${skipped.app} | skipped | 0 | no | no |`);
   }
-  if (result.plans.some((entry) => entry.plan.changeSummary.length > 0)) {
-    lines.push('', '#### Redacted change summary', '');
-    for (const entry of result.plans) {
-      if (entry.plan.changeSummary.length === 0) {
-        continue;
-      }
-      lines.push(`- ${entry.app}`);
-      for (const change of entry.plan.changeSummary) {
-        lines.push(
-          `  - ${change.changeType}: ${change.resourceId}${change.propertyPaths.length ? ` (${change.propertyPaths.join(', ')})` : ''}`,
-        );
-      }
+  return rows;
+}
+
+function renderChangeSummaries(result) {
+  const lines = [];
+  for (const entry of result.plans) {
+    if (entry.plan.changeSummary.length === 0) {
+      continue;
+    }
+    lines.push(`- ${entry.app}`);
+    for (const change of entry.plan.changeSummary) {
+      const properties =
+        change.propertyPaths.length > 0
+          ? ' (' + change.propertyPaths.join(', ') + ')'
+          : '';
+      lines.push(`  - ${change.changeType}: ${change.resourceId}${properties}`);
     }
   }
+  return lines;
+}
+
+function renderDiagnostics(result) {
+  const lines = [];
   for (const entry of result.plans) {
     if (entry.plan.diagnostics.length === 0) {
       continue;
@@ -1026,6 +1053,26 @@ function renderSummary(result) {
       lines.push(`- ${diagnostic}`);
     }
   }
+  return lines;
+}
+
+function renderSummary(result) {
+  const lines = [
+    '### Infrastructure plan 🏗️',
+    '',
+    `- Commit: \`${result.source.commitSha}\``,
+    `- Subscription: \`${result.target.subscriptionId}\``,
+    `- Classification: ${summaryStatus(result)}`,
+    '',
+    '| Application | Classification | Changes | Destructive | Incomplete |',
+    '| --- | --- | --- | --- | --- |',
+    ...renderPlanTable(result),
+  ];
+  const changeSummaries = renderChangeSummaries(result);
+  if (changeSummaries.length > 0) {
+    lines.push('', '#### Redacted change summary', '', ...changeSummaries);
+  }
+  lines.push(...renderDiagnostics(result));
   return `${lines.join('\n')}\n`;
 }
 
@@ -1052,17 +1099,8 @@ function readPlanFile(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-function runCheckCli() {
-  const result = spawnSync('az', ['version', '--output', 'json'], {
-    encoding: 'utf8',
-  });
-  if (result.status !== 0) {
-    throw new Error(
-      `Unable to determine Azure CLI version: ${String(result.stderr || result.error?.message || '').trim()}`,
-    );
-  }
-  const payload = JSON.parse(result.stdout);
-  const version = payload['azure-cli'] ?? payload.azureCli ?? payload.version;
+async function runCheckCli() {
+  const version = await createCliOnboardingAdapter().getAzureCliVersion();
   const supported = assertSupportedAzureCliVersion(version);
   process.stdout.write(
     `${JSON.stringify({ supported: true, version: supported, minimum: MINIMUM_AZURE_CLI_VERSION })}\n`,
@@ -1178,7 +1216,7 @@ async function runCli(argv) {
   const { mode, options } = parseModeArgs(argv);
   switch (mode) {
     case 'check-cli':
-      runCheckCli();
+      await runCheckCli();
       return;
     case 'plan':
       await handlePlanMode(options);

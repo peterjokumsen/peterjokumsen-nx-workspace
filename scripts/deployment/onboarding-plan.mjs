@@ -521,11 +521,10 @@ function buildInfrastructureBootstrapPlan({ options, workspaceRoot }) {
     `Bicep template '${config.infrastructure.template}' is missing from the workspace.`,
   );
   const matrix = validateIdentityMatrix(config);
+  const operationOrder = (entry) => (entry.operation === 'what-if' ? 0 : 1);
   const matrixEntries = matrix
     .filter((entry) => entry.app === 'infrastructure')
-    .sort((left, right) =>
-      left.operation === 'what-if' ? -1 : right.operation === 'what-if' ? 1 : 0,
-    );
+    .sort((left, right) => operationOrder(left) - operationOrder(right));
   assert(
     matrixEntries.length === 2,
     'Infrastructure identity matrix must provide what-if and provisioning identities.',

@@ -237,12 +237,15 @@ jobs:
           set -euo pipefail
           case "$APP" in
             ""|*[!a-z0-9-]*) echo "::error::Invalid app input."; exit 1 ;;
+            *) ;;
           esac
           case "$SUBSCRIPTION" in
             ""|*[!A-Za-z0-9._-]*) echo "::error::Invalid subscription input."; exit 1 ;;
+            *) ;;
           esac
           case "$PLAN_RUN_ID" in
             ""|*[!0-9]*) echo "::error::Invalid plan run id input."; exit 1 ;;
+            *) ;;
           esac
 
       - name: 'Verify plan workflow run provenance 🔎'
