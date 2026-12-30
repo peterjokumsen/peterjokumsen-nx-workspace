@@ -78,27 +78,56 @@ Preview the credential-free plan first:
 
 ```bash
 SUB=$(az group show --name blog-swa-rg --query id -o tsv | cut -d/ -f3)
-pnpm run deployment:reconcile-rbac --subscription "$SUB"
+TENANT=$(az account show --subscription "$SUB" --query tenantId -o tsv)
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT"
 ```
 
-Apply only after owner review; add `--authorize-provider-permissions` only if
-the owner separately authorizes those target-RG provider write roles (Family
-Quest is excluded and remains live-disabled):
+Review exact proposed role actions, immutable role/identity IDs and existing
+assignments before approval with the read-only live reconciliation mode. This
+performs Azure read calls only: it validates that the active subscription and
+tenant match `--subscription` and `--tenant`, rejects duplicate role
+definitions or identities, rejects collisions with unrelated roles, and lists
+the existing assignments that a role definition update would affect (including
+existing deployment identities; Family Quest assignments fail closed):
 
 ```bash
-pnpm run deployment:reconcile-rbac --subscription "$SUB" --apply
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" --live
+# Add --authorize-provider-permissions only after separate owner approval of
+# target-RG provider writes (Family Quest remains excluded):
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" \
+  --authorize-provider-permissions --live
+```
+
+Apply only after owner review of the live reconciliation output; add
+`--authorize-provider-permissions` only if the owner separately authorizes
+those target-RG provider write roles (Family Quest is excluded and remains
+live-disabled):
+
+```bash
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" --apply
 # Provider roles are a separately reviewed owner gate:
-pnpm run deployment:reconcile-rbac --subscription "$SUB" \
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" \
   --authorize-provider-permissions --apply
 ```
 
-The script is idempotent: it updates role definitions with `az rest` PUT and
-only creates missing role assignments. Verify afterward:
+The script validates the complete live plan and target tenant/subscription
+before any mutation. It is idempotent: it only updates drifted managed custom
+role definitions by immutable role ID, creates missing managed roles, and
+creates missing assignments for `nx-azure-provisioning` using the resolved
+immutable role definition ID. Unrelated roles, existing deployment identity
+assignments and Family Quest are never modified or deleted. No-op roles and
+assignments are left untouched. Verify afterward:
 
 ```bash
 az role definition list --custom-role --subscription "$SUB" \
-  --query '[].{name:roleName,actions:permissions[0].actions,scopes:assignableScopes}'
-az role assignment list --all --subscription "$SUB"
+  --query '[].{id:id,name:name,roleName:roleName,actions:permissions[0].actions,scopes:assignableScopes}'
+az role assignment list --all --subscription "$SUB" \
+  --query '[].{id:id,principalId:principalId,roleDefinitionId:roleDefinitionId,scope:scope}'
 node scripts/deployment/route-deployment.mjs preflight
 node scripts/deployment/route-deployment.mjs preflight-provisioning
 ```

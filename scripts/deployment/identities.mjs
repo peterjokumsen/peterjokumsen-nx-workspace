@@ -23,6 +23,44 @@ const PREVIEW_ENVIRONMENT_ACTIONS = [
   'Microsoft.Web/staticSites/builds/delete',
 ];
 
+export const SUPPORTED_AZURE_RBAC_ACTIONS = Object.freeze(
+  [
+    'Microsoft.Resources/subscriptions/read',
+    'Microsoft.Resources/subscriptions/resourceGroups/read',
+    'Microsoft.Resources/subscriptions/resourceGroups/write',
+    'Microsoft.Resources/deployments/read',
+    'Microsoft.Resources/deployments/write',
+    'Microsoft.Resources/deployments/operations/read',
+    'Microsoft.Resources/deployments/whatIf/action',
+    'Microsoft.Resources/deployments/validate/action',
+    STATIC_SITES_READ,
+    'Microsoft.Web/staticSites/write',
+    'Microsoft.Web/staticSites/config/write',
+    STATIC_SITES_LIST_SECRETS,
+    ...PREVIEW_ENVIRONMENT_ACTIONS,
+    'Microsoft.OperationalInsights/workspaces/read',
+    'Microsoft.OperationalInsights/workspaces/write',
+    'Microsoft.Insights/components/read',
+    'Microsoft.Insights/components/write',
+    'Microsoft.Network/dnsZones/read',
+    'Microsoft.Network/dnsZones/CNAME/read',
+    'Microsoft.Network/dnsZones/CNAME/write',
+  ].sort((left, right) => left.localeCompare(right)),
+);
+
+export function assertSupportedAzureRbacActions(actions, label) {
+  assert(
+    Array.isArray(actions) && actions.length > 0,
+    `${label} requires non-empty RBAC actions.`,
+  );
+  for (const action of actions) {
+    assert(
+      SUPPORTED_AZURE_RBAC_ACTIONS.includes(action),
+      `${label} contains unsupported Azure RBAC action '${action}'.`,
+    );
+  }
+}
+
 const INFRASTRUCTURE_IDENTITIES = Object.freeze({
   'what-if': Object.freeze({
     identityName: 'azure-what-if-deployer',
@@ -305,7 +343,7 @@ function assertResourceIsolation(config, matrix) {
 }
 
 function assertNoPrivilegedInfrastructureActions(actions, label) {
-  assert(actions.length > 0, `${label} requires least-privilege actions.`);
+  assertSupportedAzureRbacActions(actions, label);
   for (const action of actions) {
     assert(
       !action.includes('*') &&
@@ -413,6 +451,12 @@ export function validateIdentityMatrix(config) {
   const matrix = buildIdentityMatrix(config);
   assertUniqueMatrixEntries(matrix);
   assertResourceIsolation(config, matrix);
+  for (const entry of matrix) {
+    assertSupportedAzureRbacActions(
+      entry.permissions.rbacActions,
+      `Identity '${entry.identityName}'`,
+    );
+  }
   assertInfrastructureIdentities(config, matrix);
   return matrix;
 }

@@ -6,6 +6,7 @@ import { verifyAzureCredentials } from './credentials.mjs';
 import {
   buildIdentityMatrix,
   getEnvironmentSecretNames,
+  SUPPORTED_AZURE_RBAC_ACTIONS,
   validateIdentityMatrix,
 } from './identities.mjs';
 
@@ -87,17 +88,23 @@ test('identity matrix provides unique environment secrets for app SWA and infras
   }
   assert.equal(provisioning.permissions.providerPermissionSets.length, 2);
   const allActions = [
-    ...whatIf.permissions.rbacActions,
-    ...provisioning.permissions.rbacActions,
+    ...matrix.flatMap((entry) => entry.permissions.rbacActions),
     ...provisioning.permissions.providerPermissionSets.flatMap(
       (set) => set.actions,
     ),
   ];
+  for (const action of allActions) {
+    assert.ok(
+      SUPPORTED_AZURE_RBAC_ACTIONS.includes(action),
+      `Unsupported action in canonical matrix: ${action}`,
+    );
+  }
   for (const unsupported of [
     'Microsoft.Web/staticSites/builds/operationResults/read',
     'Microsoft.Web/staticSites/config/read',
   ]) {
     assert.ok(!allActions.includes(unsupported));
+    assert.ok(!SUPPORTED_AZURE_RBAC_ACTIONS.includes(unsupported));
   }
   for (const set of provisioning.permissions.providerPermissionSets) {
     assert.ok(
