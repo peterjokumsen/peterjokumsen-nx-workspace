@@ -86,6 +86,19 @@ test('identity matrix provides unique environment secrets for app SWA and infras
     );
   }
   assert.equal(provisioning.permissions.providerPermissionSets.length, 2);
+  const allActions = [
+    ...whatIf.permissions.rbacActions,
+    ...provisioning.permissions.rbacActions,
+    ...provisioning.permissions.providerPermissionSets.flatMap(
+      (set) => set.actions,
+    ),
+  ];
+  for (const unsupported of [
+    'Microsoft.Web/staticSites/builds/operationResults/read',
+    'Microsoft.Web/staticSites/config/read',
+  ]) {
+    assert.ok(!allActions.includes(unsupported));
+  }
   for (const set of provisioning.permissions.providerPermissionSets) {
     assert.ok(
       set.actions.every(

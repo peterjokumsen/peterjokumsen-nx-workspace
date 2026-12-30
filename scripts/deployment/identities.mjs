@@ -35,7 +35,6 @@ const INFRASTRUCTURE_IDENTITIES = Object.freeze({
       'Microsoft.Resources/deployments/whatIf/action',
       'Microsoft.Resources/deployments/validate/action',
       'Microsoft.Web/staticSites/read',
-      'Microsoft.Web/staticSites/config/read',
       'Microsoft.OperationalInsights/workspaces/read',
       'Microsoft.Insights/components/read',
       'Microsoft.Network/dnsZones/read',
@@ -61,7 +60,6 @@ const INFRASTRUCTURE_IDENTITIES = Object.freeze({
         actions: Object.freeze([
           'Microsoft.Web/staticSites/read',
           'Microsoft.Web/staticSites/write',
-          'Microsoft.Web/staticSites/config/read',
           'Microsoft.Web/staticSites/config/write',
           'Microsoft.OperationalInsights/workspaces/read',
           'Microsoft.OperationalInsights/workspaces/write',

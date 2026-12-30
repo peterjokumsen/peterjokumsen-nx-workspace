@@ -287,7 +287,7 @@ nothing in this stack authorizes Family Quest staging or preview activation.
      `what-if` matrix actions (management-plane reads plus
      `Microsoft.Resources/deployments/whatIf/action` and
      `Microsoft.Resources/deployments/validate/action`), including
-     `Microsoft.Web/staticSites/read`, static site config read,
+     `Microsoft.Web/staticSites/read`,
      `Microsoft.OperationalInsights/workspaces/read`,
      `Microsoft.Insights/components/read`, DNS zone/CNAME read and the
      subscription/resource-group/deployment reads. Never grant writes, deletes,
@@ -300,8 +300,8 @@ nothing in this stack authorizes Family Quest staging or preview activation.
      Contributor or any delete/RBAC/identity permission. Separately create
      scoped provider roles at each application resource group
      (`blog-swa-rg`, `bb-score-swa-rg`, `bullet-journal-swa-rg`, and the same
-     pattern for other registered apps as authorized) for static site/config and
-     App Insights/Log Analytics writes, and at `peterjokumsen-dns-rg` for DNS
+     pattern for other registered apps as authorized) for static site writes
+     and App Insights/Log Analytics writes, and at `peterjokumsen-dns-rg` for DNS
      CNAME read/write. Grant those provider roles only after separate target
      resource-group authorization; provisioning never receives broad provider
      write access at subscription scope.
