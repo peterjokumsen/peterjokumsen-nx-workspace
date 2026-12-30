@@ -21,7 +21,6 @@ const STATIC_SITES_LIST_SECRETS =
 const PREVIEW_ENVIRONMENT_ACTIONS = [
   'Microsoft.Web/staticSites/builds/read',
   'Microsoft.Web/staticSites/builds/delete',
-  'Microsoft.Web/staticSites/builds/operationResults/read',
 ];
 
 const INFRASTRUCTURE_IDENTITIES = Object.freeze({

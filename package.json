@@ -15,6 +15,7 @@
     "lint:secrets": "node scripts/run-optional-tool.mjs gitleaks detect --redact --verbose --source .",
     "lint:staged-secrets": "node scripts/check-staged-secrets.mjs",
     "deployment:setup": "node scripts/deployment/setup-deployment.mjs",
+    "deployment:reconcile-rbac": "node scripts/deployment/reconcile-rbac.mjs",
     "family-quest:setup:staging": "node scripts/family-quest-setup-staging.mjs",
     "family-quest:check:staging": "node -r @swc-node/register ts-libs/family-quest-local-dev/src/cli/local-staging.ts --check",
     "family-quest:dev:staging": "node scripts/family-quest-dev.mjs",
