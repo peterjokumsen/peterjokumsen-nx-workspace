@@ -593,3 +593,14 @@ live Family Quest staging resource is not represented in the current registry.
    place (deleting/recreating environments would lose approval policies).
 5. Confirm the previous CD run validates the originating CI manifest and that
    denied/skipped jobs request no approval or secrets.
+
+## Related deployment runbooks
+
+- [pull-request-target-review.md](pull-request-target-review.md) — security
+  review and scoped repository Actions policy exception for PR-close cleanup.
+- [owner-remediation.md](owner-remediation.md) — owner-approved, idempotent
+  commands for Actions policy, Azure RBAC reconciliation, provisioning approval
+  and integrity-key verification, plus gated legacy credential removal.
+- [live-acceptance.md](live-acceptance.md) — controlled live acceptance test
+  for affected-only deployment, native SWA previews, PR-close cleanup and
+  unaffected/Family Quest guardrails.
