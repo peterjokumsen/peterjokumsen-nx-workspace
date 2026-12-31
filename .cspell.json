@@ -40,6 +40,8 @@
     "Dsonar",
     "HOTSPOT",
     "SYSTEMROOT",
+    "autoscan",
+    "secretless",
     "pullrequest",
     "retargeted",
     "WINDIR",

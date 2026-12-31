@@ -327,6 +327,121 @@ jobs:
           verbose: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  # Gated SonarCloud scanner analysis migration.
+  # Disabled by default (SONAR_CI_ENABLED unset) so automatic analysis remains
+  # active until the owner-authorised cutover. Affected-only CI is unchanged.
+  # FREE/main-only support: stacked PRs whose base is not main and fork PRs skip
+  # explicitly instead of fabricating a PR target.
+  sonar:
+    needs: prepare_affected
+    if: |
+      vars.SONAR_CI_ENABLED == 'true' &&
+      github.event.action != 'closed' &&
+      (github.event_name == 'push' ||
+        (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.base.ref == 'main'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: 'Checkout exact candidate 📥'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.prepare_affected.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 'Install dependencies 📦'
+        uses: ./.github/actions/install-deps
+
+      - name: 'Prepare full-scope coverage 📊'
+        run: pnpm run sonar:coverage
+
+      - name: 'Authenticate to SonarCloud (secretless) 🔐'
+        id: auth
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: peterjokumsen_peterjokumsen-nx-workspace
+
+      - name: 'Verify SonarCloud CI capability 🔎'
+        id: preflight
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sonar-ci-evidence"
+          node scripts/sonar/ci-preflight.mjs \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --event "$EVENT_NAME" \
+            --repository "$REPOSITORY" \
+            --base-ref "$BASE_REF" \
+            --head-ref "$HEAD_REF" \
+            --head-repo "$HEAD_REPO" \
+            --pr-number "${PR_NUMBER:-}" \
+            --output "$RUNNER_TEMP/sonar-ci-evidence/preflight.json"
+
+      - name: 'SonarCloud analysis 🔍'
+        id: scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          # Kept in sync with config/sonar-scanner.json by contract tests.
+          scannerVersion: 8.5.0.16571
+          args: >
+            -Dsonar.organization=${{ steps.auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+            -Dsonar.scm.revision=${{ needs.prepare_affected.outputs.head_sha }}
+            -Dsonar.scanner.metadataFilePath=${{ runner.temp }}/sonar-report-task.txt
+
+      - name: 'Verify exact SonarCloud task and gate 🧾'
+        id: evidence
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.prepare_affected.outputs.head_sha }}
+          BASE_SHA: ${{ needs.prepare_affected.outputs.base_sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sonar-ci-evidence"
+          node scripts/sonar/ci-evidence.mjs \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --metadata "$RUNNER_TEMP/sonar-report-task.txt" \
+            --event "$EVENT_NAME" \
+            --repository "$REPOSITORY" \
+            --head-sha "$HEAD_SHA" \
+            --base-sha "$BASE_SHA" \
+            --base-ref "$BASE_REF" \
+            --head-ref "$HEAD_REF" \
+            --head-repo "$HEAD_REPO" \
+            --ref "$REF" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --pr-number "${PR_NUMBER:-}" \
+            --output "$RUNNER_TEMP/sonar-ci-evidence/evidence.json"
+
+      - name: 'Upload SonarCloud evidence 📤'
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sonar-ci-evidence
+          path: ${{ runner.temp }}/sonar-ci-evidence
+          if-no-files-found: warn
+          retention-days: 7
+
   # Bounded project-level matrix for affected opt-in E2E targets
   e2e_affected:
     needs: prepare_affected

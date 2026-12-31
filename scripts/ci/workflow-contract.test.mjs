@@ -34,6 +34,9 @@ const registry = JSON.parse(
 const packageJson = JSON.parse(
   readFileSync(join(workspaceRoot, 'package.json'), 'utf8'),
 );
+const sonarConfig = JSON.parse(
+  readFileSync(join(workspaceRoot, 'config', 'sonar-scanner.json'), 'utf8'),
+);
 const ciContractsProject = JSON.parse(
   readFileSync(join(workspaceRoot, 'tools', 'ci', 'project.json'), 'utf8'),
 );
@@ -1059,6 +1062,100 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(publish, /skip_publication=true/);
   assert.match(publish, /skip_publication != 'true'/);
   assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
+});
+
+test('gated Sonar CI migration job stays disabled by default with least privilege and pinned toolchain', () => {
+  const sonar = jobBlock(ci, 'sonar');
+  assert.match(sonar, /needs: prepare_affected/);
+  assert.match(sonar, /vars\.SONAR_CI_ENABLED == 'true'/);
+  assert.match(
+    sonar,
+    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  );
+  assert.match(sonar, /github\.event\.pull_request\.base\.ref == 'main'/);
+  assert.match(
+    sonar,
+    /permissions:\n      contents: read\n      id-token: write/,
+  );
+  assert.doesNotMatch(
+    sonar,
+    /write-all|pull_request_target|secrets\.|SONAR_TOKEN/,
+  );
+  assert.match(
+    sonar,
+    /actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6/,
+  );
+  assert.match(
+    sonar,
+    /ref: \$\{\{ needs\.prepare_affected\.outputs\.head_sha \}\}/,
+  );
+  assert.match(sonar, /fetch-depth: 0/);
+  assert.match(sonar, /persist-credentials: false/);
+  assert.match(sonar, /uses: \.\/\.github\/actions\/install-deps/);
+  assert.match(sonar, /pnpm run sonar:coverage/);
+  assert.match(
+    sonar,
+    /SonarSource\/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1\.2\.0/,
+  );
+  assert.match(sonar, /project-key: peterjokumsen_peterjokumsen-nx-workspace/);
+  assert.match(
+    sonar,
+    /SonarSource\/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9\.0\.0/,
+  );
+  assert.ok(sonar.includes(`scannerVersion: ${sonarConfig.scanner.version}`));
+  assert.match(
+    sonar,
+    /-Dsonar\.organization=\$\{\{ steps\.auth\.outputs\.organization \}\}/,
+  );
+  assert.match(
+    sonar,
+    /-Dsonar\.projectKey=\$\{\{ steps\.auth\.outputs\.project-key \}\}/,
+  );
+  assert.match(
+    sonar,
+    /-Dsonar\.scm\.revision=\$\{\{ needs\.prepare_affected\.outputs\.head_sha \}\}/,
+  );
+  assert.match(
+    sonar,
+    /-Dsonar\.scanner\.metadataFilePath=\$\{\{ runner\.temp \}\}\/sonar-report-task\.txt/,
+  );
+  assert.match(sonar, /scripts\/sonar\/ci-preflight\.mjs/);
+  assert.match(
+    sonar,
+    /--output "\$RUNNER_TEMP\/sonar-ci-evidence\/preflight\.json"/,
+  );
+  assert.match(sonar, /scripts\/sonar\/ci-evidence\.mjs/);
+  assert.match(sonar, /--head-sha "\$HEAD_SHA"/);
+  assert.match(sonar, /--base-ref "\$BASE_REF"/);
+  assert.match(sonar, /--head-repo "\$HEAD_REPO"/);
+  assert.match(sonar, /github\.event\.pull_request\.base\.ref \|\| 'main'/);
+  assert.match(sonar, /name: sonar-ci-evidence/);
+  assert.match(sonar, /if: always\(\) && !cancelled\(\)/);
+  assert.match(sonar, /retention-days: 7/);
+  assert.doesNotMatch(jobBlock(ci, 'test_and_lint'), /sonar/i);
+  assert.doesNotMatch(jobBlock(ci, 'publish_manifest'), /sonar/i);
+  assert.match(ci, /name: 'Repository checks 🔎'/);
+  assert.match(ci, /name: 'Nx project checks 🧪'/);
+});
+
+test('Sonar migration documentation preserves the owner gate and rollback procedure', () => {
+  const migration = readFileSync(
+    join(workspaceRoot, 'docs', 'sonar-migration.md'),
+    'utf8',
+  );
+  for (const required of [
+    'SONAR_CI_ENABLED',
+    'automatic analysis',
+    'Rollback',
+    'Secretless',
+    'quality gate',
+    '30-day',
+    'plan',
+    'owner',
+    'not activated',
+  ]) {
+    assert.match(migration, new RegExp(required, 'i'));
+  }
 });
 
 test('report config publishing is project-agnostic and aggregates visual evidence safely', () => {

@@ -33,3 +33,13 @@ export function createGitRunner(repoRoot) {
     return result.stdout.trim();
   };
 }
+
+export function createCaptureStream() {
+  return {
+    data: '',
+    write(chunk) {
+      this.data += String(chunk);
+      return true;
+    },
+  };
+}
