@@ -809,6 +809,46 @@ export function validateAzureTargetBeforeMutation({
   return account;
 }
 
+function resolveExistingRole({ role, existing }) {
+  assert(
+    existing.isCustom,
+    `Existing role definition '${role.roleName}' is not a custom role; refusing to modify an unrelated role.`,
+  );
+  assert(
+    existing.assignableScopes.length === 1 &&
+      normalize(existing.assignableScopes[0]) === normalize(role.scope),
+    `Existing role definition '${role.roleName}' assignable scopes ${JSON.stringify(existing.assignableScopes)} conflict with expected '${role.scope}'; refusing to modify an unrelated role.`,
+  );
+  const ownedByGuid =
+    normalize(existing.name) === normalize(role.deterministicGuid);
+  const ownedByDescription =
+    existing.description === role.description && role.description.length > 0;
+  assert(
+    ownedByGuid || ownedByDescription,
+    `Existing role definition '${role.roleName}' has no verified managed ownership (immutable id '${existing.name}' is not canonical and its description does not match the managed marker); refusing to modify an unowned role.`,
+  );
+  const proposedPermissions = canonicalPermissionBlocks(role);
+  const operation = permissionsEqual(
+    existing.permissionBlocks,
+    proposedPermissions,
+  )
+    ? 'no-op'
+    : 'update';
+  return {
+    role,
+    guid: existing.name,
+    operation,
+    ownership: ownedByGuid ? 'deterministic-id' : 'adopted-managed-description',
+    adopted: !ownedByGuid,
+    currentPermissions: existing.permissionBlocks,
+    proposedPermissions,
+    permissionDiff:
+      operation === 'update'
+        ? permissionDiff(existing.permissionBlocks, proposedPermissions)
+        : null,
+  };
+}
+
 function resolvePlannedRoleDefinitions({ plan, definitions }) {
   const resolutions = [];
   for (const role of plan.roleDefinitions) {
@@ -833,48 +873,10 @@ function resolvePlannedRoleDefinitions({ plan, definitions }) {
       matchingName.length === 1 || matchingGuid.length === 0,
       `Role definition '${role.roleName}' conflicts with an existing immutable role id.`,
     );
-    const proposedPermissions = canonicalPermissionBlocks(role);
     if (matchingName.length === 1) {
-      const existing = matchingName[0];
-      assert(
-        existing.isCustom,
-        `Existing role definition '${role.roleName}' is not a custom role; refusing to modify an unrelated role.`,
+      resolutions.push(
+        resolveExistingRole({ role, existing: matchingName[0] }),
       );
-      assert(
-        existing.assignableScopes.length === 1 &&
-          normalize(existing.assignableScopes[0]) === normalize(role.scope),
-        `Existing role definition '${role.roleName}' assignable scopes ${JSON.stringify(existing.assignableScopes)} conflict with expected '${role.scope}'; refusing to modify an unrelated role.`,
-      );
-      const ownedByGuid =
-        normalize(existing.name) === normalize(role.deterministicGuid);
-      const ownedByDescription =
-        existing.description === role.description &&
-        role.description.length > 0;
-      assert(
-        ownedByGuid || ownedByDescription,
-        `Existing role definition '${role.roleName}' has no verified managed ownership (immutable id '${existing.name}' is not canonical and its description does not match the managed marker); refusing to modify an unowned role.`,
-      );
-      const operation = permissionsEqual(
-        existing.permissionBlocks,
-        proposedPermissions,
-      )
-        ? 'no-op'
-        : 'update';
-      resolutions.push({
-        role,
-        guid: existing.name,
-        operation,
-        ownership: ownedByGuid
-          ? 'deterministic-id'
-          : 'adopted-managed-description',
-        adopted: !ownedByGuid,
-        currentPermissions: existing.permissionBlocks,
-        proposedPermissions,
-        permissionDiff:
-          operation === 'update'
-            ? permissionDiff(existing.permissionBlocks, proposedPermissions)
-            : null,
-      });
       continue;
     }
     resolutions.push({
@@ -884,7 +886,7 @@ function resolvePlannedRoleDefinitions({ plan, definitions }) {
       ownership: 'new-deterministic-id',
       adopted: false,
       currentPermissions: [],
-      proposedPermissions,
+      proposedPermissions: canonicalPermissionBlocks(role),
       permissionDiff: null,
     });
   }
