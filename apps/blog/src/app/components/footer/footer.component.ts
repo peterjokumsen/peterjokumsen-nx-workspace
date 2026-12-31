@@ -6,7 +6,7 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
   providers: [],
   template: `
     <footer>
-      <p>&copy; 2024 Peter Jokumsen. All rights reserved.</p>
+      <p>&copy; 2026 Peter Jokumsen. All rights reserved.</p>
     </footer>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
