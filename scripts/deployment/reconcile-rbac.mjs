@@ -1123,9 +1123,17 @@ function extractRoleDefinitionGuid(roleDefinitionId) {
   return match[1];
 }
 
+function trimTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function scopeInheritsTarget(ancestorScope, targetScope) {
-  const ancestor = normalize(ancestorScope).replace(/\/+$/g, '');
-  const target = normalize(targetScope).replace(/\/+$/g, '');
+  const ancestor = trimTrailingSlashes(normalize(ancestorScope));
+  const target = trimTrailingSlashes(normalize(targetScope));
   if (ancestor === '') {
     return true;
   }
