@@ -3,7 +3,7 @@ run-name: >-
   Report: ${{ github.event.workflow_run.display_title }}
   (CI #${{ github.event.workflow_run.run_number }})
 
-# Generates workspace CI and visual comparison reports via ci-reporting v0.4.1.
+# Generates workspace CI and visual comparison reports via ci-reporting v0.7.0.
 on:
   workflow_run:
     workflows: [CI]
@@ -28,12 +28,20 @@ jobs:
       contents: read
       actions: read
       checks: read
-    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.4.1
+    concurrency:
+      group: ci-report-pages-main
+      cancel-in-progress: false
+    uses: peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.7.0
     with:
       report_config_artifact_name: ci-report-config
-      ci_report_version: v0.4.1
+      ci_report_version: v0.7.0
       artifact_retention_days: '14'
       trusted_branch: main
+      existing_site_artifact_name: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && 'ci-report-site' || '' }}
+      discover_existing_site: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && 'true' || 'false' }}
+      retain_visual_evidence: 'true'
+      max_retained_projects: '50'
+      max_retained_age_days: '30'
 
   publish:
     name: Publish CI report to GitHub Pages
@@ -48,14 +56,12 @@ jobs:
       group: ci-report-pages-main
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    outputs:
+      skip_publication: ${{ steps.publication_guard.outputs.skip_publication }}
     permissions:
       contents: read
       actions: read
       pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: 'Verify latest trusted main source run'
         id: publication_guard
@@ -97,9 +103,26 @@ jobs:
         if: steps.publication_guard.outputs.skip_publication != 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: _site
 
+  deploy:
+    name: Deploy CI report to GitHub Pages
+    needs: publish
+    if: needs.publish.result == 'success' && needs.publish.outputs.skip_publication != 'true'
+    concurrency:
+      group: ci-report-pages-main
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
-        if: steps.publication_guard.outputs.skip_publication != 'true'
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

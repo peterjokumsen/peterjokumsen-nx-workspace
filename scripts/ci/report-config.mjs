@@ -266,6 +266,7 @@ export function buildCiReportConfig({
       expectedCoveragePath: 'visual/expected-coverage.json',
       workflows: ['ci-all.yml'],
       branch: 'main',
+      scope: 'affected',
       maxRuns: 30,
     };
   }

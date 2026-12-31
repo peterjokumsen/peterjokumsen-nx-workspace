@@ -1008,7 +1008,7 @@ test('cross-run downloads have explicit read permissions and runtime-compatible 
   );
 });
 
-test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitHub Pages', () => {
+test('CI report workflow pins ci-reporting v0.7.0 and publishes the site to GitHub Pages', () => {
   const reportWorkflow = readFileSync(
     join(workspaceRoot, '.github/workflows/ci-report.yml'),
     'utf8',
@@ -1016,9 +1016,9 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(reportWorkflow, /workflows: \[CI\]/);
   assert.match(
     reportWorkflow,
-    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.4\.1/,
+    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.7\.0/,
   );
-  assert.match(reportWorkflow, /ci_report_version: v0\.4\.1/);
+  assert.match(reportWorkflow, /ci_report_version: v0\.7\.0/);
   assert.match(reportWorkflow, /report_config_artifact_name: ci-report-config/);
   assert.match(reportWorkflow, /trusted_branch: main/);
   assert.match(reportWorkflow, /contents: read/);
@@ -1028,7 +1028,26 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(reportWorkflow, /id-token: write/);
   assert.match(reportWorkflow, /actions\/upload-pages-artifact@/);
   assert.match(reportWorkflow, /actions\/deploy-pages@/);
-  assert.match(reportWorkflow, /name: github-pages/);
+  assert.match(
+    reportWorkflow,
+    /name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+  );
+  assert.match(
+    reportWorkflow,
+    /artifact_name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+  );
+  const report = jobBlock(reportWorkflow, 'report');
+  assert.match(report, /group: ci-report-pages-main/);
+  assert.match(report, /cancel-in-progress: false/);
+  assert.match(report, /existing_site_artifact_name:/);
+  assert.match(report, /discover_existing_site:/);
+  assert.match(report, /retain_visual_evidence: 'true'/);
+  assert.match(report, /max_retained_projects: '50'/);
+  assert.match(report, /max_retained_age_days: '30'/);
+  assert.match(
+    report,
+    /permissions:\n      contents: read\n      actions: read\n      checks: read/,
+  );
   const publish = jobBlock(reportWorkflow, 'publish');
   const publishCondition = publish
     .split('    if: |\n')[1]
@@ -1047,6 +1066,9 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(publish, /cancel-in-progress: false/);
   assert.match(publish, /contents: read/);
   assert.match(publish, /actions: read/);
+  assert.match(publish, /pages: write/);
+  assert.doesNotMatch(publish, /id-token: write/);
+  assert.doesNotMatch(publish, /actions\/deploy-pages@/);
   assert.match(publish, /name: 'Verify latest trusted main source run'/);
   assert.match(
     publish,
@@ -1058,6 +1080,34 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(publish, /"\$latest_run_attempt" != "\$SOURCE_RUN_ATTEMPT"/);
   assert.match(publish, /skip_publication=true/);
   assert.match(publish, /skip_publication != 'true'/);
+  assert.match(
+    publish,
+    /outputs:\n      skip_publication: \$\{\{ steps\.publication_guard\.outputs\.skip_publication \}\}/,
+  );
+  const deploy = jobBlock(reportWorkflow, 'deploy');
+  assert.match(deploy, /needs: publish/);
+  assert.match(
+    deploy,
+    /needs\.publish\.result == 'success' && needs\.publish\.outputs\.skip_publication != 'true'/,
+  );
+  assert.match(deploy, /group: ci-report-pages-main/);
+  assert.match(deploy, /cancel-in-progress: false/);
+  assert.match(
+    deploy,
+    /permissions:\n      pages: write\n      id-token: write/,
+  );
+  assert.match(
+    deploy,
+    /environment:\n      name: github-pages\n      url: \$\{\{ steps\.deployment\.outputs\.page_url \}\}/,
+  );
+  assert.match(
+    deploy,
+    /actions\/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346/,
+  );
+  assert.match(
+    deploy,
+    /artifact_name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+  );
   assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
 });
 

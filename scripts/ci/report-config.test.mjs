@@ -68,6 +68,7 @@ test('builds data-driven report config for multiple affected and opt-in E2E proj
   assert.equal(config.visual?.job, CI_JOB_NAMES.projectChecks);
   assert.deepEqual(config.visual?.workflows, ['ci-all.yml']);
   assert.equal(config.visual?.branch, 'main');
+  assert.equal(config.visual?.scope, 'affected');
   assert.equal(config.visual?.maxRuns, 30);
   assert.equal(config.sonar, undefined);
   assert.deepEqual(config.extension.affectedProjects, [
