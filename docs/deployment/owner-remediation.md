@@ -73,11 +73,22 @@ blocks) and only reconciles explicitly owned roles and identities:
   exactly one service principal and exactly one federated credential matching
   the canonical issuer, exact environment subject and audience. Missing,
   duplicate or extra credential state fails closed.
-- Every existing assignment to a managed role is validated against the
-  canonical identity matrix and registry scope (principal, immutable role ID
-  and resource scope). Unexpected, duplicate, unauthorized or unrelated
-  assignments fail closed before any mutation. `nx-azure-provisioning` is the
-  only principal allowed to receive the separately authorized provider roles.
+- Assignment reconciliation is bidirectional against the canonical identity
+  matrix: every one of the 12 managed identities must have its exact mandatory
+  assignment (immutable assignment ID, principal ID, role definition ID and
+  resource scope). Missing mandatory assignments fail closed and are never
+  repaired automatically.
+- The read-only inventory requests `--all --include-inherited`; unexpected
+  additional roles or inherited/broader-scope grants on managed identities or
+  managed roles (for example Contributor, token-read/cross-app permissions or
+  unauthorized infrastructure privileges) fail closed and are never removed
+  automatically. Incomplete, duplicate-ID or malformed inventories fail closed.
+- The four `azure-provisioning-provider-*` assignments are distinguished as
+  optional provisioning assignments: `explicitly-authorized-optional` when
+  `--authorize-provider-permissions` is supplied (planned creates are allowed
+  only for missing optional provider assignments), or
+  `existing-canonical-optional` when present and verified from prior owner
+  authorization without that flag. Any other grant is unauthorized.
 - Every permission block's `actions`, `notActions`, `dataActions` and
   `notDataActions` are compared. `--live` reports exact current/proposed
   permissions and added/removed entries, including extra blocks and exclusions.
@@ -111,10 +122,12 @@ pnpm run deployment:reconcile-rbac \
 
 Inspect `planFingerprint`, exact role changes (`create`/`update`/`no-op`,
 immutable `roleDefinitionGuid`, `ownership`, current/proposed permissions and
-`permissionDiff`), resolved identity IDs/federations, assignment changes and
-`affectedAssignments`. Apply only with the exact fingerprint from the reviewed
-`--live` output (and only with `--authorize-provider-permissions` if that
-provider plan was reviewed):
+`permissionDiff`), resolved identity IDs/federations, complete
+`assignmentInventory` (all unchanged mandatory assignments plus verified
+optional provisioning entries and their authorization category), assignment
+changes and `affectedAssignments`. Apply only with the exact fingerprint from
+the reviewed `--live` output (and only with `--authorize-provider-permissions`
+if that provider plan was reviewed):
 
 ```bash
 pnpm run deployment:reconcile-rbac \
@@ -128,9 +141,13 @@ pnpm run deployment:reconcile-rbac \
 ```
 
 `--apply` immediately re-reads account, role definitions, all identity
-metadata/federations and assignments, then recomputes the fingerprint. Any
-drift in tenant/subscription, immutable IDs, ownership, permissions,
-assignments, identities or targets fails closed before the first mutation.
+metadata/federations and the complete subscription+inherited assignment
+inventory, then recomputes the fingerprint. Any drift in tenant/subscription,
+immutable IDs, ownership, permissions, mandatory or optional assignments,
+identities or targets fails closed before the first mutation. The fingerprint
+includes every unchanged mandatory assignment and its immutable assignment ID,
+so adding, removing, replacing or otherwise changing even an unchanged
+mandatory assignment after review invalidates approval.
 
 **Partial-failure recovery and safe retries:** mutations are ordered
 (role definitions first, then provider assignments) and the tool prints a

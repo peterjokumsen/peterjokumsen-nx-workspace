@@ -1042,6 +1042,18 @@ function resolveMatrixIdentities({ matrix, runAz }) {
     .sort((left, right) => left.environment.localeCompare(right.environment));
 }
 
+function extractAssignmentGuid(assignmentId) {
+  const match =
+    /\/providers\/Microsoft\.Authorization\/roleAssignments\/([^/]+)$/i.exec(
+      String(assignmentId ?? ''),
+    );
+  assert(
+    match && GUID_PATTERN.test(match[1]),
+    `Role assignment references an invalid immutable assignment id '${String(assignmentId)}'.`,
+  );
+  return match[1];
+}
+
 function loadRoleAssignments({ subscriptionId, runAz }) {
   const raw = runAzJson(
     runAz,
@@ -1050,16 +1062,18 @@ function loadRoleAssignments({ subscriptionId, runAz }) {
       'assignment',
       'list',
       '--all',
+      '--include-inherited',
       '--subscription',
       subscriptionId,
       '--query',
-      '[].{id:id,principalId:principalId,roleDefinitionId:roleDefinitionId,scope:scope}',
+      '[].{id:id,principalId:principalId,roleDefinitionId:roleDefinitionId,roleDefinitionName:roleDefinitionName,scope:scope}',
       '--output',
       'json',
     ],
     'Azure role assignment lookup',
   );
   const entries = assertArrayOfObjects(raw, 'Azure role assignment lookup');
+  const seenAssignmentIds = new Set();
   return entries.map((entry) => {
     assert(
       typeof entry.id === 'string' &&
@@ -1069,10 +1083,32 @@ function loadRoleAssignments({ subscriptionId, runAz }) {
         typeof entry.roleDefinitionId === 'string' &&
         entry.roleDefinitionId.length > 0 &&
         typeof entry.scope === 'string' &&
-        entry.scope.length > 0,
+        entry.scope.length > 0 &&
+        entry.scope.startsWith('/') &&
+        (entry.roleDefinitionName === undefined ||
+          entry.roleDefinitionName === null ||
+          typeof entry.roleDefinitionName === 'string'),
       'Azure returned a malformed role assignment.',
     );
-    return { ...entry };
+    const assignmentGuid = extractAssignmentGuid(entry.id);
+    const roleDefinitionGuid = extractRoleDefinitionGuid(
+      entry.roleDefinitionId,
+    );
+    const normalizedId = normalize(entry.id);
+    assert(
+      !seenAssignmentIds.has(normalizedId),
+      `Duplicate immutable role assignment id '${entry.id}' returned by Azure; assignment inventory is incomplete or ambiguous.`,
+    );
+    seenAssignmentIds.add(normalizedId);
+    return {
+      ...entry,
+      roleDefinitionName:
+        typeof entry.roleDefinitionName === 'string'
+          ? entry.roleDefinitionName
+          : null,
+      assignmentGuid,
+      roleDefinitionGuid,
+    };
   });
 }
 
@@ -1085,6 +1121,15 @@ function extractRoleDefinitionGuid(roleDefinitionId) {
     `Role assignment references an invalid immutable role definition id '${String(roleDefinitionId)}'.`,
   );
   return match[1];
+}
+
+function scopeInheritsTarget(ancestorScope, targetScope) {
+  const ancestor = normalize(ancestorScope).replace(/\/+$/g, '');
+  const target = normalize(targetScope).replace(/\/+$/g, '');
+  if (ancestor === '') {
+    return true;
+  }
+  return target === ancestor || target.startsWith(`${ancestor}/`);
 }
 
 function buildExpectedAssignmentsByRole({
@@ -1157,71 +1202,363 @@ function buildExpectedAssignmentsByRole({
   return expectedByRole;
 }
 
-function validateExistingAssignments({
+function expectedRoleTargetForMatrixEntry(entry, subscriptionId) {
+  if (entry.app === 'infrastructure') {
+    if (entry.operation === 'what-if' || entry.operation === 'provisioning') {
+      return {
+        roleName: `PJ Nx Infra ${entry.operation} ${subscriptionId.slice(0, 8)} v1`,
+        scope: `/subscriptions/${subscriptionId}`,
+      };
+    }
+    return null;
+  }
+  if (
+    entry.operation === 'preview' ||
+    entry.operation === 'cleanup' ||
+    entry.operation === 'production'
+  ) {
+    return {
+      roleName: `PJ Nx CD SWA ${entry.operation} v1`,
+      scope: `/subscriptions/${subscriptionId}/resourceGroups/${entry.resource.resourceGroup}/providers/Microsoft.Web/staticSites/${entry.resource.swaName}`,
+    };
+  }
+  return null;
+}
+
+function buildMandatoryExpectedAssignments({
+  matrix,
+  identities,
   resolutions,
-  roleAssignments,
-  expectedByRole,
+  subscriptionId,
 }) {
-  const resolutionByGuid = new Map(
-    resolutions.map((resolution) => [normalize(resolution.guid), resolution]),
+  const identityByEnvironment = new Map(
+    identities.map((identity) => [identity.environment, identity]),
   );
-  const seenExpectedPairs = new Map();
-  for (const resolution of resolutions) {
-    const expected = expectedByRole.get(resolution.role.roleName) ?? [];
-    const keyBase = normalize(resolution.guid);
-    const matches = roleAssignments.filter(
-      (assignment) =>
-        normalize(extractRoleDefinitionGuid(assignment.roleDefinitionId)) ===
-        keyBase,
-    );
-    if (resolution.operation === 'create') {
-      assert(
-        matches.length === 0,
-        `Role definition '${resolution.role.roleName}' does not exist but role assignment '${matches[0]?.id}' references its planned immutable role id '${resolution.guid}'; refusing ambiguous ownership.`,
-      );
-      continue;
-    }
-    for (const assignment of matches) {
-      const match = expected.find(
-        (entry) =>
-          normalize(entry.principalId) === normalize(assignment.principalId) &&
-          normalize(entry.scope) === normalize(assignment.scope),
-      );
-      assert(
-        match,
-        `Role definition '${resolution.role.roleName}' has unexpected assignment '${assignment.id}' for principal '${assignment.principalId}' on scope '${assignment.scope}'; refusing unowned, unrelated or unauthorized assignment.`,
-      );
-      const pairKey = `${normalize(resolution.guid)}|${normalize(assignment.principalId)}|${normalize(assignment.scope)}`;
-      assert(
-        !seenExpectedPairs.has(pairKey),
-        `Duplicate existing role assignments for '${resolution.role.roleName}' and principal '${assignment.principalId}' on '${assignment.scope}'; refusing ambiguous assignment state.`,
-      );
-      seenExpectedPairs.set(pairKey, assignment.id);
-      if (FAMILY_QUEST_TARGET_PATTERN.test(assignment.scope)) {
-        assert(
-          resolution.operation === 'no-op',
-          `Role definition '${resolution.role.roleName}' has an existing Family Quest assignment on '${assignment.scope}' and would be modified (${resolution.operation}); refusing to modify a role that affects Family Quest.`,
-        );
-      }
-    }
-  }
-  for (const assignment of roleAssignments) {
-    const resolution = resolutionByGuid.get(
-      normalize(extractRoleDefinitionGuid(assignment.roleDefinitionId)),
-    );
-    if (!resolution) {
-      continue;
-    }
-    const expected = expectedByRole.get(resolution.role.roleName) ?? [];
+  const resolutionByName = new Map(
+    resolutions.map((resolution) => [resolution.role.roleName, resolution]),
+  );
+  return matrix.map((entry) => {
+    const target = expectedRoleTargetForMatrixEntry(entry, subscriptionId);
     assert(
-      expected.some(
-        (entry) =>
-          normalize(entry.principalId) === normalize(assignment.principalId) &&
-          normalize(entry.scope) === normalize(assignment.scope),
-      ),
-      `Role assignment '${assignment.id}' is not authorized for managed role '${resolution.role.roleName}'.`,
+      target,
+      `Identity matrix entry '${entry.environment}' has no mandatory managed RBAC assignment mapping; refusing incomplete assignment inventory.`,
+    );
+    const identity = identityByEnvironment.get(entry.environment);
+    assert(
+      identity,
+      `Missing resolved identity for environment '${entry.environment}'.`,
+    );
+    const resolution = resolutionByName.get(target.roleName);
+    assert(
+      resolution,
+      `Identity matrix references unplanned mandatory RBAC role '${target.roleName}'.`,
+    );
+    return {
+      category: 'mandatory',
+      authorization: 'mandatory',
+      environment: entry.environment,
+      identityName: identity.identityName,
+      roleName: target.roleName,
+      roleDefinitionGuid: resolution.guid,
+      roleDefinitionId: roleDefinitionPath(subscriptionId, resolution.guid),
+      principalId: identity.principalId,
+      scope: target.scope,
+      roleExists: resolution.operation !== 'create',
+    };
+  });
+}
+
+function validateOptionalProviderRoleDefinition({ role, definitions }) {
+  const matchingName = definitions.filter(
+    (definition) => definition.roleName === role.roleName,
+  );
+  assert(
+    matchingName.length <= 1,
+    `Duplicate custom role definitions found for optional provisioning role '${role.roleName}'; refusing ambiguous RBAC inventory.`,
+  );
+  const matchingGuid = definitions.filter(
+    (definition) =>
+      normalize(definition.name) === normalize(role.deterministicGuid),
+  );
+  for (const definition of matchingGuid) {
+    assert(
+      definition.roleName === role.roleName,
+      `Deterministic optional provisioning role id '${role.deterministicGuid}' is already used by unrelated role '${definition.roleName}'.`,
     );
   }
+  if (matchingName.length === 0) {
+    return {
+      roleDefinitionGuid: role.deterministicGuid,
+      roleExists: false,
+    };
+  }
+  const existing = matchingName[0];
+  assert(
+    existing.isCustom,
+    `Optional provisioning role '${role.roleName}' is not a custom role; refusing unauthorized RBAC inventory.`,
+  );
+  assert(
+    existing.assignableScopes.length === 1 &&
+      normalize(existing.assignableScopes[0]) === normalize(role.scope),
+    `Optional provisioning role '${role.roleName}' assignable scopes ${JSON.stringify(existing.assignableScopes)} conflict with expected '${role.scope}'.`,
+  );
+  const ownedByGuid =
+    normalize(existing.name) === normalize(role.deterministicGuid);
+  const ownedByDescription =
+    existing.description === role.description && role.description.length > 0;
+  assert(
+    ownedByGuid || ownedByDescription,
+    `Optional provisioning role '${role.roleName}' has no verified managed ownership; refusing unauthorized RBAC inventory.`,
+  );
+  assert(
+    permissionsEqual(
+      existing.permissionBlocks,
+      canonicalPermissionBlocks(role),
+    ),
+    `Optional provisioning role '${role.roleName}' permissions differ from the canonical least-privilege set; refusing unauthorized or drifted provisioning grant.`,
+  );
+  return {
+    roleDefinitionGuid: existing.name,
+    roleExists: true,
+  };
+}
+
+function buildOptionalExpectedAssignments({
+  config,
+  matrix,
+  plan,
+  identities,
+  resolutions,
+  definitions,
+  subscriptionId,
+}) {
+  const providerRoles = buildProviderRoleDefinitions({
+    config,
+    matrix,
+    subscriptionId,
+  });
+  const provisioningEntry = matrix.find(
+    (entry) =>
+      entry.app === 'infrastructure' && entry.operation === 'provisioning',
+  );
+  assert(provisioningEntry, 'Missing provisioning identity matrix entry.');
+  const provisioningIdentity = identities.find(
+    (identity) => identity.environment === provisioningEntry.environment,
+  );
+  assert(
+    provisioningIdentity,
+    'Missing resolved provisioning identity for optional RBAC inventory.',
+  );
+  const resolutionByName = new Map(
+    resolutions.map((resolution) => [resolution.role.roleName, resolution]),
+  );
+  return providerRoles.map((role) => {
+    let roleDefinitionGuid;
+    let roleExists;
+    let authorization;
+    if (plan.authorizeProviderPermissions) {
+      const resolution = resolutionByName.get(role.roleName);
+      assert(
+        resolution,
+        `Missing planned optional provisioning role '${role.roleName}'.`,
+      );
+      roleDefinitionGuid = resolution.guid;
+      roleExists = resolution.operation !== 'create';
+      authorization = 'explicitly-authorized-optional';
+    } else {
+      const optionalDefinition = validateOptionalProviderRoleDefinition({
+        role,
+        definitions,
+      });
+      roleDefinitionGuid = optionalDefinition.roleDefinitionGuid;
+      roleExists = optionalDefinition.roleExists;
+      authorization = 'existing-canonical-optional';
+    }
+    return {
+      category: 'optional',
+      authorization,
+      environment: provisioningIdentity.environment,
+      identityName: provisioningIdentity.identityName,
+      roleName: role.roleName,
+      roleDefinitionGuid,
+      roleDefinitionId: roleDefinitionPath(subscriptionId, roleDefinitionGuid),
+      principalId: provisioningIdentity.principalId,
+      scope: role.scope,
+      roleExists,
+    };
+  });
+}
+
+function assignmentInventoryKey(entry) {
+  return `${normalize(entry.principalId)}|${normalize(entry.roleDefinitionGuid)}|${normalize(entry.scope)}`;
+}
+
+function unexpectedAssignmentError({
+  assignment,
+  managedPrincipalIds,
+  managedRoleIds,
+  expectedEntries,
+}) {
+  const principalManaged = managedPrincipalIds.has(
+    normalize(assignment.principalId),
+  );
+  const roleManaged = managedRoleIds.has(
+    normalize(assignment.roleDefinitionGuid),
+  );
+  let detail;
+  if (principalManaged && !roleManaged) {
+    detail = `additional role for managed identity '${assignment.principalId}'`;
+  } else if (!principalManaged && roleManaged) {
+    detail = `unexpected principal on managed role '${assignment.roleDefinitionGuid}'`;
+  } else {
+    detail = `unexpected role/scope combination for managed identity '${assignment.principalId}' and role '${assignment.roleDefinitionGuid}'`;
+  }
+  const inherited =
+    !normalize(assignment.scope).startsWith('/subscriptions/') ||
+    expectedEntries.some(
+      (entry) =>
+        normalize(entry.scope) !== normalize(assignment.scope) &&
+        scopeInheritsTarget(assignment.scope, entry.scope),
+    );
+  const roleLabel =
+    assignment.roleDefinitionName ??
+    `roleDefinitions/${assignment.roleDefinitionGuid}`;
+  return `Azure returned unexpected assignment '${assignment.id}' (${roleLabel}) as ${detail} on scope '${assignment.scope}'${inherited ? ' (inherited/broader scope)' : ''}; refusing unauthorized, cross-app, token-read or privileged RBAC grant.`;
+}
+
+function validateExistingAssignments({
+  config,
+  plan,
+  matrix,
+  identities,
+  resolutions,
+  definitions,
+  roleAssignments,
+  subscriptionId,
+}) {
+  const mandatoryExpected = buildMandatoryExpectedAssignments({
+    matrix,
+    identities,
+    resolutions,
+    subscriptionId,
+  });
+  const optionalExpected = buildOptionalExpectedAssignments({
+    config,
+    matrix,
+    plan,
+    identities,
+    resolutions,
+    definitions,
+    subscriptionId,
+  });
+  const expectedEntries = [...mandatoryExpected, ...optionalExpected];
+  const expectedByKey = new Map();
+  for (const entry of expectedEntries) {
+    const key = assignmentInventoryKey(entry);
+    assert(
+      !expectedByKey.has(key),
+      `Duplicate expected RBAC assignment inventory entry '${key}'.`,
+    );
+    expectedByKey.set(key, entry);
+  }
+  const matchesByKey = new Map(
+    expectedEntries.map((entry) => [assignmentInventoryKey(entry), []]),
+  );
+  const managedPrincipalIds = new Set(
+    identities.map((identity) => normalize(identity.principalId)),
+  );
+  const managedRoleIds = new Set(
+    expectedEntries.map((entry) => normalize(entry.roleDefinitionGuid)),
+  );
+  const unexpectedAssignments = [];
+  for (const assignment of roleAssignments) {
+    const key = assignmentInventoryKey(assignment);
+    if (matchesByKey.has(key)) {
+      matchesByKey.get(key).push(assignment);
+    } else if (
+      managedPrincipalIds.has(normalize(assignment.principalId)) ||
+      managedRoleIds.has(normalize(assignment.roleDefinitionGuid))
+    ) {
+      unexpectedAssignments.push(assignment);
+    }
+  }
+  for (const entry of expectedEntries) {
+    const key = assignmentInventoryKey(entry);
+    const matches = matchesByKey.get(key);
+    assert(
+      matches.length <= 1,
+      `Duplicate existing role assignments for '${entry.roleName}' and principal '${entry.principalId}' on '${entry.scope}'; refusing ambiguous assignment state.`,
+    );
+    if (matches.length === 1 && !entry.roleExists) {
+      const assignment = matches[0];
+      throw new Error(
+        `Azure returned unexpected assignment '${assignment.id}' referencing role '${entry.roleName}' (${entry.roleDefinitionGuid}) on '${entry.scope}' while the immutable role definition is absent; refusing incomplete RBAC inventory.`,
+      );
+    }
+  }
+  if (unexpectedAssignments.length > 0) {
+    unexpectedAssignments.sort((left, right) =>
+      left.id.localeCompare(right.id),
+    );
+    throw new Error(
+      unexpectedAssignmentError({
+        assignment: unexpectedAssignments[0],
+        managedPrincipalIds,
+        managedRoleIds,
+        expectedEntries,
+      }),
+    );
+  }
+  const missingMandatory = mandatoryExpected.filter(
+    (entry) => matchesByKey.get(assignmentInventoryKey(entry)).length === 0,
+  );
+  assert(
+    missingMandatory.length === 0,
+    `Missing mandatory RBAC assignment(s) (${missingMandatory
+      .map(
+        (entry) =>
+          `${entry.identityName} -> ${entry.roleName} at ${entry.scope}`,
+      )
+      .join(
+        '; ',
+      )}); assignment inventory is incomplete and will not be repaired automatically.`,
+  );
+  const assignmentInventory = expectedEntries
+    .filter(
+      (entry) => matchesByKey.get(assignmentInventoryKey(entry)).length === 1,
+    )
+    .map((entry) => {
+      const assignment = matchesByKey.get(assignmentInventoryKey(entry))[0];
+      return {
+        category: entry.category,
+        authorization: entry.authorization,
+        environment: entry.environment,
+        identityName: entry.identityName,
+        roleName: entry.roleName,
+        roleDefinitionGuid: entry.roleDefinitionGuid,
+        roleDefinitionId: entry.roleDefinitionId,
+        principalId: entry.principalId,
+        scope: entry.scope,
+        assignmentId: assignment.id,
+        assignmentGuid: assignment.assignmentGuid,
+        inherited: false,
+      };
+    })
+    .sort((left, right) =>
+      `${left.category}|${left.environment}|${left.roleName}|${normalize(left.scope)}`.localeCompare(
+        `${right.category}|${right.environment}|${right.roleName}|${normalize(right.scope)}`,
+      ),
+    );
+  const mandatoryInventory = assignmentInventory.filter(
+    (entry) => entry.category === 'mandatory',
+  );
+  assert(
+    mandatoryInventory.length === matrix.length &&
+      new Set(mandatoryInventory.map((entry) => entry.environment)).size ===
+        matrix.length,
+    'Verified mandatory RBAC assignment inventory is incomplete; refusing reconciliation.',
+  );
+  return { assignmentInventory };
 }
 
 function buildAssignmentChanges({
@@ -1381,6 +1718,132 @@ function validateRolePermissionFields(change) {
   );
 }
 
+function validateInventoryEntry({
+  entry,
+  reconciliation,
+  identityByEnvironment,
+  inventoryAssignmentIds,
+  inventoryKeys,
+  mandatoryInventoryEnvironments,
+}) {
+  assert(
+    entry &&
+      typeof entry === 'object' &&
+      ['mandatory', 'optional'].includes(entry.category),
+    'RBAC assignment inventory entry has an unsupported category.',
+  );
+  const allowedAuthorizations =
+    entry.category === 'mandatory'
+      ? ['mandatory']
+      : ['explicitly-authorized-optional', 'existing-canonical-optional'];
+  assert(
+    allowedAuthorizations.includes(entry.authorization),
+    `RBAC assignment inventory entry '${String(entry.roleName)}' has an invalid authorization category.`,
+  );
+  assert(
+    typeof entry.environment === 'string' &&
+      entry.environment.length > 0 &&
+      typeof entry.identityName === 'string' &&
+      entry.identityName.length > 0 &&
+      typeof entry.roleName === 'string' &&
+      entry.roleName.length > 0 &&
+      typeof entry.scope === 'string' &&
+      entry.scope.startsWith('/'),
+    'RBAC assignment inventory entry is malformed.',
+  );
+  const identity = identityByEnvironment.get(entry.environment);
+  assert(
+    identity &&
+      identity.identityName === entry.identityName &&
+      normalize(identity.principalId) === normalize(entry.principalId),
+    `RBAC assignment inventory entry '${entry.environment}' does not match its resolved identity.`,
+  );
+  assertGuid(
+    entry.principalId,
+    `Assignment inventory principal id for '${entry.environment}'`,
+  );
+  assertGuid(
+    entry.roleDefinitionGuid,
+    `Assignment inventory role definition id for '${entry.environment}'`,
+  );
+  assertGuid(
+    entry.assignmentGuid,
+    `Assignment inventory immutable assignment id for '${entry.environment}'`,
+  );
+  assert(
+    normalize(extractAssignmentGuid(entry.assignmentId)) ===
+      normalize(entry.assignmentGuid),
+    `Assignment inventory immutable assignment id '${entry.assignmentId}' is inconsistent.`,
+  );
+  assert(
+    normalize(entry.roleDefinitionId) ===
+      normalize(
+        roleDefinitionPath(
+          reconciliation.plan.subscriptionId,
+          entry.roleDefinitionGuid,
+        ),
+      ),
+    `Assignment inventory role definition id for '${entry.roleName}' is invalid.`,
+  );
+  const assignmentIdKey = normalize(entry.assignmentId);
+  assert(
+    !inventoryAssignmentIds.has(assignmentIdKey),
+    `Duplicate immutable assignment id '${entry.assignmentId}' in RBAC inventory.`,
+  );
+  inventoryAssignmentIds.add(assignmentIdKey);
+  const inventoryKey = assignmentInventoryKey(entry);
+  assert(
+    !inventoryKeys.has(inventoryKey),
+    `Duplicate assignment inventory entry for '${entry.roleName}' on '${entry.scope}'.`,
+  );
+  inventoryKeys.add(inventoryKey);
+  if (entry.category === 'mandatory') {
+    assert(
+      !mandatoryInventoryEnvironments.has(entry.environment),
+      `Duplicate mandatory inventory entry for '${entry.environment}'.`,
+    );
+    mandatoryInventoryEnvironments.add(entry.environment);
+  }
+}
+
+function validateAssignmentInventory({
+  reconciliation,
+  identityByEnvironment,
+}) {
+  assert(
+    reconciliation.assignmentInventoryComplete === true,
+    'RBAC reconciliation assignment inventory must be complete.',
+  );
+  assert(
+    reconciliation.inheritedAssignmentsConsidered === true,
+    'RBAC reconciliation must account for inherited assignments.',
+  );
+  assert(
+    Array.isArray(reconciliation.assignmentInventory),
+    'RBAC reconciliation must include verified managed assignment inventory.',
+  );
+  const inventoryAssignmentIds = new Set();
+  const inventoryKeys = new Set();
+  const mandatoryInventoryEnvironments = new Set();
+  for (const entry of reconciliation.assignmentInventory) {
+    validateInventoryEntry({
+      entry,
+      reconciliation,
+      identityByEnvironment,
+      inventoryAssignmentIds,
+      inventoryKeys,
+      mandatoryInventoryEnvironments,
+    });
+  }
+  assert(
+    mandatoryInventoryEnvironments.size === reconciliation.identities.length &&
+      reconciliation.identities.every((identity) =>
+        mandatoryInventoryEnvironments.has(identity.environment),
+      ),
+    'Verified mandatory RBAC assignment inventory must cover every resolved identity.',
+  );
+}
+
 export function validateRbacReconciliation(reconciliation) {
   assert(
     reconciliation?.schemaVersion === RECONCILE_RBAC_SCHEMA_VERSION,
@@ -1415,6 +1878,13 @@ export function validateRbacReconciliation(reconciliation) {
     assertGuid(identity.appId, 'Resolved app id');
     assertGuid(identity.principalId, 'Resolved principal id');
   }
+  const identityByEnvironment = new Map(
+    reconciliation.identities.map((identity) => [
+      identity.environment,
+      identity,
+    ]),
+  );
+  validateAssignmentInventory({ reconciliation, identityByEnvironment });
   assert(
     Array.isArray(reconciliation.roleChanges) &&
       reconciliation.roleChanges.length ===
@@ -1599,6 +2069,29 @@ export function computeRbacPlanFingerprint(reconciliation) {
         audience: identity.audience,
       }))
       .sort((left, right) => left.environment.localeCompare(right.environment)),
+    assignmentInventoryComplete:
+      reconciliation.assignmentInventoryComplete === true,
+    inheritedAssignmentsConsidered:
+      reconciliation.inheritedAssignmentsConsidered === true,
+    assignmentInventory: [...(reconciliation.assignmentInventory ?? [])]
+      .map((entry) => ({
+        category: entry.category,
+        authorization: entry.authorization,
+        environment: entry.environment,
+        identityName: entry.identityName,
+        roleName: entry.roleName,
+        roleDefinitionGuid: normalize(entry.roleDefinitionGuid),
+        roleDefinitionId: normalize(entry.roleDefinitionId),
+        principalId: normalize(entry.principalId),
+        scope: normalize(entry.scope),
+        assignmentId: normalize(entry.assignmentId),
+        assignmentGuid: normalize(entry.assignmentGuid),
+      }))
+      .sort((left, right) =>
+        `${left.category}|${left.environment}|${left.roleName}|${left.scope}|${left.assignmentId}`.localeCompare(
+          `${right.category}|${right.environment}|${right.roleName}|${right.scope}|${right.assignmentId}`,
+        ),
+      ),
     roleChanges: [...reconciliation.roleChanges]
       .map((change) => ({
         operation: change.operation,
@@ -1694,10 +2187,15 @@ export function createLiveRbacReconciliation({
     identities,
     subscriptionId: plan.subscriptionId,
   });
-  validateExistingAssignments({
+  const { assignmentInventory } = validateExistingAssignments({
+    config,
+    plan,
+    matrix,
+    identities,
     resolutions,
+    definitions,
     roleAssignments,
-    expectedByRole,
+    subscriptionId: plan.subscriptionId,
   });
   const provisioningEntry = matrix.find(
     (entry) =>
@@ -1749,6 +2247,9 @@ export function createLiveRbacReconciliation({
     authorizeProviderPermissions: plan.authorizeProviderPermissions,
     plan,
     identities,
+    assignmentInventory,
+    assignmentInventoryComplete: true,
+    inheritedAssignmentsConsidered: true,
     roleChanges,
     assignmentChanges,
     affectedAssignments,

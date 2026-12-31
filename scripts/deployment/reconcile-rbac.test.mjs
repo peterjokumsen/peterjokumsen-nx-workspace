@@ -10,6 +10,7 @@ import {
 } from './onboarding-plan.mjs';
 import {
   applyRbacRemediation,
+  computeRbacPlanFingerprint,
   createLiveRbacReconciliation,
   createRbacRemediationPlan,
   MANAGED_ROLE_DESCRIPTION,
@@ -165,11 +166,12 @@ function defaultAssignments(roles) {
     } else {
       continue;
     }
-    const guid = roles.find((role) => role.roleName === roleName).name;
+    const role = roles.find((entry) => entry.roleName === roleName);
     assignments.push({
       id: assignmentId(scope, `test:assignment:${entry.environment}`),
       principalId: identity.principalId,
-      roleDefinitionId: roleDefinitionId(guid),
+      roleDefinitionId: roleDefinitionId(role.name),
+      roleDefinitionName: role.roleName,
       scope,
     });
   }
@@ -182,6 +184,7 @@ function defaultAssignments(roles) {
       ),
       principalId: provisioningPrincipalId,
       roleDefinitionId: roleDefinitionId(role.name),
+      roleDefinitionName: role.roleName,
       scope: assignment.scope,
     });
   }
@@ -294,6 +297,7 @@ function createFakeAz(state) {
     }
     if (args[0] === 'role' && args[1] === 'assignment' && args[2] === 'list') {
       assert.equal(args.includes('--all'), true);
+      assert.equal(args.includes('--include-inherited'), true);
       assert.equal(argValue(args, '--subscription'), subscriptionId);
       assert.equal(argValue(args, '--output'), 'json');
       return JSON.stringify(state.assignments);
@@ -638,6 +642,453 @@ test('live reconciliation parses realistic Azure CLI roleType, resolves immutabl
   });
   const second = liveFor(shuffled);
   assert.equal(second.live.planFingerprint, live.planFingerprint);
+});
+
+test('live reconciliation verifies every mandatory assignment and rejects missing app or infrastructure assignments without repair', () => {
+  const plan = canonicalPlan();
+  const { live, calls } = liveFor(createAzureState(), plan);
+  assert.equal(live.assignmentInventoryComplete, true);
+  assert.equal(live.inheritedAssignmentsConsidered, true);
+  assert.equal(live.assignmentInventory.length, 16);
+  const mandatory = live.assignmentInventory.filter(
+    (entry) => entry.category === 'mandatory',
+  );
+  assert.equal(mandatory.length, matrix.length);
+  assert.equal(
+    new Set(mandatory.map((entry) => entry.environment)).size,
+    matrix.length,
+  );
+  assert.ok(
+    mandatory.every(
+      (entry) =>
+        entry.authorization === 'mandatory' &&
+        /^[0-9a-f-]{36}$/.test(entry.assignmentGuid) &&
+        entry.roleDefinitionId.endsWith(entry.roleDefinitionGuid),
+    ),
+  );
+  const optional = live.assignmentInventory.filter(
+    (entry) => entry.category === 'optional',
+  );
+  assert.equal(optional.length, 4);
+  assert.ok(
+    optional.every(
+      (entry) =>
+        entry.authorization === 'explicitly-authorized-optional' &&
+        entry.principalId === provisioningPrincipalId,
+    ),
+  );
+  assert.deepEqual(mutationCalls(calls), []);
+
+  const basePlan = createRbacRemediationPlan({
+    subscriptionId,
+    tenantId,
+    workspaceRoot,
+  });
+  const base = liveFor(createAzureState(), basePlan);
+  assert.equal(base.live.assignmentInventory.length, 16);
+  assert.ok(
+    base.live.assignmentInventory
+      .filter((entry) => entry.category === 'optional')
+      .every((entry) => entry.authorization === 'existing-canonical-optional'),
+  );
+  assert.deepEqual(base.live.assignmentChanges, []);
+  assert.deepEqual(mutationCalls(base.calls), []);
+
+  const missingApp = createAzureState();
+  missingApp.assignments = missingApp.assignments.filter(
+    (assignment) =>
+      assignment.principalId !== identityFor('blog-preview').principalId,
+  );
+  const appFake = createFakeAz(missingApp);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: appFake.runAz,
+        workspaceRoot,
+      }),
+    /Missing mandatory RBAC assignment.*blog-preview-deployer.*incomplete/,
+  );
+  assert.deepEqual(mutationCalls(appFake.calls), []);
+
+  const missingInfrastructure = createAzureState();
+  missingInfrastructure.assignments = missingInfrastructure.assignments.filter(
+    (assignment) =>
+      assignment.principalId !== identityFor('azure-what-if').principalId,
+  );
+  const infraFake = createFakeAz(missingInfrastructure);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: infraFake.runAz,
+        workspaceRoot,
+      }),
+    /Missing mandatory RBAC assignment.*nx-azure-what-if/,
+  );
+  assert.deepEqual(mutationCalls(infraFake.calls), []);
+
+  const empty = createAzureState({ assignments: [] });
+  const emptyFake = createFakeAz(empty);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: emptyFake.runAz,
+        workspaceRoot,
+      }),
+    /Missing mandatory RBAC assignment/,
+  );
+  assert.deepEqual(mutationCalls(emptyFake.calls), []);
+});
+
+test('live reconciliation rejects unexpected privileged, token-read, cross-app, inherited and unauthorized infrastructure assignments', () => {
+  const plan = canonicalPlan();
+  const blogSwaScope = `/subscriptions/${subscriptionId}/resourceGroups/blog-swa-rg/providers/Microsoft.Web/staticSites/blog-static-web-app`;
+  const bbScoreSwaScope = `/subscriptions/${subscriptionId}/resourceGroups/bb-score-swa-rg/providers/Microsoft.Web/staticSites/bb-score-static-web-app`;
+  const subscriptionScope = `/subscriptions/${subscriptionId}`;
+  const contributorRoleId = roleDefinitionId(
+    'b24988ac-6180-42a0-ab88-20f7382dd24c',
+  );
+  const previewRoleGuid = roleNamed(
+    createAzureState(),
+    'PJ Nx CD SWA preview v1',
+  ).name;
+  const provisioningRoleGuid = roleNamed(
+    createAzureState(),
+    'PJ Nx Infra provisioning 00000000 v1',
+  ).name;
+  const cases = [
+    [
+      'contributor broader inherited grant',
+      {
+        id: assignmentId(subscriptionScope, 'test:extra-contributor'),
+        principalId: identityFor('blog-preview').principalId,
+        roleDefinitionId: contributorRoleId,
+        roleDefinitionName: 'Contributor',
+        scope: subscriptionScope,
+      },
+      /unexpected assignment.*Contributor.*inherited\/broader scope/,
+    ],
+    [
+      'cleanup identity gets token-read role',
+      {
+        id: assignmentId(blogSwaScope, 'test:token-read-extra'),
+        principalId: identityFor('blog-cleanup').principalId,
+        roleDefinitionId: roleDefinitionId(previewRoleGuid),
+        roleDefinitionName: 'PJ Nx CD SWA preview v1',
+        scope: blogSwaScope,
+      },
+      /unexpected assignment.*PJ Nx CD SWA preview v1/,
+    ],
+    [
+      'cross-app preview permission',
+      {
+        id: assignmentId(bbScoreSwaScope, 'test:cross-app-extra'),
+        principalId: identityFor('blog-preview').principalId,
+        roleDefinitionId: roleDefinitionId(previewRoleGuid),
+        roleDefinitionName: 'PJ Nx CD SWA preview v1',
+        scope: bbScoreSwaScope,
+      },
+      /unexpected assignment.*bb-score-static-web-app/,
+    ],
+    [
+      'app identity gets unauthorized infrastructure privilege',
+      {
+        id: assignmentId(subscriptionScope, 'test:app-infra-extra'),
+        principalId: identityFor('blog-preview').principalId,
+        roleDefinitionId: roleDefinitionId(provisioningRoleGuid),
+        roleDefinitionName: 'PJ Nx Infra provisioning 00000000 v1',
+        scope: subscriptionScope,
+      },
+      /unexpected assignment.*PJ Nx Infra provisioning/,
+    ],
+    [
+      'management-group inherited assignment',
+      {
+        id: assignmentId(
+          '/providers/Microsoft.Management/managementGroups/example',
+          'test:mg-inherited',
+        ),
+        principalId: identityFor('blog-production').principalId,
+        roleDefinitionId: contributorRoleId,
+        roleDefinitionName: 'Contributor',
+        scope: '/providers/Microsoft.Management/managementGroups/example',
+      },
+      /unexpected assignment.*inherited\/broader scope/,
+    ],
+  ];
+  for (const [label, assignment, pattern] of cases) {
+    const state = createAzureState();
+    state.assignments.push(assignment);
+    const fake = createFakeAz(state);
+    assert.throws(
+      () =>
+        createLiveRbacReconciliation({
+          plan,
+          runAz: fake.runAz,
+          workspaceRoot,
+        }),
+      pattern,
+      label,
+    );
+    assert.deepEqual(mutationCalls(fake.calls), [], label);
+  }
+});
+
+test('live reconciliation fails closed on incomplete, duplicate-id or malformed assignment inventories', () => {
+  const plan = canonicalPlan();
+  const duplicateIdState = createAzureState();
+  const first = duplicateIdState.assignments[0];
+  duplicateIdState.assignments.push({
+    ...duplicateIdState.assignments[1],
+    id: first.id,
+  });
+  const duplicateFake = createFakeAz(duplicateIdState);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: duplicateFake.runAz,
+        workspaceRoot,
+      }),
+    /Duplicate immutable role assignment id/,
+  );
+  assert.deepEqual(mutationCalls(duplicateFake.calls), []);
+
+  const invalidIdState = createAzureState();
+  invalidIdState.assignments[0].id =
+    '/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleAssignments/not-a-guid';
+  const invalidIdFake = createFakeAz(invalidIdState);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: invalidIdFake.runAz,
+        workspaceRoot,
+      }),
+    /invalid immutable assignment id/,
+  );
+  assert.deepEqual(mutationCalls(invalidIdFake.calls), []);
+
+  const invalidRoleIdState = createAzureState();
+  invalidRoleIdState.assignments[0].roleDefinitionId =
+    '/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/not-a-guid';
+  const invalidRoleIdFake = createFakeAz(invalidRoleIdState);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: invalidRoleIdFake.runAz,
+        workspaceRoot,
+      }),
+    /invalid immutable role definition id/,
+  );
+  assert.deepEqual(mutationCalls(invalidRoleIdFake.calls), []);
+});
+
+test('reviewed plan fingerprint covers unchanged mandatory inventory and rejects added, replaced or removed assignments', () => {
+  const plan = canonicalPlan();
+  const state = createAzureState();
+  const reviewFake = createFakeAz(state);
+  const reviewed = createLiveRbacReconciliation({
+    plan,
+    runAz: reviewFake.runAz,
+    workspaceRoot,
+  });
+  const inventoryClone = structuredClone(reviewed);
+  const mandatoryIndex = inventoryClone.assignmentInventory.findIndex(
+    (entry) => entry.category === 'mandatory',
+  );
+  inventoryClone.assignmentInventory.splice(mandatoryIndex, 1);
+  assert.notEqual(
+    computeRbacPlanFingerprint(inventoryClone),
+    reviewed.planFingerprint,
+  );
+  const replacedClone = structuredClone(reviewed);
+  replacedClone.assignmentInventory[mandatoryIndex].assignmentId = assignmentId(
+    replacedClone.assignmentInventory[mandatoryIndex].scope,
+    'test:replaced-inventory',
+  );
+  replacedClone.assignmentInventory[mandatoryIndex].assignmentGuid =
+    'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  assert.notEqual(
+    computeRbacPlanFingerprint(replacedClone),
+    reviewed.planFingerprint,
+  );
+
+  const replacedState = createAzureState();
+  const blogPreviewAssignment = replacedState.assignments.find(
+    (assignment) =>
+      assignment.principalId === identityFor('blog-preview').principalId,
+  );
+  blogPreviewAssignment.id = assignmentId(
+    blogPreviewAssignment.scope,
+    'test:replaced-assignment',
+  );
+  const replacedFake = createFakeAz(replacedState);
+  const replacedLive = createLiveRbacReconciliation({
+    plan,
+    runAz: replacedFake.runAz,
+    workspaceRoot,
+  });
+  assert.notEqual(replacedLive.planFingerprint, reviewed.planFingerprint);
+  assert.throws(
+    () =>
+      applyRbacRemediation({
+        plan,
+        reviewedFingerprint: reviewed.planFingerprint,
+        runAz: replacedFake.runAz,
+        workspaceRoot,
+      }),
+    /drifted/,
+  );
+  assert.deepEqual(mutationCalls(replacedFake.calls), []);
+
+  const removedState = createAzureState();
+  removedState.assignments = removedState.assignments.filter(
+    (assignment) =>
+      assignment.principalId !== identityFor('blog-cleanup').principalId,
+  );
+  const removedFake = createFakeAz(removedState);
+  assert.throws(
+    () =>
+      applyRbacRemediation({
+        plan,
+        reviewedFingerprint: reviewed.planFingerprint,
+        runAz: removedFake.runAz,
+        workspaceRoot,
+      }),
+    /Missing mandatory RBAC assignment/,
+  );
+  assert.deepEqual(mutationCalls(removedFake.calls), []);
+
+  const optionalAbsentPlan = canonicalPlan();
+  const optionalAbsentState = stateWithoutProviderRoles();
+  const optionalAbsentFake = createFakeAz(optionalAbsentState);
+  const optionalAbsentReviewed = createLiveRbacReconciliation({
+    plan: optionalAbsentPlan,
+    runAz: optionalAbsentFake.runAz,
+    workspaceRoot,
+  });
+  optionalAbsentState.assignments.push({
+    id: assignmentId(
+      `/subscriptions/${subscriptionId}/resourceGroups/blog-swa-rg`,
+      'test:added-optional-after-review',
+    ),
+    principalId: provisioningPrincipalId,
+    roleDefinitionId: roleDefinitionId(
+      roleNamed(createAzureState(), 'azure-provisioning-provider-blog').name,
+    ),
+    roleDefinitionName: 'azure-provisioning-provider-blog',
+    scope: `/subscriptions/${subscriptionId}/resourceGroups/blog-swa-rg`,
+  });
+  const addedFake = createFakeAz(optionalAbsentState);
+  assert.throws(
+    () =>
+      applyRbacRemediation({
+        plan: optionalAbsentPlan,
+        reviewedFingerprint: optionalAbsentReviewed.planFingerprint,
+        runAz: addedFake.runAz,
+        workspaceRoot,
+      }),
+    /drifted|unexpected assignment/,
+  );
+  assert.deepEqual(mutationCalls(addedFake.calls), []);
+});
+
+test('optional provisioning assignments are explicitly authorized and drifted optional roles fail closed', () => {
+  const plan = canonicalPlan();
+  const missingOptional = stateWithoutProviderRoles();
+  const missingFake = createFakeAz(missingOptional);
+  const missingLive = createLiveRbacReconciliation({
+    plan,
+    runAz: missingFake.runAz,
+    workspaceRoot,
+  });
+  assert.equal(
+    missingLive.assignmentInventory.filter(
+      (entry) => entry.category === 'mandatory',
+    ).length,
+    matrix.length,
+  );
+  assert.equal(
+    missingLive.assignmentInventory.filter(
+      (entry) => entry.category === 'optional',
+    ).length,
+    0,
+  );
+  assert.equal(
+    missingLive.assignmentChanges.filter(
+      (entry) => entry.operation === 'create',
+    ).length,
+    4,
+  );
+  assert.deepEqual(mutationCalls(missingFake.calls), []);
+
+  const basePlan = createRbacRemediationPlan({
+    subscriptionId,
+    tenantId,
+    workspaceRoot,
+  });
+  const authorized = liveFor(createAzureState(), plan);
+  assert.ok(
+    authorized.live.assignmentInventory
+      .filter((entry) => entry.category === 'optional')
+      .every(
+        (entry) => entry.authorization === 'explicitly-authorized-optional',
+      ),
+  );
+  const base = liveFor(createAzureState(), basePlan);
+  assert.ok(
+    base.live.assignmentInventory
+      .filter((entry) => entry.category === 'optional')
+      .every((entry) => entry.authorization === 'existing-canonical-optional'),
+  );
+
+  const unauthorizedProvider = createAzureState();
+  const providerBlog = roleNamed(
+    unauthorizedProvider,
+    'azure-provisioning-provider-blog',
+  );
+  unauthorizedProvider.assignments.push({
+    id: assignmentId(
+      `/subscriptions/${subscriptionId}/resourceGroups/blog-swa-rg`,
+      'test:provider-wrong-principal',
+    ),
+    principalId: identityFor('blog-preview').principalId,
+    roleDefinitionId: roleDefinitionId(providerBlog.name),
+    roleDefinitionName: providerBlog.roleName,
+    scope: `/subscriptions/${subscriptionId}/resourceGroups/blog-swa-rg`,
+  });
+  const unauthorizedFake = createFakeAz(unauthorizedProvider);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan,
+        runAz: unauthorizedFake.runAz,
+        workspaceRoot,
+      }),
+    /unexpected assignment/,
+  );
+  assert.deepEqual(mutationCalls(unauthorizedFake.calls), []);
+
+  const driftedOptionalRole = createAzureState();
+  roleNamed(
+    driftedOptionalRole,
+    'azure-provisioning-provider-dns',
+  ).permissions[0].actions.push('Microsoft.Network/dnsZones/delete');
+  const driftedFake = createFakeAz(driftedOptionalRole);
+  assert.throws(
+    () =>
+      createLiveRbacReconciliation({
+        plan: basePlan,
+        runAz: driftedFake.runAz,
+        workspaceRoot,
+      }),
+    /Optional provisioning role 'azure-provisioning-provider-dns' permissions differ/,
+  );
+  assert.deepEqual(mutationCalls(driftedFake.calls), []);
 });
 
 test('live reconciliation rejects malformed Azure CLI responses before any mutation', () => {
@@ -1471,6 +1922,12 @@ test('reconciliation validates tampered changes and fingerprint integrity', () =
     'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   assert.throws(
     () => validateRbacReconciliation(tamperedFingerprint),
+    /does not match its resolved identity|fingerprint does not match/,
+  );
+  const fingerprintOnlyTamper = structuredClone(reviewed);
+  fingerprintOnlyTamper.planFingerprint = 'c'.repeat(64);
+  assert.throws(
+    () => validateRbacReconciliation(fingerprintOnlyTamper),
     /fingerprint does not match/,
   );
   assert.throws(
