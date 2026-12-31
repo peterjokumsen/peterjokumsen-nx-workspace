@@ -6,7 +6,10 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
   providers: [],
   template: `
     <footer>
-      <p>&copy; 2024 Peter Jokumsen. All rights reserved.</p>
+      <p>
+        &copy; 2024 Peter Jokumsen. All rights reserved.
+        <span class="live-cd-acceptance">Preview acceptance.</span>
+      </p>
     </footer>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
