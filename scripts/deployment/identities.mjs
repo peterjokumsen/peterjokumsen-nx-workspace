@@ -63,7 +63,7 @@ export function assertSupportedAzureRbacActions(actions, label) {
 
 const INFRASTRUCTURE_IDENTITIES = Object.freeze({
   'what-if': Object.freeze({
-    identityName: 'azure-what-if-deployer',
+    identityName: 'nx-azure-what-if',
     validationLevel: INFRASTRUCTURE_WHAT_IF_VALIDATION_LEVEL,
     minimumAzureCliVersion: INFRASTRUCTURE_MINIMUM_AZURE_CLI_VERSION,
     rbacActions: Object.freeze([
@@ -80,7 +80,7 @@ const INFRASTRUCTURE_IDENTITIES = Object.freeze({
     ]),
   }),
   provisioning: Object.freeze({
-    identityName: 'azure-provisioning-deployer',
+    identityName: 'nx-azure-provisioning',
     rbacActions: Object.freeze([
       'Microsoft.Resources/subscriptions/read',
       'Microsoft.Resources/subscriptions/resourceGroups/read',
@@ -374,8 +374,8 @@ function assertInfrastructureIdentities(config, matrix) {
     'Infrastructure identities must use canonical environment names.',
   );
   assert(
-    whatIf.identityName === 'azure-what-if-deployer' &&
-      provisioning.identityName === 'azure-provisioning-deployer',
+    whatIf.identityName === 'nx-azure-what-if' &&
+      provisioning.identityName === 'nx-azure-provisioning',
     'Infrastructure identities must use canonical identity names.',
   );
   assert(

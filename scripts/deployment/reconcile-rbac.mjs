@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
 import { runCliMain } from '../ci/cli-args.mjs';
 import { getSwaResource, loadDeploymentConfig } from './config.mjs';
@@ -15,6 +16,8 @@ import {
 
 export const RECONCILE_RBAC_SCHEMA_VERSION = 1;
 export const PROVISIONING_APP_DISPLAY_NAME = 'nx-azure-provisioning';
+export const MANAGED_ROLE_DESCRIPTION =
+  'Reconciled least-privilege deployment role from canonical identity matrix';
 
 const LIVE_ROLE_OPERATIONS = Object.freeze([
   ['preview', 'app'],
@@ -25,6 +28,7 @@ const LIVE_ROLE_OPERATIONS = Object.freeze([
 ]);
 const GUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const TARGET_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const FAMILY_QUEST_TARGET_PATTERN = /family-quest/i;
 const PROVISIONING_PROVIDER_ROLE_PREFIX = 'azure-provisioning-provider-';
@@ -32,9 +36,18 @@ const PROVIDER_ROLE_KINDS = new Set([
   'application-resource-group',
   'dns-resource-group',
 ]);
+const ROLE_DEFINITION_TYPE = 'Microsoft.Authorization/roleDefinitions';
+const CUSTOM_ROLE_TYPE = 'CustomRole';
+const BUILT_IN_ROLE_TYPE = 'BuiltInRole';
 const RESTRICTED_PRIVILEGED_ACTION_PATTERN =
   /\/(?:delete|listSecrets|roleAssignments|servicePrincipals)\//i;
 const PRIVILEGED_NAMESPACE_PATTERN = /^Microsoft\.(?:Authorization|Graph)\//i;
+const PERMISSION_FIELDS = Object.freeze([
+  'actions',
+  'notActions',
+  'dataActions',
+  'notDataActions',
+]);
 
 function assert(condition, message) {
   if (!condition) {
@@ -46,15 +59,21 @@ function normalize(value) {
   return String(value ?? '').toLowerCase();
 }
 
-function uniqueSorted(actions) {
-  return [...new Set(actions)].sort((left, right) => left.localeCompare(right));
+function uniqueSorted(values) {
+  return [...new Set(values)].sort((left, right) => left.localeCompare(right));
 }
 
-function sameActions(left, right) {
-  return (
-    JSON.stringify(uniqueSorted(left ?? [])) ===
-    JSON.stringify(uniqueSorted(right ?? []))
-  );
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => canonicalJson(entry)).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.keys(value)
+      .sort((left, right) => left.localeCompare(right))
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value);
 }
 
 function assertNoFamilyQuestTarget(value, label) {
@@ -71,6 +90,13 @@ function validateTargetValue(value, label) {
   );
 }
 
+function assertGuid(value, label) {
+  assert(
+    typeof value === 'string' && GUID_PATTERN.test(value),
+    `${label} must be an immutable GUID.`,
+  );
+}
+
 const RBAC_BOOLEAN_OPTIONS = Object.freeze({
   apply: 'apply',
   live: 'live',
@@ -80,6 +106,7 @@ const RBAC_BOOLEAN_OPTIONS = Object.freeze({
 const RBAC_VALUE_OPTIONS = Object.freeze({
   subscription: 'subscription',
   tenant: 'tenant',
+  'plan-fingerprint': 'planFingerprint',
   'workspace-root': 'workspaceRoot',
 });
 
@@ -87,6 +114,7 @@ export function parseRbacReconcileArgs(argv) {
   const options = {
     subscription: null,
     tenant: null,
+    planFingerprint: null,
     workspaceRoot: process.cwd(),
     apply: false,
     live: false,
@@ -152,6 +180,18 @@ export function validateRbacReconcileOptions(options) {
     !liveMode || options.tenant !== null,
     '--tenant <id> is required for --live and --apply.',
   );
+  if (options.planFingerprint !== null) {
+    assert(options.apply, '--plan-fingerprint is only valid with --apply.');
+    assert(
+      typeof options.planFingerprint === 'string' &&
+        FINGERPRINT_PATTERN.test(options.planFingerprint),
+      '--plan-fingerprint must be the 64-character lowercase hex fingerprint printed by --live.',
+    );
+  }
+  assert(
+    !options.apply || options.planFingerprint !== null,
+    '--apply requires --plan-fingerprint from the reviewed --live reconciliation.',
+  );
   assert(
     typeof options.workspaceRoot === 'string' &&
       options.workspaceRoot.length > 0,
@@ -175,10 +215,11 @@ export function rbacReconcileUsage() {
     'Options:',
     '  --subscription <id>                  Explicit Azure subscription id',
     '  --tenant <id>                        Expected Azure tenant id (required for --live/--apply)',
-    '  --live                               Read-only live reconciliation with exact changes and affected assignments',
+    '  --live                               Read-only live reconciliation with exact changes, verification and fingerprint',
+    '  --apply                              Re-read live state and apply only when it matches the reviewed plan fingerprint',
+    '  --plan-fingerprint <sha256>          Exact fingerprint printed by the reviewed --live reconciliation',
     '  --workspace-root <path>              Workspace root (default: cwd)',
     '  --authorize-provider-permissions     Include target-RG provider roles for provisioning',
-    '  --apply                              Validate the complete plan and apply changes through Azure CLI',
     '  --help                               Show this help',
   ].join('\n');
 }
@@ -198,12 +239,18 @@ function canonicalActionsForOperation(matrix, operation, scopeKind) {
   const expected = uniqueSorted(entries[0].permissions.rbacActions);
   for (const entry of entries) {
     assert(
-      JSON.stringify(uniqueSorted(entry.permissions.rbacActions)) ===
-        JSON.stringify(expected),
+      canonicalJson(uniqueSorted(entry.permissions.rbacActions)) ===
+        canonicalJson(expected),
       `Identity matrix entries for '${operation}' disagree on RBAC actions.`,
     );
   }
   return [...entries[0].permissions.rbacActions];
+}
+
+function roleDescription(role) {
+  return PROVIDER_ROLE_KINDS.has(role.kind)
+    ? `Scoped provisioning provider writes for ${role.scope}`
+    : MANAGED_ROLE_DESCRIPTION;
 }
 
 function buildProviderRoleDefinitions({ config, matrix, subscriptionId }) {
@@ -235,6 +282,10 @@ function buildProviderRoleDefinitions({ config, matrix, subscriptionId }) {
         `infrastructure-provider-role:${appSet.kind}:${scope}`,
       ),
       kind: appSet.kind,
+      description: roleDescription({
+        kind: appSet.kind,
+        scope,
+      }),
     });
   }
   const dnsScope = `/subscriptions/${subscriptionId}/resourceGroups/${INFRASTRUCTURE_DNS_RESOURCE_GROUP}`;
@@ -246,6 +297,7 @@ function buildProviderRoleDefinitions({ config, matrix, subscriptionId }) {
       `infrastructure-provider-role:${dnsSet.kind}:${dnsScope}`,
     ),
     kind: dnsSet.kind,
+    description: roleDescription({ kind: dnsSet.kind, scope: dnsScope }),
   });
   return roles;
 }
@@ -262,11 +314,13 @@ export function createRbacRemediationPlan({
   }
   const config = loadDeploymentConfig(workspaceRoot);
   const matrix = validateIdentityMatrix(config);
+  const provisioningEntry = matrix.find(
+    (entry) =>
+      entry.app === 'infrastructure' && entry.operation === 'provisioning',
+  );
   assert(
-    !matrix.some(
-      (entry) => entry.identityName === PROVISIONING_APP_DISPLAY_NAME,
-    ),
-    `Provisioning identity '${PROVISIONING_APP_DISPLAY_NAME}' conflicts with an existing deployment identity.`,
+    provisioningEntry?.identityName === PROVISIONING_APP_DISPLAY_NAME,
+    `Provisioning identity '${PROVISIONING_APP_DISPLAY_NAME}' does not match the canonical identity matrix.`,
   );
   const roleDefinitions = [];
   for (const [operation, scopeKind] of LIVE_ROLE_OPERATIONS) {
@@ -286,6 +340,7 @@ export function createRbacRemediationPlan({
       deterministicGuid: deterministicGuid(
         `rbac-remediation:${roleName}:${scope}`,
       ),
+      description: MANAGED_ROLE_DESCRIPTION,
     });
   }
   const providerRoles = authorizeProviderPermissions
@@ -367,6 +422,10 @@ function validateRoleDefinitionTarget(role, subscriptionId) {
     `Role definition '${role.roleName}' scope must target subscription '${subscriptionId}'.`,
   );
   assertNoFamilyQuestTarget(role.scope, `Role definition '${role.roleName}'`);
+  assert(
+    role.description === roleDescription(role),
+    `Role definition '${role.roleName}' must use the canonical managed description.`,
+  );
   if (PROVIDER_ROLE_KINDS.has(role.kind)) {
     assert(
       role.roleName.startsWith(PROVISIONING_PROVIDER_ROLE_PREFIX),
@@ -520,30 +579,141 @@ function roleDefinitionPath(subscriptionId, guid) {
   return `/subscriptions/${subscriptionId}/providers/Microsoft.Authorization/roleDefinitions/${guid}`;
 }
 
-function roleDescription(role) {
-  return PROVIDER_ROLE_KINDS.has(role.kind)
-    ? `Scoped provisioning provider writes for ${role.scope}`
-    : 'Reconciled least-privilege deployment role from canonical identity matrix';
+function normalizeStringArray(value, label) {
+  assert(Array.isArray(value), `${label} must be an array.`);
+  for (const item of value) {
+    assert(
+      typeof item === 'string' && item.length > 0,
+      `${label} must contain non-empty strings.`,
+    );
+  }
+  return [...value];
+}
+
+function normalizePermissionBlock(raw, label) {
+  assert(
+    raw && typeof raw === 'object' && !Array.isArray(raw),
+    `${label} must be an object.`,
+  );
+  const actions = normalizeStringArray(raw.actions, `${label}.actions`);
+  const normalizeOptional = (field) =>
+    raw[field] === undefined
+      ? []
+      : normalizeStringArray(raw[field], `${label}.${field}`);
+  return {
+    actions: [...actions].sort((left, right) => left.localeCompare(right)),
+    notActions: normalizeOptional('notActions').sort((left, right) =>
+      left.localeCompare(right),
+    ),
+    dataActions: normalizeOptional('dataActions').sort((left, right) =>
+      left.localeCompare(right),
+    ),
+    notDataActions: normalizeOptional('notDataActions').sort((left, right) =>
+      left.localeCompare(right),
+    ),
+  };
+}
+
+function normalizePermissionBlocks(blocks, label) {
+  assert(
+    Array.isArray(blocks) && blocks.length > 0,
+    `${label} must contain at least one permission block.`,
+  );
+  return blocks
+    .map((block, index) =>
+      normalizePermissionBlock(block, `${label}[${index}]`),
+    )
+    .sort((left, right) =>
+      canonicalJson(left).localeCompare(canonicalJson(right)),
+    );
+}
+
+function canonicalPermissionBlocks(role) {
+  return [
+    {
+      actions: uniqueSorted(role.actions),
+      notActions: [],
+      dataActions: [],
+      notDataActions: [],
+    },
+  ];
+}
+
+function permissionsEqual(left, right) {
+  return canonicalJson(left) === canonicalJson(right);
+}
+
+function permissionDiff(current, proposed) {
+  const diff = {
+    blocks: { current: current.length, proposed: proposed.length },
+  };
+  for (const field of PERMISSION_FIELDS) {
+    const currentSet = new Set(current.flatMap((block) => block[field]));
+    const proposedSet = new Set(proposed.flatMap((block) => block[field]));
+    diff[field] = {
+      added: uniqueSorted(
+        [...proposedSet].filter((item) => !currentSet.has(item)),
+      ),
+      removed: uniqueSorted(
+        [...currentSet].filter((item) => !proposedSet.has(item)),
+      ),
+    };
+  }
+  return diff;
 }
 
 function normalizeRoleDefinition(raw) {
   assert(
-    raw &&
-      typeof raw.name === 'string' &&
-      GUID_PATTERN.test(raw.name) &&
-      typeof raw.roleName === 'string' &&
-      raw.roleName.length > 0,
+    raw && typeof raw === 'object' && !Array.isArray(raw),
     'Azure returned a malformed custom role definition.',
   );
+  assertGuid(raw.name, 'Azure role definition name');
+  assert(
+    typeof raw.roleName === 'string' && raw.roleName.length > 0,
+    'Azure returned a role definition without roleName.',
+  );
+  assert(
+    raw.type === ROLE_DEFINITION_TYPE,
+    `Azure returned role definition with unexpected type '${String(raw.type)}'.`,
+  );
+  assert(
+    raw.roleType === CUSTOM_ROLE_TYPE || raw.roleType === BUILT_IN_ROLE_TYPE,
+    `Azure returned role definition with unexpected roleType '${String(raw.roleType)}'.`,
+  );
+  assert(
+    typeof raw.id === 'string' && raw.id.length > 0,
+    'Azure returned role definition without an immutable id.',
+  );
+  const idMatch =
+    /^\/subscriptions\/([^/]+)\/providers\/Microsoft\.Authorization\/roleDefinitions\/([^/]+)$/i.exec(
+      raw.id,
+    );
+  assert(
+    idMatch &&
+      GUID_PATTERN.test(idMatch[2]) &&
+      normalize(idMatch[2]) === normalize(raw.name),
+    `Azure returned role definition with mismatched immutable id '${raw.id}'.`,
+  );
+  assert(
+    typeof raw.description === 'string',
+    'Azure returned role definition without a description.',
+  );
   return {
-    id: typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : null,
+    id: raw.id,
+    idSubscription: idMatch[1],
     name: raw.name,
     roleName: raw.roleName,
-    isCustom: raw.type === 'CustomRole' || raw.isCustom === true,
-    actions: Array.isArray(raw.actions) ? [...raw.actions] : [],
-    assignableScopes: Array.isArray(raw.assignableScopes)
-      ? [...raw.assignableScopes]
-      : [],
+    roleType: raw.roleType,
+    isCustom: raw.roleType === CUSTOM_ROLE_TYPE,
+    description: raw.description,
+    permissionBlocks: normalizePermissionBlocks(
+      raw.permissions,
+      'Azure role definition permissions',
+    ),
+    assignableScopes: normalizeStringArray(
+      raw.assignableScopes,
+      'Azure role definition assignableScopes',
+    ),
   };
 }
 
@@ -554,11 +724,10 @@ function loadCustomRoleDefinitions({ subscriptionId, runAz }) {
       'role',
       'definition',
       'list',
-      '--custom-role',
+      '--custom-role-only',
+      'true',
       '--subscription',
       subscriptionId,
-      '--query',
-      '[].{id:id,name:name,roleName:roleName,type:type,actions:permissions[0].actions,assignableScopes:assignableScopes}',
       '--output',
       'json',
     ],
@@ -571,6 +740,14 @@ function loadCustomRoleDefinitions({ subscriptionId, runAz }) {
   const definitions = raw.map(normalizeRoleDefinition);
   const seenIds = new Set();
   for (const definition of definitions) {
+    assert(
+      definition.isCustom,
+      `Azure custom role definition lookup returned non-custom role '${definition.roleName}' (roleType '${definition.roleType}'); refusing to reconcile.`,
+    );
+    assert(
+      normalize(definition.idSubscription) === normalize(subscriptionId),
+      `Azure role definition '${definition.roleName}' belongs to subscription '${definition.idSubscription}', expected '${subscriptionId}'.`,
+    );
     const id = normalize(definition.name);
     assert(
       !seenIds.has(id),
@@ -611,7 +788,7 @@ export function validateAzureTargetBeforeMutation({
     ['account', 'show', '--subscription', subscriptionId, '--output', 'json'],
     'Azure account validation',
   );
-  return validateAzureAccount({
+  const account = validateAzureAccount({
     account: {
       subscriptionId: raw?.id ?? raw?.subscriptionId ?? null,
       tenantId: raw?.tenantId ?? null,
@@ -620,6 +797,16 @@ export function validateAzureTargetBeforeMutation({
     subscriptionId,
     tenantId,
   });
+  const active = runAzJson(
+    runAz,
+    ['account', 'show', '--output', 'json'],
+    'Azure active tenant validation',
+  );
+  assert(
+    normalize(active?.tenantId) === normalize(tenantId),
+    `Azure CLI active tenant '${String(active?.tenantId)}' does not match expected tenant '${tenantId}'; directory operations are not bound to the expected tenant.`,
+  );
+  return account;
 }
 
 function resolvePlannedRoleDefinitions({ plan, definitions }) {
@@ -646,6 +833,7 @@ function resolvePlannedRoleDefinitions({ plan, definitions }) {
       matchingName.length === 1 || matchingGuid.length === 0,
       `Role definition '${role.roleName}' conflicts with an existing immutable role id.`,
     );
+    const proposedPermissions = canonicalPermissionBlocks(role);
     if (matchingName.length === 1) {
       const existing = matchingName[0];
       assert(
@@ -657,13 +845,35 @@ function resolvePlannedRoleDefinitions({ plan, definitions }) {
           normalize(existing.assignableScopes[0]) === normalize(role.scope),
         `Existing role definition '${role.roleName}' assignable scopes ${JSON.stringify(existing.assignableScopes)} conflict with expected '${role.scope}'; refusing to modify an unrelated role.`,
       );
+      const ownedByGuid =
+        normalize(existing.name) === normalize(role.deterministicGuid);
+      const ownedByDescription =
+        existing.description === role.description &&
+        role.description.length > 0;
+      assert(
+        ownedByGuid || ownedByDescription,
+        `Existing role definition '${role.roleName}' has no verified managed ownership (immutable id '${existing.name}' is not canonical and its description does not match the managed marker); refusing to modify an unowned role.`,
+      );
+      const operation = permissionsEqual(
+        existing.permissionBlocks,
+        proposedPermissions,
+      )
+        ? 'no-op'
+        : 'update';
       resolutions.push({
         role,
         guid: existing.name,
-        operation: sameActions(existing.actions, role.actions)
-          ? 'no-op'
-          : 'update',
-        currentActions: [...existing.actions],
+        operation,
+        ownership: ownedByGuid
+          ? 'deterministic-id'
+          : 'adopted-managed-description',
+        adopted: !ownedByGuid,
+        currentPermissions: existing.permissionBlocks,
+        proposedPermissions,
+        permissionDiff:
+          operation === 'update'
+            ? permissionDiff(existing.permissionBlocks, proposedPermissions)
+            : null,
       });
       continue;
     }
@@ -671,7 +881,11 @@ function resolvePlannedRoleDefinitions({ plan, definitions }) {
       role,
       guid: role.deterministicGuid,
       operation: 'create',
-      currentActions: [],
+      ownership: 'new-deterministic-id',
+      adopted: false,
+      currentPermissions: [],
+      proposedPermissions,
+      permissionDiff: null,
     });
   }
   const roleDefinitionIds = new Set();
@@ -686,43 +900,52 @@ function resolvePlannedRoleDefinitions({ plan, definitions }) {
   return resolutions;
 }
 
-function resolveProvisioningIdentity({ runAz }) {
-  const rawApps = runAzJson(
+function assertArrayOfObjects(value, label) {
+  assert(Array.isArray(value), `${label} must be an array.`);
+  for (const entry of value) {
+    assert(
+      entry && typeof entry === 'object' && !Array.isArray(entry),
+      `${label} must contain objects.`,
+    );
+  }
+  return value;
+}
+
+function resolveExpectedIdentity({ entry, runAz }) {
+  const appsRaw = runAzJson(
     runAz,
     [
       'ad',
       'app',
       'list',
       '--display-name',
-      PROVISIONING_APP_DISPLAY_NAME,
+      entry.identityName,
       '--query',
       '[].{id:id,appId:appId,displayName:displayName}',
       '--output',
       'json',
     ],
-    'Provisioning app registration lookup',
+    `Entra app registration lookup for '${entry.identityName}'`,
   );
-  assert(
-    Array.isArray(rawApps),
-    'Provisioning app registration lookup must return an array.',
-  );
-  const apps = rawApps.filter(
-    (entry) => entry?.displayName === PROVISIONING_APP_DISPLAY_NAME,
-  );
+  const apps = assertArrayOfObjects(
+    appsRaw,
+    `Entra app registration lookup for '${entry.identityName}'`,
+  ).filter((app) => app.displayName === entry.identityName);
   assert(
     apps.length > 0,
-    `Provisioning app registration '${PROVISIONING_APP_DISPLAY_NAME}' not found.`,
+    `Entra app registration '${entry.identityName}' not found.`,
   );
   assert(
     apps.length === 1,
-    `Multiple Entra app registrations found for '${PROVISIONING_APP_DISPLAY_NAME}'; refusing ambiguous identity resolution.`,
+    `Multiple Entra app registrations found for '${entry.identityName}'; refusing ambiguous identity resolution.`,
   );
   const app = apps[0];
-  assert(
-    typeof app.appId === 'string' && app.appId.length > 0,
-    `Provisioning app registration '${PROVISIONING_APP_DISPLAY_NAME}' has no immutable app id.`,
+  assertGuid(
+    app.id,
+    `Entra app registration '${entry.identityName}' object id`,
   );
-  const rawServicePrincipals = runAzJson(
+  assertGuid(app.appId, `Entra app registration '${entry.identityName}' appId`);
+  const servicePrincipalsRaw = runAzJson(
     runAz,
     [
       'ad',
@@ -731,37 +954,90 @@ function resolveProvisioningIdentity({ runAz }) {
       '--filter',
       `appId eq '${app.appId}'`,
       '--query',
-      '[].{id:id,appId:appId}',
+      '[].{id:id,appId:appId,displayName:displayName}',
       '--output',
       'json',
     ],
-    'Provisioning service principal lookup',
+    `Service principal lookup for '${entry.identityName}'`,
   );
-  assert(
-    Array.isArray(rawServicePrincipals),
-    'Provisioning service principal lookup must return an array.',
-  );
-  const servicePrincipals = rawServicePrincipals.filter(
-    (entry) => normalize(entry?.appId) === normalize(app.appId),
-  );
+  const servicePrincipals = assertArrayOfObjects(
+    servicePrincipalsRaw,
+    `Service principal lookup for '${entry.identityName}'`,
+  ).filter((principal) => normalize(principal.appId) === normalize(app.appId));
   assert(
     servicePrincipals.length > 0,
-    `Service principal for '${PROVISIONING_APP_DISPLAY_NAME}' not found.`,
+    `Service principal for '${entry.identityName}' not found.`,
   );
   assert(
     servicePrincipals.length === 1,
-    `Multiple service principals found for '${PROVISIONING_APP_DISPLAY_NAME}'; refusing ambiguous identity resolution.`,
+    `Multiple service principals found for '${entry.identityName}'; refusing ambiguous identity resolution.`,
   );
-  const principalId = servicePrincipals[0].id;
+  const principal = servicePrincipals[0];
+  assertGuid(
+    principal.id,
+    `Service principal for '${entry.identityName}' principal id`,
+  );
   assert(
-    typeof principalId === 'string' && principalId.length > 0,
-    `Service principal for '${PROVISIONING_APP_DISPLAY_NAME}' has no immutable principal id.`,
+    principal.displayName === entry.identityName,
+    `Service principal '${principal.id}' displayName '${String(principal.displayName)}' does not match expected '${entry.identityName}'.`,
+  );
+  const credentialsRaw = runAzJson(
+    runAz,
+    [
+      'ad',
+      'app',
+      'federated-credential',
+      'list',
+      '--id',
+      app.id,
+      '--output',
+      'json',
+    ],
+    `Federated credential lookup for '${entry.identityName}'`,
+  );
+  const credentials = assertArrayOfObjects(
+    credentialsRaw,
+    `Federated credential lookup for '${entry.identityName}'`,
+  ).map((credential) => ({
+    name: credential.name,
+    issuer: credential.issuer,
+    subject: credential.subject,
+    audiences: normalizeStringArray(
+      credential.audiences,
+      `Federated credential audiences for '${entry.identityName}'`,
+    ),
+  }));
+  const exactMatches = credentials.filter(
+    (credential) =>
+      credential.issuer === entry.issuer &&
+      credential.subject === entry.oidcSubject &&
+      credential.audiences.length === 1 &&
+      credential.audiences[0] === entry.audience,
+  );
+  assert(
+    exactMatches.length === 1,
+    `Identity '${entry.identityName}' must have exactly one exact OIDC federated credential for subject '${entry.oidcSubject}', issuer '${entry.issuer}' and audience '${entry.audience}'; found ${exactMatches.length}.`,
+  );
+  assert(
+    credentials.length === 1,
+    `Identity '${entry.identityName}' has ${credentials.length} federated credentials; refusing ambiguous or extra OIDC federation.`,
   );
   return {
-    displayName: PROVISIONING_APP_DISPLAY_NAME,
+    environment: entry.environment,
+    identityName: entry.identityName,
+    appObjectId: app.id,
     appId: app.appId,
-    principalId,
+    principalId: principal.id,
+    oidcSubject: entry.oidcSubject,
+    issuer: entry.issuer,
+    audience: entry.audience,
   };
+}
+
+function resolveMatrixIdentities({ matrix, runAz }) {
+  return matrix
+    .map((entry) => resolveExpectedIdentity({ entry, runAz }))
+    .sort((left, right) => left.environment.localeCompare(right.environment));
 }
 
 function loadRoleAssignments({ subscriptionId, runAz }) {
@@ -781,17 +1057,13 @@ function loadRoleAssignments({ subscriptionId, runAz }) {
     ],
     'Azure role assignment lookup',
   );
-  assert(
-    Array.isArray(raw),
-    'Azure role assignment lookup must return an array.',
-  );
-  return raw.map((entry) => {
+  const entries = assertArrayOfObjects(raw, 'Azure role assignment lookup');
+  return entries.map((entry) => {
     assert(
-      entry &&
-        typeof entry.id === 'string' &&
+      typeof entry.id === 'string' &&
         entry.id.length > 0 &&
         typeof entry.principalId === 'string' &&
-        entry.principalId.length > 0 &&
+        GUID_PATTERN.test(entry.principalId) &&
         typeof entry.roleDefinitionId === 'string' &&
         entry.roleDefinitionId.length > 0 &&
         typeof entry.scope === 'string' &&
@@ -811,6 +1083,143 @@ function extractRoleDefinitionGuid(roleDefinitionId) {
     `Role assignment references an invalid immutable role definition id '${String(roleDefinitionId)}'.`,
   );
   return match[1];
+}
+
+function buildExpectedAssignmentsByRole({
+  plan,
+  matrix,
+  identities,
+  subscriptionId,
+}) {
+  const identityByEnvironment = new Map(
+    identities.map((identity) => [identity.environment, identity]),
+  );
+  const expectedByRole = new Map(
+    plan.roleDefinitions.map((role) => [role.roleName, []]),
+  );
+  const appRoleName = (operation) => `PJ Nx CD SWA ${operation} v1`;
+  const infraRoleName = (operation) =>
+    `PJ Nx Infra ${operation} ${subscriptionId.slice(0, 8)} v1`;
+  const addExpected = (roleName, identity, scope) => {
+    assert(
+      expectedByRole.has(roleName),
+      `Identity matrix references unplanned RBAC role '${roleName}'.`,
+    );
+    expectedByRole.get(roleName).push({
+      roleName,
+      identityName: identity.identityName,
+      environment: identity.environment,
+      principalId: identity.principalId,
+      scope,
+    });
+  };
+  for (const entry of matrix) {
+    const identity = identityByEnvironment.get(entry.environment);
+    assert(
+      identity,
+      `Missing resolved identity for environment '${entry.environment}'.`,
+    );
+    if (entry.app === 'infrastructure') {
+      if (entry.operation === 'what-if' || entry.operation === 'provisioning') {
+        addExpected(
+          infraRoleName(entry.operation),
+          identity,
+          `/subscriptions/${subscriptionId}`,
+        );
+      }
+      continue;
+    }
+    if (
+      entry.operation === 'preview' ||
+      entry.operation === 'cleanup' ||
+      entry.operation === 'production'
+    ) {
+      addExpected(
+        appRoleName(entry.operation),
+        identity,
+        `/subscriptions/${subscriptionId}/resourceGroups/${entry.resource.resourceGroup}/providers/Microsoft.Web/staticSites/${entry.resource.swaName}`,
+      );
+    }
+  }
+  const provisioningEntry = matrix.find(
+    (entry) =>
+      entry.app === 'infrastructure' && entry.operation === 'provisioning',
+  );
+  assert(provisioningEntry, 'Missing provisioning identity matrix entry.');
+  const provisioningIdentity = identityByEnvironment.get(
+    provisioningEntry.environment,
+  );
+  for (const assignment of plan.roleAssignments) {
+    addExpected(assignment.roleName, provisioningIdentity, assignment.scope);
+  }
+  return expectedByRole;
+}
+
+function validateExistingAssignments({
+  resolutions,
+  roleAssignments,
+  expectedByRole,
+}) {
+  const resolutionByGuid = new Map(
+    resolutions.map((resolution) => [normalize(resolution.guid), resolution]),
+  );
+  const seenExpectedPairs = new Map();
+  for (const resolution of resolutions) {
+    const expected = expectedByRole.get(resolution.role.roleName) ?? [];
+    const keyBase = normalize(resolution.guid);
+    const matches = roleAssignments.filter(
+      (assignment) =>
+        normalize(extractRoleDefinitionGuid(assignment.roleDefinitionId)) ===
+        keyBase,
+    );
+    if (resolution.operation === 'create') {
+      assert(
+        matches.length === 0,
+        `Role definition '${resolution.role.roleName}' does not exist but role assignment '${matches[0]?.id}' references its planned immutable role id '${resolution.guid}'; refusing ambiguous ownership.`,
+      );
+      continue;
+    }
+    for (const assignment of matches) {
+      const match = expected.find(
+        (entry) =>
+          normalize(entry.principalId) === normalize(assignment.principalId) &&
+          normalize(entry.scope) === normalize(assignment.scope),
+      );
+      assert(
+        match,
+        `Role definition '${resolution.role.roleName}' has unexpected assignment '${assignment.id}' for principal '${assignment.principalId}' on scope '${assignment.scope}'; refusing unowned, unrelated or unauthorized assignment.`,
+      );
+      const pairKey = `${normalize(resolution.guid)}|${normalize(assignment.principalId)}|${normalize(assignment.scope)}`;
+      assert(
+        !seenExpectedPairs.has(pairKey),
+        `Duplicate existing role assignments for '${resolution.role.roleName}' and principal '${assignment.principalId}' on '${assignment.scope}'; refusing ambiguous assignment state.`,
+      );
+      seenExpectedPairs.set(pairKey, assignment.id);
+      if (FAMILY_QUEST_TARGET_PATTERN.test(assignment.scope)) {
+        assert(
+          resolution.operation === 'no-op',
+          `Role definition '${resolution.role.roleName}' has an existing Family Quest assignment on '${assignment.scope}' and would be modified (${resolution.operation}); refusing to modify a role that affects Family Quest.`,
+        );
+      }
+    }
+  }
+  for (const assignment of roleAssignments) {
+    const resolution = resolutionByGuid.get(
+      normalize(extractRoleDefinitionGuid(assignment.roleDefinitionId)),
+    );
+    if (!resolution) {
+      continue;
+    }
+    const expected = expectedByRole.get(resolution.role.roleName) ?? [];
+    assert(
+      expected.some(
+        (entry) =>
+          normalize(entry.principalId) === normalize(assignment.principalId) &&
+          normalize(entry.scope) === normalize(assignment.scope),
+      ),
+      `Role assignment '${assignment.id}' is not authorized for managed role '${resolution.role.roleName}'.`,
+    );
+  }
 }
 
 function buildAssignmentChanges({
@@ -856,41 +1265,53 @@ function buildAssignmentChanges({
       scope: assignment.scope,
       assigneeDisplayName: assignment.assigneeDisplayName,
       principalId,
+      identityName: resolution.role.kind
+        ? PROVISIONING_APP_DISPLAY_NAME
+        : resolution.role.roleName,
       assignmentId: matches[0]?.id ?? null,
     };
   });
 }
 
-function collectAffectedAssignments({ resolutions, roleAssignments }) {
+function collectAffectedAssignments({
+  resolutions,
+  roleAssignments,
+  expectedByRole,
+}) {
   const affected = [];
   for (const resolution of resolutions) {
-    const { role, guid } = resolution;
+    if (resolution.operation !== 'update') {
+      continue;
+    }
+    const expected = expectedByRole.get(resolution.role.roleName) ?? [];
     const matches = roleAssignments.filter(
       (assignment) =>
         normalize(extractRoleDefinitionGuid(assignment.roleDefinitionId)) ===
-        normalize(guid),
+        normalize(resolution.guid),
     );
     for (const assignment of matches) {
       assert(
         !FAMILY_QUEST_TARGET_PATTERN.test(assignment.scope),
-        `Role definition '${role.roleName}' has an existing assignment on Family Quest scope '${assignment.scope}'; refusing to update a role that would affect Family Quest.`,
+        `Role definition '${resolution.role.roleName}' has an existing assignment on Family Quest scope '${assignment.scope}'; refusing to update a role that would affect Family Quest.`,
       );
-    }
-    if (resolution.operation !== 'update') {
-      continue;
-    }
-    for (const assignment of matches) {
+      const match = expected.find(
+        (entry) =>
+          normalize(entry.principalId) === normalize(assignment.principalId) &&
+          normalize(entry.scope) === normalize(assignment.scope),
+      );
       affected.push({
-        roleName: role.roleName,
+        roleName: resolution.role.roleName,
         roleDefinitionId: roleDefinitionPath(
-          role.scope.startsWith('/subscriptions/')
-            ? role.scope.split('/')[2]
+          resolution.role.scope.startsWith('/subscriptions/')
+            ? resolution.role.scope.split('/')[2]
             : '',
-          guid,
+          resolution.guid,
         ),
-        roleDefinitionGuid: guid,
+        roleDefinitionGuid: resolution.guid,
         assignmentId: assignment.id,
         principalId: assignment.principalId,
+        identityName: match?.identityName ?? null,
+        environment: match?.environment ?? null,
         scope: assignment.scope,
       });
     }
@@ -899,6 +1320,62 @@ function collectAffectedAssignments({ resolutions, roleAssignments }) {
     `${left.roleName}|${left.assignmentId}`.localeCompare(
       `${right.roleName}|${right.assignmentId}`,
     ),
+  );
+}
+
+function validateRolePermissionFields(change) {
+  assert(
+    Array.isArray(change.proposedPermissions),
+    `Role change '${change.roleName}' requires proposed permissions.`,
+  );
+  const normalizedProposed = normalizePermissionBlocks(
+    change.proposedPermissions,
+    `Role change '${change.roleName}' proposedPermissions`,
+  );
+  assert(
+    permissionsEqual(normalizedProposed, change.proposedPermissions),
+    `Role change '${change.roleName}' proposedPermissions must be normalized.`,
+  );
+  if (change.operation === 'create') {
+    assert(
+      Array.isArray(change.currentPermissions) &&
+        change.currentPermissions.length === 0,
+      `New role change '${change.roleName}' must not have current permissions.`,
+    );
+    return;
+  }
+  assert(
+    Array.isArray(change.currentPermissions) &&
+      change.currentPermissions.length > 0,
+    `Role change '${change.roleName}' requires current permissions.`,
+  );
+  const normalizedCurrent = normalizePermissionBlocks(
+    change.currentPermissions,
+    `Role change '${change.roleName}' currentPermissions`,
+  );
+  assert(
+    permissionsEqual(normalizedCurrent, change.currentPermissions),
+    `Role change '${change.roleName}' currentPermissions must be normalized.`,
+  );
+  const equal = permissionsEqual(normalizedCurrent, normalizedProposed);
+  if (change.operation === 'no-op') {
+    assert(
+      equal,
+      `No-op role change '${change.roleName}' must have identical permissions.`,
+    );
+    return;
+  }
+  assert(
+    !equal,
+    `Update role change '${change.roleName}' must differ from current permissions.`,
+  );
+  assert(
+    change.permissionDiff &&
+      permissionsEqual(
+        change.permissionDiff,
+        permissionDiff(normalizedCurrent, normalizedProposed),
+      ),
+    `Update role change '${change.roleName}' requires an exact permission diff.`,
   );
 }
 
@@ -913,6 +1390,29 @@ export function validateRbacReconciliation(reconciliation) {
     subscriptionId: reconciliation.plan.subscriptionId,
     tenantId: reconciliation.plan.tenantId,
   });
+  assert(
+    Array.isArray(reconciliation.identities) &&
+      reconciliation.identities.length > 0,
+    'RBAC reconciliation must resolve matrix identities.',
+  );
+  const identityEnvironments = new Set();
+  for (const identity of reconciliation.identities) {
+    assert(
+      typeof identity.environment === 'string' &&
+        identity.environment.length > 0 &&
+        typeof identity.identityName === 'string' &&
+        identity.identityName.length > 0,
+      'RBAC reconciliation identity is malformed.',
+    );
+    assert(
+      !identityEnvironments.has(identity.environment),
+      `Duplicate resolved identity environment '${identity.environment}'.`,
+    );
+    identityEnvironments.add(identity.environment);
+    assertGuid(identity.appObjectId, 'Resolved app object id');
+    assertGuid(identity.appId, 'Resolved app id');
+    assertGuid(identity.principalId, 'Resolved principal id');
+  }
   assert(
     Array.isArray(reconciliation.roleChanges) &&
       reconciliation.roleChanges.length ===
@@ -934,9 +1434,9 @@ export function validateRbacReconciliation(reconciliation) {
       (role) => role.roleName === change.roleName,
     );
     assert(planned, `Unexpected role change for '${String(change.roleName)}'.`);
-    assert(
-      GUID_PATTERN.test(String(change.roleDefinitionGuid ?? '')),
-      `Role change '${change.roleName}' requires an immutable role definition GUID.`,
+    assertGuid(
+      change.roleDefinitionGuid,
+      `Role change '${change.roleName}' role definition id`,
     );
     const guid = normalize(change.roleDefinitionGuid);
     assert(
@@ -944,6 +1444,11 @@ export function validateRbacReconciliation(reconciliation) {
       `Duplicate resolved role definition GUID '${change.roleDefinitionGuid}'.`,
     );
     resolvedRoleDefinitionIds.add(guid);
+    assert(
+      change.operation !== 'create' ||
+        guid === normalize(planned.deterministicGuid),
+      `New role change '${change.roleName}' must use the deterministic immutable id.`,
+    );
     assert(
       normalize(change.roleDefinitionId) ===
         normalize(
@@ -956,9 +1461,15 @@ export function validateRbacReconciliation(reconciliation) {
     );
     assert(
       normalize(change.scope) === normalize(planned.scope) &&
-        sameActions(change.actions, planned.actions),
+        canonicalJson(uniqueSorted(change.actions)) ===
+          canonicalJson(uniqueSorted(planned.actions)) &&
+        permissionsEqual(
+          change.proposedPermissions,
+          canonicalPermissionBlocks(planned),
+        ),
       `Role change '${change.roleName}' does not match the canonical plan.`,
     );
+    validateRolePermissionFields(change);
     assertNoFamilyQuestTarget(change.scope, `Role change '${change.roleName}'`);
     roleByName.set(change.roleName, change);
   }
@@ -992,9 +1503,9 @@ export function validateRbacReconciliation(reconciliation) {
         planned.assigneeDisplayName === PROVISIONING_APP_DISPLAY_NAME,
       'RBAC assignment changes must only target the provisioning identity.',
     );
-    assert(
-      typeof change.principalId === 'string' && change.principalId.length > 0,
-      'RBAC assignment change requires an immutable provisioning principal id.',
+    assertGuid(
+      change.principalId,
+      `RBAC assignment change '${change.roleName}' principal id`,
     );
     const roleChange = roleByName.get(change.roleName);
     assert(
@@ -1028,21 +1539,143 @@ export function validateRbacReconciliation(reconciliation) {
       assignment.scope,
       `Affected assignment '${String(assignment.assignmentId)}'`,
     );
+    assertGuid(
+      assignment.principalId,
+      `Affected assignment '${String(assignment.assignmentId)}' principal id`,
+    );
   }
+  assert(
+    typeof reconciliation.planFingerprint === 'string' &&
+      FINGERPRINT_PATTERN.test(reconciliation.planFingerprint) &&
+      reconciliation.planFingerprint ===
+        computeRbacPlanFingerprint(reconciliation),
+    'RBAC reconciliation fingerprint does not match the exact reviewed plan.',
+  );
   return { valid: true };
 }
 
-export function createLiveRbacReconciliation({ plan, runAz = defaultRunAz }) {
+export function computeRbacPlanFingerprint(reconciliation) {
+  const projection = {
+    schemaVersion: reconciliation.schemaVersion,
+    authorizeProviderPermissions: reconciliation.authorizeProviderPermissions,
+    account: {
+      subscriptionId: normalize(reconciliation.account?.subscriptionId),
+      tenantId: normalize(reconciliation.account?.tenantId),
+    },
+    plan: {
+      subscriptionId: normalize(reconciliation.plan.subscriptionId),
+      tenantId: normalize(reconciliation.plan.tenantId),
+      authorizeProviderPermissions:
+        reconciliation.plan.authorizeProviderPermissions,
+      roleDefinitions: reconciliation.plan.roleDefinitions
+        .map((role) => ({
+          roleName: role.roleName,
+          scope: normalize(role.scope),
+          actions: uniqueSorted(role.actions),
+          deterministicGuid: normalize(role.deterministicGuid),
+          description: role.description,
+          kind: role.kind ?? null,
+        }))
+        .sort((left, right) => left.roleName.localeCompare(right.roleName)),
+      roleAssignments: reconciliation.plan.roleAssignments
+        .map((assignment) => ({
+          roleName: assignment.roleName,
+          scope: normalize(assignment.scope),
+          assigneeDisplayName: assignment.assigneeDisplayName,
+        }))
+        .sort((left, right) => left.roleName.localeCompare(right.roleName)),
+    },
+    identities: [...(reconciliation.identities ?? [])]
+      .map((identity) => ({
+        environment: identity.environment,
+        identityName: identity.identityName,
+        appObjectId: normalize(identity.appObjectId),
+        appId: normalize(identity.appId),
+        principalId: normalize(identity.principalId),
+        oidcSubject: identity.oidcSubject,
+        issuer: identity.issuer,
+        audience: identity.audience,
+      }))
+      .sort((left, right) => left.environment.localeCompare(right.environment)),
+    roleChanges: [...reconciliation.roleChanges]
+      .map((change) => ({
+        operation: change.operation,
+        roleName: change.roleName,
+        roleDefinitionGuid: normalize(change.roleDefinitionGuid),
+        roleDefinitionId: normalize(change.roleDefinitionId),
+        scope: normalize(change.scope),
+        actions: uniqueSorted(change.actions),
+        proposedPermissions: change.proposedPermissions,
+        currentPermissions: change.currentPermissions ?? [],
+        permissionDiff: change.permissionDiff ?? null,
+        ownership: change.ownership ?? null,
+        kind: change.kind ?? null,
+      }))
+      .sort((left, right) => left.roleName.localeCompare(right.roleName)),
+    assignmentChanges: [...reconciliation.assignmentChanges]
+      .map((change) => ({
+        operation: change.operation,
+        roleName: change.roleName,
+        roleDefinitionGuid: normalize(change.roleDefinitionGuid),
+        roleDefinitionId: normalize(change.roleDefinitionId),
+        scope: normalize(change.scope),
+        assigneeDisplayName: change.assigneeDisplayName,
+        principalId: normalize(change.principalId),
+        assignmentId: change.assignmentId
+          ? normalize(change.assignmentId)
+          : null,
+      }))
+      .sort((left, right) =>
+        `${left.roleName}|${left.scope}`.localeCompare(
+          `${right.roleName}|${right.scope}`,
+        ),
+      ),
+    affectedAssignments: [...reconciliation.affectedAssignments]
+      .map((assignment) => ({
+        roleName: assignment.roleName,
+        roleDefinitionGuid: normalize(assignment.roleDefinitionGuid),
+        assignmentId: normalize(assignment.assignmentId),
+        principalId: normalize(assignment.principalId),
+        identityName: assignment.identityName ?? null,
+        environment: assignment.environment ?? null,
+        scope: normalize(assignment.scope),
+      }))
+      .sort((left, right) =>
+        `${left.roleName}|${left.assignmentId}`.localeCompare(
+          `${right.roleName}|${right.assignmentId}`,
+        ),
+      ),
+  };
+  return createHash('sha256').update(canonicalJson(projection)).digest('hex');
+}
+
+export function createLiveRbacReconciliation({
+  plan,
+  runAz = defaultRunAz,
+  workspaceRoot = process.cwd(),
+}) {
   validateRbacPlan(plan);
   assert(
     plan.tenantId !== null,
     '--tenant <id> is required for read-only live reconciliation.',
+  );
+  const canonicalPlan = createRbacRemediationPlan({
+    subscriptionId: plan.subscriptionId,
+    tenantId: plan.tenantId,
+    workspaceRoot,
+    authorizeProviderPermissions: plan.authorizeProviderPermissions,
+  });
+  assert(
+    canonicalJson(canonicalPlan) === canonicalJson(plan),
+    'RBAC plan does not match the canonical identity matrix and deployment registry.',
   );
   const account = validateAzureTargetBeforeMutation({
     subscriptionId: plan.subscriptionId,
     tenantId: plan.tenantId,
     runAz,
   });
+  const config = loadDeploymentConfig(workspaceRoot);
+  const matrix = validateIdentityMatrix(config);
   const definitions = loadCustomRoleDefinitions({
     subscriptionId: plan.subscriptionId,
     runAz,
@@ -1052,19 +1685,40 @@ export function createLiveRbacReconciliation({ plan, runAz = defaultRunAz }) {
     subscriptionId: plan.subscriptionId,
     runAz,
   });
-  let principalId = null;
-  if (plan.roleAssignments.length > 0) {
-    principalId = resolveProvisioningIdentity({ runAz }).principalId;
-  }
+  const identities = resolveMatrixIdentities({ matrix, runAz });
+  const expectedByRole = buildExpectedAssignmentsByRole({
+    plan,
+    matrix,
+    identities,
+    subscriptionId: plan.subscriptionId,
+  });
+  validateExistingAssignments({
+    resolutions,
+    roleAssignments,
+    expectedByRole,
+  });
+  const provisioningEntry = matrix.find(
+    (entry) =>
+      entry.app === 'infrastructure' && entry.operation === 'provisioning',
+  );
+  assert(provisioningEntry, 'Missing provisioning identity matrix entry.');
+  const provisioningIdentity = identities.find(
+    (identity) => identity.environment === provisioningEntry.environment,
+  );
+  assert(
+    provisioningIdentity,
+    'Missing resolved provisioning identity for planned assignments.',
+  );
   const assignmentChanges = buildAssignmentChanges({
     plan,
     resolutions,
     roleAssignments,
-    principalId,
+    principalId: provisioningIdentity.principalId,
   });
   const affectedAssignments = collectAffectedAssignments({
     resolutions,
     roleAssignments,
+    expectedByRole,
   });
   const roleChanges = resolutions.map((resolution) => ({
     type: 'role-definition',
@@ -1073,10 +1727,14 @@ export function createLiveRbacReconciliation({ plan, runAz = defaultRunAz }) {
     roleDefinitionGuid: resolution.guid,
     roleDefinitionId: roleDefinitionPath(plan.subscriptionId, resolution.guid),
     scope: resolution.role.scope,
+    description: resolution.role.description,
     actions: [...resolution.role.actions],
-    ...(resolution.operation === 'update'
-      ? { currentActions: [...resolution.currentActions] }
+    proposedPermissions: resolution.proposedPermissions,
+    currentPermissions: resolution.currentPermissions,
+    ...(resolution.permissionDiff
+      ? { permissionDiff: resolution.permissionDiff }
       : {}),
+    ownership: resolution.ownership,
     ...(resolution.role.kind ? { kind: resolution.role.kind } : {}),
   }));
   const reconciliation = {
@@ -1088,13 +1746,15 @@ export function createLiveRbacReconciliation({ plan, runAz = defaultRunAz }) {
     account,
     authorizeProviderPermissions: plan.authorizeProviderPermissions,
     plan,
-    changes: [...roleChanges, ...assignmentChanges],
+    identities,
     roleChanges,
     assignmentChanges,
     affectedAssignments,
+    changes: [...roleChanges, ...assignmentChanges],
     valid: true,
     conflicts: [],
   };
+  reconciliation.planFingerprint = computeRbacPlanFingerprint(reconciliation);
   validateRbacReconciliation(reconciliation);
   return reconciliation;
 }
@@ -1104,7 +1764,7 @@ function roleDefinitionBody(role) {
     properties: {
       roleName: role.roleName,
       description: role.description,
-      type: 'CustomRole',
+      type: CUSTOM_ROLE_TYPE,
       permissions: [
         {
           actions: role.actions,
@@ -1118,99 +1778,142 @@ function roleDefinitionBody(role) {
   };
 }
 
-export function applyRbacRemediation({
-  plan,
-  reconciliation,
-  runAz = defaultRunAz,
-}) {
-  validateRbacPlan(plan);
-  const live =
-    reconciliation ??
-    createLiveRbacReconciliation({
-      plan,
-      runAz,
-    });
-  validateRbacReconciliation(live);
-  assert(
-    normalize(live.plan.subscriptionId) === normalize(plan.subscriptionId) &&
-      normalize(live.plan.tenantId) === normalize(plan.tenantId),
-    'RBAC reconciliation target does not match the approved plan target.',
-  );
-  const applied = [];
-  for (const change of live.roleChanges) {
-    if (change.operation === 'no-op') {
-      applied.push({
-        type: 'role-definition-unchanged',
-        roleName: change.roleName,
-        roleDefinitionId: change.roleDefinitionId,
-        scope: change.scope,
-        actions: change.actions,
-      });
-      continue;
-    }
-    const url = `https://management.azure.com${change.roleDefinitionId}?api-version=2022-04-01`;
-    runAz([
-      'rest',
-      '--method',
-      'PUT',
-      '--url',
-      url,
-      '--body',
-      JSON.stringify(
-        roleDefinitionBody({
-          roleName: change.roleName,
-          actions: change.actions,
-          scope: change.scope,
-          description: roleDescription(change),
-        }),
-      ),
-      '--only-show-errors',
-    ]);
-    applied.push({
-      type: 'role-definition-upserted',
-      operation: change.operation,
+function applyRoleChange({ change, runAz }) {
+  if (change.operation === 'no-op') {
+    return {
+      type: 'role-definition-unchanged',
       roleName: change.roleName,
       roleDefinitionId: change.roleDefinitionId,
       scope: change.scope,
       actions: change.actions,
-    });
+    };
   }
-  for (const change of live.assignmentChanges) {
-    if (change.operation === 'present') {
-      applied.push({
-        type: 'role-assignment-present',
-        roleName: change.roleName,
-        scope: change.scope,
-        assigneeDisplayName: change.assigneeDisplayName,
-        principalId: change.principalId,
-        roleDefinitionId: change.roleDefinitionId,
-      });
-      continue;
-    }
-    runAz([
-      'role',
-      'assignment',
-      'create',
-      '--assignee-object-id',
-      change.principalId,
-      '--assignee-principal-type',
-      'ServicePrincipal',
-      '--role',
-      change.roleDefinitionId,
-      '--scope',
-      change.scope,
-      '--subscription',
-      live.plan.subscriptionId,
-      '--only-show-errors',
-    ]);
-    applied.push({
-      type: 'role-assignment-created',
+  const url = `https://management.azure.com${change.roleDefinitionId}?api-version=2022-04-01`;
+  runAz([
+    'rest',
+    '--method',
+    'PUT',
+    '--url',
+    url,
+    '--body',
+    JSON.stringify(roleDefinitionBody(change)),
+    '--only-show-errors',
+  ]);
+  return {
+    type: 'role-definition-upserted',
+    operation: change.operation,
+    roleName: change.roleName,
+    roleDefinitionId: change.roleDefinitionId,
+    scope: change.scope,
+    actions: change.actions,
+  };
+}
+
+function applyAssignmentChange({ change, subscriptionId, runAz }) {
+  if (change.operation === 'present') {
+    return {
+      type: 'role-assignment-present',
       roleName: change.roleName,
       scope: change.scope,
       assigneeDisplayName: change.assigneeDisplayName,
       principalId: change.principalId,
       roleDefinitionId: change.roleDefinitionId,
-    });
+    };
+  }
+  runAz([
+    'role',
+    'assignment',
+    'create',
+    '--assignee-object-id',
+    change.principalId,
+    '--assignee-principal-type',
+    'ServicePrincipal',
+    '--role',
+    change.roleDefinitionId,
+    '--scope',
+    change.scope,
+    '--subscription',
+    subscriptionId,
+    '--only-show-errors',
+  ]);
+  return {
+    type: 'role-assignment-created',
+    roleName: change.roleName,
+    scope: change.scope,
+    assigneeDisplayName: change.assigneeDisplayName,
+    principalId: change.principalId,
+    roleDefinitionId: change.roleDefinitionId,
+  };
+}
+
+function summarizeChange(change) {
+  return {
+    type: change.type,
+    operation: change.operation,
+    roleName: change.roleName,
+    roleDefinitionId: change.roleDefinitionId,
+    scope: change.scope,
+  };
+}
+
+export function applyRbacRemediation({
+  plan,
+  reviewedFingerprint,
+  runAz = defaultRunAz,
+  workspaceRoot = process.cwd(),
+}) {
+  validateRbacPlan(plan);
+  assert(
+    typeof reviewedFingerprint === 'string' &&
+      FINGERPRINT_PATTERN.test(reviewedFingerprint),
+    'A reviewed --live plan fingerprint (64 lowercase hex characters) is required for --apply.',
+  );
+  const live = createLiveRbacReconciliation({ plan, runAz, workspaceRoot });
+  validateRbacReconciliation(live);
+  assert(
+    live.planFingerprint === reviewedFingerprint,
+    `Live RBAC state drifted from reviewed plan fingerprint '${reviewedFingerprint}' (current '${live.planFingerprint}'); refusing to apply. Re-run --live and review the new plan before applying.`,
+  );
+  const steps = [
+    ...live.roleChanges.map((change) => ({
+      change,
+      apply: () => applyRoleChange({ change, runAz }),
+    })),
+    ...live.assignmentChanges.map((change) => ({
+      change,
+      apply: () =>
+        applyAssignmentChange({
+          change,
+          subscriptionId: live.plan.subscriptionId,
+          runAz,
+        }),
+    })),
+  ];
+  const applied = [];
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index];
+    try {
+      applied.push(step.apply());
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const failure = new Error(
+        `RBAC remediation failed while applying '${step.change.type}:${step.change.roleName}' after ${applied.length} completed step(s): ${detail}. Re-run --live to inspect remaining changes, then apply with the new reviewed plan fingerprint.`,
+      );
+      failure.partialResult = {
+        status: 'partial-failure',
+        mode: 'apply',
+        subscriptionId: live.plan.subscriptionId,
+        tenantId: live.plan.tenantId,
+        account: live.account,
+        reviewedPlanFingerprint: reviewedFingerprint,
+        applied: [...applied],
+        failedChange: summarizeChange(step.change),
+        remainingChanges: steps
+          .slice(index + 1)
+          .map((entry) => summarizeChange(entry.change)),
+      };
+      throw failure;
+    }
   }
   return {
     status: 'applied',
@@ -1218,6 +1921,7 @@ export function applyRbacRemediation({
     subscriptionId: live.plan.subscriptionId,
     tenantId: live.plan.tenantId,
     account: live.account,
+    reviewedPlanFingerprint: reviewedFingerprint,
     applied,
   };
 }
@@ -1236,15 +1940,30 @@ async function runCli(argv) {
     authorizeProviderPermissions: options.authorizeProviderPermissions,
   });
   if (options.apply) {
-    const reconciliation = createLiveRbacReconciliation({ plan });
-    const result = applyRbacRemediation({ plan, reconciliation });
-    process.stdout.write(
-      `${JSON.stringify({ ...result, authorizeProviderPermissions: options.authorizeProviderPermissions }, null, 2)}\n`,
-    );
-    return;
+    try {
+      const result = applyRbacRemediation({
+        plan,
+        reviewedFingerprint: options.planFingerprint,
+        workspaceRoot: options.workspaceRoot,
+      });
+      process.stdout.write(
+        `${JSON.stringify({ ...result, authorizeProviderPermissions: options.authorizeProviderPermissions }, null, 2)}\n`,
+      );
+      return;
+    } catch (error) {
+      if (error?.partialResult) {
+        process.stdout.write(
+          `${JSON.stringify({ ...error.partialResult, error: error.message }, null, 2)}\n`,
+        );
+      }
+      throw error;
+    }
   }
   if (options.live) {
-    const reconciliation = createLiveRbacReconciliation({ plan });
+    const reconciliation = createLiveRbacReconciliation({
+      plan,
+      workspaceRoot: options.workspaceRoot,
+    });
     process.stdout.write(`${JSON.stringify(reconciliation, null, 2)}\n`);
     return;
   }

@@ -26,10 +26,10 @@ and disabled live PR previews/cleanup are preserved unchanged.
 Two separate infrastructure environments and OIDC identities are registered in
 the canonical registry (`infrastructure.environments`) and identity matrix:
 
-| GitHub Environment   | Operation      | Protection                                         | Identity                      | Secrets                      |
-| -------------------- | -------------- | -------------------------------------------------- | ----------------------------- | ---------------------------- |
-| `azure-what-if`      | `what-if`      | automatic; trusted-main CI/CD read-only plan only  | `azure-what-if-deployer`      | `AZURE_WHAT_IF_AZURE_*`      |
-| `azure-provisioning` | `provisioning` | protected; required reviewer approval on job start | `azure-provisioning-deployer` | `AZURE_PROVISIONING_AZURE_*` |
+| GitHub Environment   | Operation      | Protection                                         | Identity                | Secrets                      |
+| -------------------- | -------------- | -------------------------------------------------- | ----------------------- | ---------------------------- |
+| `azure-what-if`      | `what-if`      | automatic; trusted-main CI/CD read-only plan only  | `nx-azure-what-if`      | `AZURE_WHAT_IF_AZURE_*`      |
+| `azure-provisioning` | `provisioning` | protected; required reviewer approval on job start | `nx-azure-provisioning` | `AZURE_PROVISIONING_AZURE_*` |
 
 `azure-what-if` is automatic and read-only: it runs subscription-scope Bicep
 what-if with `--validation-level ProviderNoRbac --no-pretty-print` on Azure CLI
@@ -248,8 +248,8 @@ GitHub Environment, federated identity and Azure SWA environment target differ.
 | `bullet-journal-cleanup`    | cleanup      | `bullet-journal-cleanup-deployer`       | `bullet-journal-static-web-app` / `bullet-journal-swa-rg`             | `BULLET_JOURNAL_CLEANUP_AZURE_*`    | preview environment read/delete only; no token read                        |
 | `bullet-journal-production` | production   | `bullet-journal-production-deployer`    | `bullet-journal-static-web-app` / `bullet-journal-swa-rg`             | `BULLET_JOURNAL_PRODUCTION_AZURE_*` | token read only; no environment delete or provisioning                     |
 | `family-quest-production`   | production   | existing isolated Family Quest identity | `family-quest-static-web-app` / `family-quest-swa-rg`                 | existing isolated secrets           | unchanged protected production; live PR previews/cleanup disabled          |
-| `azure-what-if`             | what-if      | `azure-what-if-deployer`                | subscription scope (read-only)                                        | `AZURE_WHAT_IF_AZURE_*`             | read + validated what-if/validate only; no writes/tokens/RBAC              |
-| `azure-provisioning`        | provisioning | `azure-provisioning-deployer`           | subscription scope (narrow) + separately authorized RG provider roles | `AZURE_PROVISIONING_AZURE_*`        | approved revalidated deployment; no delete/Contributor/RBAC/identity admin |
+| `azure-what-if`             | what-if      | `nx-azure-what-if`                      | subscription scope (read-only)                                        | `AZURE_WHAT_IF_AZURE_*`             | read + validated what-if/validate only; no writes/tokens/RBAC              |
+| `azure-provisioning`        | provisioning | `nx-azure-provisioning`                 | subscription scope (narrow) + separately authorized RG provider roles | `AZURE_PROVISIONING_AZURE_*`        | approved revalidated deployment; no delete/Contributor/RBAC/identity admin |
 
 `*` expands to `CLIENT_ID`, `TENANT_ID` and `SUBSCRIPTION_ID`. The federated
 credential subject is
@@ -283,7 +283,7 @@ nothing in this stack authorizes Family Quest staging or preview activation.
      no subscription provisioning permissions.
 4. Create the two infrastructure identities with the same no-client-secret OIDC
    pattern and exact environment subjects above. Assign:
-   - `azure-what-if-deployer`: a custom read-only subscription role with the
+   - `nx-azure-what-if`: a custom read-only subscription role with the
      `what-if` matrix actions (management-plane reads plus
      `Microsoft.Resources/deployments/whatIf/action` and
      `Microsoft.Resources/deployments/validate/action`), including
@@ -293,7 +293,7 @@ nothing in this stack authorizes Family Quest staging or preview activation.
      subscription/resource-group/deployment reads. Never grant writes, deletes,
      tokens, RBAC or Graph permissions. Use Azure CLI `2.76.0` or later for
      `ProviderNoRbac`.
-   - `azure-provisioning-deployer`: a custom subscription role with only
+   - `nx-azure-provisioning`: a custom subscription role with only
      subscription/resource-group reads, `resourceGroups/write`,
      `deployments/read`, `deployments/write`, `deployments/operations/read`,
      `deployments/validate/action` and `deployments/whatIf/action`. Do not use

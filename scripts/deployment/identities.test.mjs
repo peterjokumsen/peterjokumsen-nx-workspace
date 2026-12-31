@@ -43,8 +43,8 @@ test('identity matrix provides unique environment secrets for app SWA and infras
   const provisioning = matrix.find(
     (entry) => entry.environment === 'azure-provisioning',
   );
-  assert.equal(whatIf.identityName, 'azure-what-if-deployer');
-  assert.equal(provisioning.identityName, 'azure-provisioning-deployer');
+  assert.equal(whatIf.identityName, 'nx-azure-what-if');
+  assert.equal(provisioning.identityName, 'nx-azure-provisioning');
   assert.deepEqual(whatIf.secretNames, {
     clientId: 'AZURE_WHAT_IF_AZURE_CLIENT_ID',
     tenantId: 'AZURE_WHAT_IF_AZURE_TENANT_ID',

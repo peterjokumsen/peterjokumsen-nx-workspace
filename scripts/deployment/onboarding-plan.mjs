@@ -440,7 +440,7 @@ function buildProviderRbacBindings(scope) {
     environment: 'azure-provisioning',
     app: 'infrastructure',
     operation: `provider:${scope.kind}:${scope.app ?? 'dns'}`,
-    identityName: 'azure-provisioning-deployer',
+    identityName: 'nx-azure-provisioning',
     roleName: scope.roleName,
     roleDefinitionGuid,
     roleDefinitionId: `/subscriptions/${scope.scope.split('/')[2]}/providers/Microsoft.Authorization/roleDefinitions/${roleDefinitionGuid}`,
