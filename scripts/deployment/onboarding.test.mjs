@@ -1046,7 +1046,7 @@ test('infrastructure bootstrap plan reuses canonical matrix for environments, id
   assert.equal(plan.environments[1].reviewerLogin, null);
   assert.deepEqual(
     plan.identities.map((identity) => identity.identityName),
-    ['azure-what-if-deployer', 'azure-provisioning-deployer'],
+    ['nx-azure-what-if', 'nx-azure-provisioning'],
   );
   const whatIf = plan.identities.find(
     (identity) => identity.operation === 'what-if',
@@ -1207,7 +1207,7 @@ test('infrastructure bootstrap apply prepares environments, identities, RBAC and
   assert.equal(
     harness.state.secretValues['azure-what-if'].AZURE_WHAT_IF_AZURE_CLIENT_ID,
     harness.state.appRegistrations.find(
-      (entry) => entry.displayName === 'azure-what-if-deployer',
+      (entry) => entry.displayName === 'nx-azure-what-if',
     ).appId,
   );
   assert.equal(
@@ -1311,8 +1311,7 @@ test('infrastructure bootstrap supports authorized provider scopes and partial r
     (entry) =>
       entry.appId ===
       harness.state.appRegistrations.find(
-        (registration) =>
-          registration.displayName === 'azure-provisioning-deployer',
+        (registration) => registration.displayName === 'nx-azure-provisioning',
       ).appId,
   );
   const assignments = harness.state.roleAssignments[provisioningPrincipal.id];

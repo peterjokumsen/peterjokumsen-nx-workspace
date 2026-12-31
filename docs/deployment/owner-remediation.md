@@ -59,46 +59,114 @@ gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
 ## 2. Reconcile Azure RBAC against the canonical identity matrix
 
 The canonical matrix is `.github/deployment/apps.json` plus
-`node scripts/deployment/identities.mjs matrix`. Current live drift found by
-the audit:
+`node scripts/deployment/identities.mjs matrix`. The reconciler uses the
+documented Azure CLI response contract (`roleType: "CustomRole"`,
+`type: "Microsoft.Authorization/roleDefinitions"` and full `permissions`
+blocks) and only reconciles explicitly owned roles and identities:
 
-- The canonical preview/cleanup action set previously included the unsupported
-  `Microsoft.Web/staticSites/builds/operationResults/read`; the provider only
-  supports `Microsoft.Web/staticSites/builds/read` and
-  `Microsoft.Web/staticSites/builds/delete`. The canonical matrix/script now
-  uses only supported actions.
-- `PJ Nx Infra what-if 2b50374b v1` and `PJ Nx Infra provisioning 2b50374b v1`
-  use wildcard `*/read` instead of the explicit canonical read action lists.
-- `nx-azure-provisioning` has no separately authorized provider roles on the
-  three public app resource groups or `peterjokumsen-dns-rg`.
-- Other 12-identity federation, scope, cross-app isolation and cleanup
-  no-`listSecrets` checks already pass.
+- Managed roles must be uniquely matched by immutable role definition ID
+  (`roleType` custom, exact subscription path, exact assignable scope). An
+  existing role with a non-canonical GUID is adopted only when its managed
+  description marker matches exactly; otherwise reconciliation fails closed as
+  unowned. No mutation is based on role name alone.
+- All 12 canonical identities must resolve to exactly one app registration,
+  exactly one service principal and exactly one federated credential matching
+  the canonical issuer, exact environment subject and audience. Missing,
+  duplicate or extra credential state fails closed.
+- Assignment reconciliation is bidirectional against the canonical identity
+  matrix: every one of the 12 managed identities must have its exact mandatory
+  assignment (immutable assignment ID, principal ID, role definition ID and
+  resource scope). Missing mandatory assignments fail closed and are never
+  repaired automatically.
+- The read-only inventory requests `--all --include-inherited`; unexpected
+  additional roles or inherited/broader-scope grants on managed identities or
+  managed roles (for example Contributor, token-read/cross-app permissions or
+  unauthorized infrastructure privileges) fail closed and are never removed
+  automatically. Incomplete, duplicate-ID or malformed inventories fail closed.
+- The four `azure-provisioning-provider-*` assignments are distinguished as
+  optional provisioning assignments: `explicitly-authorized-optional` when
+  `--authorize-provider-permissions` is supplied (planned creates are allowed
+  only for missing optional provider assignments), or
+  `existing-canonical-optional` when present and verified from prior owner
+  authorization without that flag. Any other grant is unauthorized.
+- Every permission block's `actions`, `notActions`, `dataActions` and
+  `notDataActions` are compared. `--live` reports exact current/proposed
+  permissions and added/removed entries, including extra blocks and exclusions.
+- Family Quest protection: a genuinely unchanged (`no-op`) shared role may
+  coexist with its expected Family Quest assignment. Any role create/update
+  that would affect Family Quest, or any Family Quest assignment change,
+  fails closed.
 
 Preview the credential-free plan first:
 
 ```bash
 SUB=$(az group show --name blog-swa-rg --query id -o tsv | cut -d/ -f3)
-pnpm run deployment:reconcile-rbac --subscription "$SUB"
+TENANT=$(az account show --subscription "$SUB" --query tenantId -o tsv)
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT"
 ```
 
-Apply only after owner review; add `--authorize-provider-permissions` only if
-the owner separately authorizes those target-RG provider write roles (Family
-Quest is excluded and remains live-disabled):
+Review the read-only live reconciliation and record its deterministic
+`planFingerprint` (the command performs Azure read calls only and rejects
+tenant/subscription mismatch before reading):
 
 ```bash
-pnpm run deployment:reconcile-rbac --subscription "$SUB" --apply
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" --live
+# Add --authorize-provider-permissions only after separate owner approval of
+# target-RG provider writes (Family Quest remains excluded):
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" \
+  --authorize-provider-permissions --live
+```
+
+Inspect `planFingerprint`, exact role changes (`create`/`update`/`no-op`,
+immutable `roleDefinitionGuid`, `ownership`, current/proposed permissions and
+`permissionDiff`), resolved identity IDs/federations, complete
+`assignmentInventory` (all unchanged mandatory assignments plus verified
+optional provisioning entries and their authorization category), assignment
+changes and `affectedAssignments`. Apply only with the exact fingerprint from
+the reviewed `--live` output (and only with `--authorize-provider-permissions`
+if that provider plan was reviewed):
+
+```bash
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" \
+  --apply --plan-fingerprint "<reviewed-sha256>"
 # Provider roles are a separately reviewed owner gate:
-pnpm run deployment:reconcile-rbac --subscription "$SUB" \
-  --authorize-provider-permissions --apply
+pnpm run deployment:reconcile-rbac \
+  --subscription "$SUB" --tenant "$TENANT" \
+  --authorize-provider-permissions \
+  --apply --plan-fingerprint "<reviewed-provider-sha256>"
 ```
 
-The script is idempotent: it updates role definitions with `az rest` PUT and
-only creates missing role assignments. Verify afterward:
+`--apply` immediately re-reads account, role definitions, all identity
+metadata/federations and the complete subscription+inherited assignment
+inventory, then recomputes the fingerprint. Any drift in tenant/subscription,
+immutable IDs, ownership, permissions, mandatory or optional assignments,
+identities or targets fails closed before the first mutation. The fingerprint
+includes every unchanged mandatory assignment and its immutable assignment ID,
+so adding, removing, replacing or otherwise changing even an unchanged
+mandatory assignment after review invalidates approval.
+
+**Partial-failure recovery and safe retries:** mutations are ordered
+(role definitions first, then provider assignments) and the tool prints a
+JSON `partial-failure` result with `applied`, `failedChange` and
+`remainingChanges` if a write fails. It never automatically retries a failed
+write. Re-run `--live` to inspect the remaining changes and review a fresh
+`planFingerprint`; re-run `--apply` with that new fingerprint. Completed role
+updates and created assignments become verified no-ops/present on the retry,
+so retries are idempotent and do not duplicate roles or assignments. Do not
+reuse the stale fingerprint.
+
+The script never deletes roles or assignments, never modifies unrelated roles
+or identities, and leaves no-op roles/assignments untouched. Verify afterward:
 
 ```bash
-az role definition list --custom-role --subscription "$SUB" \
-  --query '[].{name:roleName,actions:permissions[0].actions,scopes:assignableScopes}'
-az role assignment list --all --subscription "$SUB"
+az role definition list --custom-role-only true --subscription "$SUB" \
+  --query '[].{id:id,name:name,roleName:roleName,roleType:roleType,permissions:permissions,scopes:assignableScopes}'
+az role assignment list --all --subscription "$SUB" \
+  --query '[].{id:id,principalId:principalId,roleDefinitionId:roleDefinitionId,scope:scope}'
 node scripts/deployment/route-deployment.mjs preflight
 node scripts/deployment/route-deployment.mjs preflight-provisioning
 ```
@@ -185,13 +253,27 @@ done
 
 # Optional legacy Family Quest Contributor assignment cleanup (owner review;
 # do not remove the new family-quest-production-deployer production role).
+# Guarded by immutable app/principal IDs, exact legacy scope and the built-in
+# Contributor role GUID; refuse ambiguous/duplicate legacy identity state.
 SUB=$(az group show --name blog-swa-rg --query id -o tsv | cut -d/ -f3)
-FQ_LEGACY_APP_ID=$(az ad app list --display-name family-quest-production-deploy --query '[0].appId' -o tsv)
-if [ -n "$FQ_LEGACY_APP_ID" ]; then
-  FQ_LEGACY_SP_ID=$(az ad sp list --filter "appId eq '$FQ_LEGACY_APP_ID'" --query '[0].id' -o tsv)
-  for assignment in $(az role assignment list --assignee "$FQ_LEGACY_SP_ID" \
-    --role Contributor --scope "/subscriptions/$SUB/resourceGroups/family-quest-swa-rg" \
-    --query '[].id' -o tsv); do
+FQ_LEGACY_APP_ID=$(az ad app list --display-name family-quest-production-deploy --query '[].appId' -o tsv)
+FQ_LEGACY_APP_COUNT=$(printf '%s\n' "$FQ_LEGACY_APP_ID" | grep -c . || true)
+if [ "$FQ_LEGACY_APP_COUNT" -gt 1 ]; then
+  echo 'Refusing ambiguous legacy Family Quest app registration state.' >&2
+  exit 1
+fi
+if [ "$FQ_LEGACY_APP_COUNT" -eq 1 ]; then
+  FQ_LEGACY_SP_ID=$(az ad sp list --filter "appId eq '$FQ_LEGACY_APP_ID'" --query '[].id' -o tsv)
+  FQ_LEGACY_SP_COUNT=$(printf '%s\n' "$FQ_LEGACY_SP_ID" | grep -c . || true)
+  [ "$FQ_LEGACY_SP_COUNT" -eq 1 ] || {
+    echo 'Refusing ambiguous legacy Family Quest service principal state.' >&2
+    exit 1
+  }
+  FQ_SCOPE="/subscriptions/$SUB/resourceGroups/family-quest-swa-rg"
+  CONTRIBUTOR_ROLE_ID="/subscriptions/$SUB/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"
+  for assignment in $(az role assignment list --all --subscription "$SUB" \
+    --query "[?principalId=='$FQ_LEGACY_SP_ID' && scope=='$FQ_SCOPE' && roleDefinitionId=='$CONTRIBUTOR_ROLE_ID'].id" \
+    -o tsv); do
     [ -n "$assignment" ] && az role assignment delete --ids "$assignment"
   done
 fi
