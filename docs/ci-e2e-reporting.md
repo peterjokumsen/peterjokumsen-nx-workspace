@@ -70,7 +70,9 @@ pnpm run test:ci-contracts
   reusable report job does not check out consumer code or run CI again; the
   caller then publishes the assembled site artifact to GitHub Pages only for
   successful trusted same-repository `main` push source runs. PR/failed/
-  cancelled source runs never overwrite the published nightly site.
+  cancelled source runs never overwrite the published nightly site; stale
+  trusted main runs are skipped before report assembly and again before
+  deployment, and pending PR reports do not share publication concurrency.
 - SonarCloud automatic analysis is configured on the repository as a GitHub
   check rather than a workflow job; `ci-reporting` `v0.7.0` requires a workflow
   job for `sonar` evidence, so it is not misattributed here and remains an
@@ -104,11 +106,22 @@ pnpm run test:ci-contracts
   `evidence-summary.json` project identity, commit SHA, run ID and run attempt;
   missing, malformed or mismatched evidence is reported in `projectEvidence`,
   `provenanceMismatches` and related arrays instead of being copied.
-  GitHub Pages publication is serialized and guarded so only the latest
-  successful trusted `main` run publishes; out-of-order or delayed runs skip
-  publication. Pages upload completes before the separate deployment job runs,
-  and attempt-specific artifact names keep reruns from colliding with older
-  artifacts.
+  GitHub Pages publication is serialized across the complete trusted
+  snapshot-restore, assembly, upload and deployment lifecycle with workflow-level
+  concurrency for trusted main runs; PR and non-publication report runs use
+  isolated per-run groups so pending PR reports are not blocked. A pre-report
+  guard, publish guard and deployment guard revalidate the latest successful
+  trusted `main` source run (out-of-order or delayed runs skip report/publish or
+  deployment before writing stale state). `publish` uploads with the
+  attempt-specific `github-pages-${run_attempt}` name and emits the actual
+  artifact ID/name; the separate `deploy` job verifies that uploaded artifact
+  identity with bounded availability polling (default 12 attempts × 5 seconds,
+  max 60 attempts; artifact metadata must match exact run/ID/name and be
+  non-expired/non-empty), supports full workflow reruns with a new attempt
+  artifact and deploy-only retries by bounded discovery of the latest
+  successful publish job in the current workflow run (max 20 attempts
+  lookback), then runs one final latest-source guard immediately before
+  `deploy-pages` uses the resolved artifact name.
 - `ci-reporting` `v0.7.0` records and validates baseline run provenance (run ID,
   commit SHA and attempt) in the report manifest/dashboard. It scopes baseline
   `gh run list` queries to the configured repository, validates the selected run
