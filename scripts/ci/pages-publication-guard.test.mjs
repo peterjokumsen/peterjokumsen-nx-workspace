@@ -84,6 +84,24 @@ exit 1
   return root;
 }
 
+function pageArtifact({
+  id,
+  name,
+  size,
+  createdAt,
+  expired = false,
+  runId = 500,
+}) {
+  return {
+    id,
+    name,
+    expired,
+    size_in_bytes: size,
+    created_at: createdAt,
+    workflow_run: { id: runId },
+  };
+}
+
 function baseEnv(root, extra = {}) {
   return {
     ...process.env,
@@ -253,14 +271,12 @@ test('waits within bounds for delayed artifact visibility and binds exact identi
 test('fails closed after bounded delayed-visibility attempts', () => {
   const root = createMock({
     artifacts: [
-      {
+      pageArtifact({
         id: 901,
         name: 'github-pages-2',
-        expired: false,
-        size_in_bytes: 123,
-        created_at: '2026-01-01T11:05:00Z',
-        workflow_run: { id: 500 },
-      },
+        size: 123,
+        createdAt: '2026-01-01T11:05:00Z',
+      }),
     ],
   });
   const { result, output } = runArtifactResolver({

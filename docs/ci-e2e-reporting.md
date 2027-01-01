@@ -119,8 +119,8 @@ pnpm run test:ci-contracts
   max 60 attempts; artifact metadata must match exact run/ID/name and be
   non-expired/non-empty), supports full workflow reruns with a new attempt
   artifact and deploy-only retries by bounded discovery of the latest
-  successful publish job in the current workflow run (max 20 attempts
-  lookback), then runs one final latest-source guard immediately before
+  successful publish job in the current workflow run (max 20-attempt
+  window), then runs one final latest-source guard immediately before
   `deploy-pages` uses the resolved artifact name.
 - `ci-reporting` `v0.7.0` records and validates baseline run provenance (run ID,
   commit SHA and attempt) in the report manifest/dashboard. It scopes baseline

@@ -57,7 +57,7 @@ artifact_matches_identity() {
   local artifacts="$1" expected_id="$2" expected_name="$3" run_id="$4"
   jq -c --arg id "$expected_id" --arg name "$expected_name" --argjson run "$run_id" '
     [ .[] | (.artifacts // [])[]?
-      | select(($id == "" or ((.id | tostring) == $id))
+      | select(($id == "" or ("\(.id)" == $id))
           and ($name == "" or .name == $name)
           and ((.workflow_run.id // $run) == $run)
           and (.expired == false)
@@ -69,10 +69,10 @@ artifact_matches_identity() {
 }
 
 resolve_publish_window() {
-  local repo="$1" run_id="$2" current_attempt="$3" job_name="$4" lookback="$5"
+  local repo="$1" run_id="$2" current_attempt="$3" job_name="$4" attempt_window="$5"
   RESOLVED_STARTED=""
   RESOLVED_COMPLETED=""
-  local minimum=$((current_attempt - lookback + 1))
+  local minimum=$((current_attempt - attempt_window + 1))
   if ((minimum < 1)); then
     minimum=1
   fi
@@ -151,15 +151,15 @@ resolve_artifact() {
 
   local poll_attempts="${PAGES_ARTIFACT_POLL_ATTEMPTS:-12}"
   local poll_interval="${PAGES_ARTIFACT_POLL_INTERVAL:-5}"
-  local attempt_lookback="${PAGES_ARTIFACT_ATTEMPT_LOOKBACK:-20}"
+  local attempt_window="${PAGES_ARTIFACT_ATTEMPT_WINDOW:-20}"
   if [[ ! "$poll_attempts" =~ ^[1-9][0-9]*$ ]] || ((poll_attempts > 60)); then
     fail "PAGES_ARTIFACT_POLL_ATTEMPTS must be between 1 and 60"
   fi
   if [[ ! "$poll_interval" =~ ^[0-9]+$ ]] || ((poll_interval > 60)); then
     fail "PAGES_ARTIFACT_POLL_INTERVAL must be between 0 and 60 seconds"
   fi
-  if [[ ! "$attempt_lookback" =~ ^[1-9][0-9]*$ ]] || ((attempt_lookback > 50)); then
-    fail "PAGES_ARTIFACT_ATTEMPT_LOOKBACK must be between 1 and 50"
+  if [[ ! "$attempt_window" =~ ^[1-9][0-9]*$ ]] || ((attempt_window > 50)); then
+    fail "PAGES_ARTIFACT_ATTEMPT_WINDOW must be between 1 and 50"
   fi
 
   local expected_identity=false
@@ -178,7 +178,7 @@ resolve_artifact() {
           fail "Pages artifact metadata matched the expected identity ambiguously"
       else
         selected=""
-        if resolve_publish_window "$repo" "$run_id" "$current_attempt" "$job_name" "$attempt_lookback"; then
+        if resolve_publish_window "$repo" "$run_id" "$current_attempt" "$job_name" "$attempt_window"; then
           selected="$(artifact_matches_publish_window "$artifacts" "$run_id" "$RESOLVED_STARTED" "$RESOLVED_COMPLETED")" ||
             fail "Pages artifact metadata matched the publish job window ambiguously"
         else
