@@ -110,7 +110,7 @@ jobs:
     outputs:
       skip_publication: ${{ steps.publication_guard.outputs.skip_publication }}
       pages_artifact_id: ${{ steps.upload_pages.outputs.artifact_id }}
-      pages_artifact_name: github-pages-${{ github.run_attempt }}
+      pages_artifact_name: ${{ format('github-pages-{0}', github.run_attempt) }}
     permissions:
       contents: read
       actions: read

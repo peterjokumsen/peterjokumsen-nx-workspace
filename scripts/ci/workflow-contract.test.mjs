@@ -1112,7 +1112,7 @@ test('CI report workflow pins ci-reporting v0.7.0 and publishes the site to GitH
   assert.doesNotMatch(publish, /actions\/deploy-pages@/);
   assert.match(
     publish,
-    /outputs:\n      skip_publication: \$\{\{ steps\.publication_guard\.outputs\.skip_publication \}\}\n      pages_artifact_id: \$\{\{ steps\.upload_pages\.outputs\.artifact_id \}\}\n      pages_artifact_name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+    /outputs:\n      skip_publication: \$\{\{ steps\.publication_guard\.outputs\.skip_publication \}\}\n      pages_artifact_id: \$\{\{ steps\.upload_pages\.outputs\.artifact_id \}\}\n      pages_artifact_name: \$\{\{ format\('github-pages-\{0\}', github\.run_attempt\) \}\}/,
   );
   assert.match(publish, /scripts\/ci\/pages-publication\.sh guard/);
   assert.match(
