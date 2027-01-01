@@ -20,6 +20,7 @@ concurrency:
             'ci-report-pages-main') ||
            format('ci-report-{0}', github.event.workflow_run.id || github.run_id)) }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

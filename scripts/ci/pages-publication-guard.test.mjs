@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const script = join(workspaceRoot, 'scripts/ci/pages-publication.sh');
+const workflow = readFileSync(
+  join(workspaceRoot, '.github/workflows/ci-report.yml'),
+  'utf8',
+);
 
 function createMock({ workflowRuns = [], jobs = {}, artifacts = [] }) {
   const root = mkdtempSync(join(tmpdir(), 'pages-publication-'));
@@ -453,4 +457,45 @@ test('fails closed on ambiguous publish windows, expired artifacts or missing pu
     }).result.status,
     0,
   );
+});
+
+test('trusted publication concurrency uses queue max with PR isolation', () => {
+  const concurrency = workflow.match(
+    /^concurrency:\n([\s\S]*?)^permissions:/m,
+  )?.[1];
+  assert.ok(concurrency, 'workflow-level concurrency block required');
+  assert.match(concurrency, /cancel-in-progress: false/);
+  assert.match(concurrency, /queue: max/);
+  assert.match(concurrency, /'ci-report-pages-main'\) \|\|/);
+  assert.match(concurrency, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(
+    concurrency,
+    /github\.event\.workflow_run\.head_branch == 'main'/,
+  );
+  assert.match(
+    concurrency,
+    /github\.event\.workflow_run\.conclusion == 'success'/,
+  );
+  assert.match(
+    concurrency,
+    /format\('ci-report-\{0\}', github\.event\.workflow_run\.id \|\| github\.run_id\)/,
+  );
+  assert.equal((workflow.match(/^concurrency:/gm) ?? []).length, 1);
+});
+
+test('older queued run cannot displace a newer publication', () => {
+  const olderQueued = runGuard({
+    latestRunId: 202,
+    latestRunAttempt: 1,
+    sourceRunId: 201,
+    sourceRunAttempt: 1,
+  });
+  assert.match(olderQueued, /skip_publication=true/);
+  const newerPublication = runGuard({
+    latestRunId: 202,
+    latestRunAttempt: 1,
+    sourceRunId: 202,
+    sourceRunAttempt: 1,
+  });
+  assert.match(newerPublication, /skip_publication=false/);
 });

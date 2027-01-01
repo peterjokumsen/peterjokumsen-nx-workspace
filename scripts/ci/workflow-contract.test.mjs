@@ -1064,6 +1064,14 @@ test('CI report workflow pins ci-reporting v0.7.0 and publishes the site to GitH
     /format\('ci-report-\{0\}', github\.event\.workflow_run\.id \|\| github\.run_id\)/,
   );
   assert.match(workflowConcurrency, /cancel-in-progress: false/);
+  assert.match(workflowConcurrency, /queue: max/);
+  assert.doesNotMatch(workflowConcurrency, /cancel-in-progress: true/);
+  assert.doesNotMatch(workflowConcurrency, /queue: single/);
+  assert.equal(
+    (reportWorkflow.match(/^concurrency:/gm) ?? []).length,
+    1,
+    'trusted publication concurrency must be declared once at workflow level',
+  );
 
   const guard = jobBlock(reportWorkflow, 'guard');
   assert.match(guard, /if: \|/);

@@ -108,11 +108,13 @@ pnpm run test:ci-contracts
   `provenanceMismatches` and related arrays instead of being copied.
   GitHub Pages publication is serialized across the complete trusted
   snapshot-restore, assembly, upload and deployment lifecycle with workflow-level
-  concurrency for trusted main runs; PR and non-publication report runs use
-  isolated per-run groups so pending PR reports are not blocked. A pre-report
-  guard, publish guard and deployment guard revalidate the latest successful
-  trusted `main` source run (out-of-order or delayed runs skip report/publish or
-  deployment before writing stale state). `publish` uploads with the
+  concurrency (`cancel-in-progress: false`, `queue: max` bounded FIFO queue) for
+  trusted main runs; PR and non-publication report runs use isolated per-run
+  groups so pending PR reports are not blocked. A pre-report guard, publish guard
+  and deployment guard revalidate the latest successful trusted `main` source
+  run (out-of-order, delayed or older queued runs skip report/publish or
+  deployment before writing stale state, so an older queued run cannot displace
+  a newer publication). `publish` uploads with the
   attempt-specific `github-pages-${run_attempt}` name and emits the actual
   artifact ID/name; the separate `deploy` job verifies that uploaded artifact
   identity with bounded availability polling (default 12 attempts × 5 seconds,
