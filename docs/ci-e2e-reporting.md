@@ -66,7 +66,11 @@ pnpm run test:ci-contracts
 - `.github/workflows/ci-report.yml` triggers on `workflow_run: [CI]` and calls
   `peterjokumsen/ci-reporting/.github/workflows/reusable-report.yml@v0.7.0`
   with read-only permissions (`contents: read`, `actions: read`, `checks: read`)
-  and 14-day artifact retention (`ci-report-report`, `ci-report-site`). The
+  and 14-day artifact retention (`ci-report-report`, `ci-report-site-nightly`).
+  The nightly site uses the fresh `ci-report-site-nightly` snapshot name so
+  trusted main runs start a clean snapshot chain instead of restoring the legacy
+  `ci-report-site` artifact, which contains PR content and is rejected
+  fail-closed by `ci-reporting` `v0.7.0`. The
   reusable report job does not check out consumer code or run CI again; the
   caller then publishes the assembled site artifact to GitHub Pages only for
   successful trusted same-repository `main` push source runs. PR/failed/
