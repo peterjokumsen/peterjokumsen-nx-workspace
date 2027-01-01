@@ -119,6 +119,19 @@ test('CI preserves required check identities and exactly seven repository lint c
   assert.match(lint, /GITHUB_STEP_SUMMARY/);
   assert.match(lint, /::error title=Repository check failed::/);
   assert.match(lint, /No secret-scan details are copied into this summary/);
+  assert.match(
+    ci,
+    /ACTIONLINT_COMMIT: '644076a59742c2d1540ebd4686eab3c308f0e562'/,
+  );
+  assert.match(
+    ci,
+    /actions\/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5/,
+  );
+  assert.match(ci, /codeload\.github\.com\/[a-z]+\/actionlint\/tar\.gz/);
+  assert.doesNotMatch(
+    ci,
+    /actionlint\/releases\/download\/v\$\{ACTIONLINT_VERSION\}/,
+  );
 });
 
 test('affected discovery is fail-closed, calculated once and CI opt-in E2E is target-driven', () => {
@@ -1008,7 +1021,7 @@ test('cross-run downloads have explicit read permissions and runtime-compatible 
   );
 });
 
-test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitHub Pages', () => {
+test('CI report workflow pins ci-reporting v0.7.0 and publishes the site to GitHub Pages', () => {
   const reportWorkflow = readFileSync(
     join(workspaceRoot, '.github/workflows/ci-report.yml'),
     'utf8',
@@ -1016,9 +1029,9 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(reportWorkflow, /workflows: \[CI\]/);
   assert.match(
     reportWorkflow,
-    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.4\.1/,
+    /uses: peterjokumsen\/ci-reporting\/\.github\/workflows\/reusable-report\.yml@v0\.7\.0/,
   );
-  assert.match(reportWorkflow, /ci_report_version: v0\.4\.1/);
+  assert.match(reportWorkflow, /ci_report_version: v0\.7\.0/);
   assert.match(reportWorkflow, /report_config_artifact_name: ci-report-config/);
   assert.match(reportWorkflow, /trusted_branch: main/);
   assert.match(reportWorkflow, /contents: read/);
@@ -1028,11 +1041,80 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
   assert.match(reportWorkflow, /id-token: write/);
   assert.match(reportWorkflow, /actions\/upload-pages-artifact@/);
   assert.match(reportWorkflow, /actions\/deploy-pages@/);
-  assert.match(reportWorkflow, /name: github-pages/);
+  assert.match(
+    reportWorkflow,
+    /name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+  );
+
+  const workflowConcurrency = reportWorkflow
+    .split('concurrency:\n')[1]
+    .split('permissions:\n')[0]
+    .trim();
+  assert.match(workflowConcurrency, /group: >-/);
+  assert.match(
+    workflowConcurrency,
+    /github\.event\.workflow_run\.event == 'push'/,
+  );
+  assert.match(
+    workflowConcurrency,
+    /github\.event\.workflow_run\.head_branch == 'main'/,
+  );
+  assert.match(
+    workflowConcurrency,
+    /github\.event\.workflow_run\.conclusion == 'success'/,
+  );
+  assert.match(
+    workflowConcurrency,
+    /github\.event\.workflow_run\.repository\.full_name == github\.repository/,
+  );
+  assert.match(
+    workflowConcurrency,
+    /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/,
+  );
+  assert.match(workflowConcurrency, /'ci-report-pages-main'\) \|\|/);
+  assert.match(
+    workflowConcurrency,
+    /format\('ci-report-\{0\}', github\.event\.workflow_run\.id \|\| github\.run_id\)/,
+  );
+  assert.match(workflowConcurrency, /cancel-in-progress: false/);
+  assert.match(workflowConcurrency, /queue: max/);
+  assert.doesNotMatch(workflowConcurrency, /cancel-in-progress: true/);
+  assert.doesNotMatch(workflowConcurrency, /queue: single/);
+  assert.equal(
+    (reportWorkflow.match(/^concurrency:/gm) ?? []).length,
+    1,
+    'trusted publication concurrency must be declared once at workflow level',
+  );
+
+  const guard = jobBlock(reportWorkflow, 'guard');
+  assert.match(guard, /if: \|/);
+  assert.match(guard, /github\.event\.workflow_run\.event == 'push'/);
+  assert.match(guard, /github\.event\.workflow_run\.head_branch == 'main'/);
+  assert.match(guard, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(guard, /scripts\/ci\/pages-publication\.sh guard/);
+  assert.match(guard, /ci-all\.yml/);
+  assert.match(guard, /allow_report=false/);
+  assert.match(guard, /allow_report=true/);
+  assert.doesNotMatch(guard, /\n    concurrency:/);
+
+  const report = jobBlock(reportWorkflow, 'report');
+  assert.match(report, /needs: guard/);
+  assert.match(report, /needs\.guard\.outputs\.allow_report == 'true'/);
+  assert.doesNotMatch(report, /\n    concurrency:/);
+  assert.match(report, /existing_site_artifact_name:/);
+  assert.match(report, /discover_existing_site:/);
+  assert.match(report, /retain_visual_evidence: 'true'/);
+  assert.match(report, /max_retained_projects: '50'/);
+  assert.match(report, /max_retained_age_days: '30'/);
+  assert.match(
+    report,
+    /permissions:\n      contents: read\n      actions: read\n      checks: read/,
+  );
+
   const publish = jobBlock(reportWorkflow, 'publish');
   const publishCondition = publish
     .split('    if: |\n')[1]
-    .split('    concurrency:')[0]
+    .split('    runs-on:')[0]
     .trim()
     .replace(/\s+/g, ' ');
   assert.equal(
@@ -1043,22 +1125,98 @@ test('CI report workflow pins ci-reporting v0.4.1 and publishes the site to GitH
       'github.event.workflow_run.repository.full_name == github.repository && ' +
       'github.event.workflow_run.head_repository.full_name == github.repository',
   );
-  assert.match(publish, /concurrency:\n      group: ci-report-pages-main/);
-  assert.match(publish, /cancel-in-progress: false/);
+  assert.doesNotMatch(publish, /\n    concurrency:/);
   assert.match(publish, /contents: read/);
   assert.match(publish, /actions: read/);
-  assert.match(publish, /name: 'Verify latest trusted main source run'/);
+  assert.match(publish, /pages: write/);
+  assert.doesNotMatch(publish, /id-token: write/);
+  assert.doesNotMatch(publish, /actions\/deploy-pages@/);
   assert.match(
     publish,
-    /SOURCE_RUN_ATTEMPT: \$\{\{ github\.event\.workflow_run\.run_attempt \}\}/,
+    /outputs:\n      skip_publication: \$\{\{ steps\.publication_guard\.outputs\.skip_publication \}\}\n      pages_artifact_id: \$\{\{ steps\.upload_pages\.outputs\.artifact_id \}\}\n      pages_artifact_name: \$\{\{ format\('github-pages-\{0\}', github\.run_attempt\) \}\}/,
   );
-  assert.match(publish, /gh api "\$api_path"/);
-  assert.match(publish, /api_path="repos/);
-  assert.match(publish, /latest_run_attempt=/);
-  assert.match(publish, /"\$latest_run_attempt" != "\$SOURCE_RUN_ATTEMPT"/);
-  assert.match(publish, /skip_publication=true/);
-  assert.match(publish, /skip_publication != 'true'/);
+  assert.match(publish, /scripts\/ci\/pages-publication\.sh guard/);
+  assert.match(
+    publish,
+    /"\$SOURCE_RUN_ATTEMPT" "ci-all\.yml" "\$GITHUB_OUTPUT"/,
+  );
+  assert.match(
+    publish,
+    /if: steps\.publication_guard\.outputs\.skip_publication != 'true'/,
+  );
+  assert.match(publish, /id: upload_pages/);
+  assert.match(
+    publish,
+    /id: upload_pages\n[\s\S]*name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+  );
+
+  const deploy = jobBlock(reportWorkflow, 'deploy');
+  assert.match(deploy, /needs: publish/);
+  assert.match(
+    deploy,
+    /needs\.publish\.result == 'success' && needs\.publish\.outputs\.skip_publication != 'true'/,
+  );
+  assert.doesNotMatch(deploy, /\n    concurrency:/);
+  assert.match(
+    deploy,
+    /permissions:\n      contents: read\n      actions: read\n      pages: write\n      id-token: write/,
+  );
+  assert.match(
+    deploy,
+    /environment:\n      name: github-pages\n      url: \$\{\{ steps\.deployment\.outputs\.page_url \}\}/,
+  );
+  assert.match(deploy, /scripts\/ci\/pages-publication\.sh resolve-artifact/);
+  assert.match(deploy, /"Publish CI report to GitHub Pages"/);
+  assert.match(
+    deploy,
+    /EXPECTED_ARTIFACT_ID: \$\{\{ needs\.publish\.outputs\.pages_artifact_id \}\}/,
+  );
+  assert.match(
+    deploy,
+    /EXPECTED_ARTIFACT_NAME: \$\{\{ needs\.publish\.outputs\.pages_artifact_name \}\}/,
+  );
+  assert.match(deploy, /id: deployment_guard/);
+  assert.match(deploy, /scripts\/ci\/pages-publication\.sh guard/);
+  assert.match(
+    deploy,
+    /if: steps\.deployment_guard\.outputs\.skip_publication != 'true'/,
+  );
+  assert.ok(
+    deploy.indexOf('id: deployment_guard') < deploy.indexOf('id: deployment\n'),
+    'deployment guard must run immediately before deployment',
+  );
+  assert.match(
+    deploy,
+    /actions\/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346/,
+  );
+  assert.match(
+    deploy,
+    /artifact_name: \$\{\{ steps\.pages_artifact\.outputs\.pages_artifact_name \}\}/,
+  );
+  assert.doesNotMatch(
+    deploy,
+    /artifact_name: github-pages-\$\{\{ github\.run_attempt \}\}/,
+  );
   assert.doesNotMatch(reportWorkflow, /GH_REPO|GH_REPOSITORY/);
+});
+
+test('PR and non-publication reports stay isolated from trusted Pages publication concurrency', () => {
+  const reportWorkflow = readFileSync(
+    join(workspaceRoot, '.github/workflows/ci-report.yml'),
+    'utf8',
+  );
+  assert.equal((reportWorkflow.match(/concurrency:/g) ?? []).length, 1);
+  const workflowConcurrency = reportWorkflow
+    .split('concurrency:\n')[1]
+    .split('permissions:\n')[0];
+  assert.match(workflowConcurrency, /'ci-report-pages-main'\) \|\|/);
+  assert.match(
+    workflowConcurrency,
+    /format\('ci-report-\{0\}', github\.event\.workflow_run\.id \|\| github\.run_id\)/,
+  );
+  for (const job of ['guard', 'report', 'publish', 'deploy']) {
+    assert.doesNotMatch(jobBlock(reportWorkflow, job), /\n    concurrency:/);
+  }
 });
 
 test('report config publishing is project-agnostic and aggregates visual evidence safely', () => {
