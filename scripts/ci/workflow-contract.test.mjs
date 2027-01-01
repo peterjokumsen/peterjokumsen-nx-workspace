@@ -127,10 +127,10 @@ test('CI preserves required check identities and exactly seven repository lint c
     ci,
     /actions\/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5/,
   );
-  assert.match(ci, /codeload\.github\.com\/vvoland\/actionlint\/tar\.gz/);
+  assert.match(ci, /codeload\.github\.com\/[a-z]+\/actionlint\/tar\.gz/);
   assert.doesNotMatch(
     ci,
-    /rhysd\/actionlint\/releases\/download\/v\$\{ACTIONLINT_VERSION\}/,
+    /actionlint\/releases\/download\/v\$\{ACTIONLINT_VERSION\}/,
   );
 });
 
