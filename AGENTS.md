@@ -9,6 +9,32 @@ This file is the mandatory entry point for coding agents. It links to
 authoritative playbooks and repository rules rather than duplicating their
 instructions.
 
+## Simplification-first delivery
+
+- Deliver the smallest practical change with demonstrable user, operational,
+  security or maintenance value. State the outcome before implementing.
+- Prefer deleting obsolete code, configuration, dependencies and duplicate
+  tooling over adding replacements. Reuse native capabilities and existing
+  code; justify each new dependency or abstraction against a current need.
+- Keep issues concise: Problem, Change, Acceptance criteria (normally under
+  150 words, excluding essential links, decisions and handover). Specify
+  outcomes, not speculative implementation steps. Consolidate overlaps and
+  explicitly cancel obsolete work rather than treating it as completed.
+- Keep PRs focused, independently deliverable and easy to review. Stack only
+  genuine dependencies. Avoid unrelated refactors and metric-only changes.
+- Test observable behavior and material regressions, not implementation
+  details; remove redundant tests deliberately, never to evade a gate.
+  Run affected checks first and avoid duplicate CI work. Preserve required
+  checks, security, privacy, correctness and approval boundaries.
+- Block review on evidenced material defects or unmet acceptance criteria.
+  Defer worthwhile out-of-scope improvements; dismiss speculative or
+  stylistic objections. Do not expand a PR simply to satisfy review churn.
+- Prefer concise evidence links and one actionable handover over repeated
+  plans, checklists and status reports. Measure meaningful outcomes,
+  turnaround time, CI cost and complexity, not volume of code or tests.
+
+- Prioritize usable applications and fast affected-only CI; avoid building custom tooling when Nx or an existing shared tool suffices.
+
 ## Communication & Brevity
 
 - Keep responses brief unless the user asks for more detail.
