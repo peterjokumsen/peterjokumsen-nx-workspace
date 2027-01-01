@@ -1101,7 +1101,12 @@ test('CI report workflow pins ci-reporting v0.7.0 and publishes the site to GitH
   assert.match(report, /needs: guard/);
   assert.match(report, /needs\.guard\.outputs\.allow_report == 'true'/);
   assert.doesNotMatch(report, /\n    concurrency:/);
-  assert.match(report, /existing_site_artifact_name:/);
+  assert.match(report, /site_artifact_name: ci-report-site-nightly/);
+  assert.match(
+    report,
+    /existing_site_artifact_name:.*'ci-report-site-nightly' \|\| ''/,
+  );
+  assert.doesNotMatch(report, /'ci-report-site' \|\| ''/);
   assert.match(report, /discover_existing_site:/);
   assert.match(report, /retain_visual_evidence: 'true'/);
   assert.match(report, /max_retained_projects: '50'/);

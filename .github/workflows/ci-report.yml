@@ -92,7 +92,10 @@ jobs:
       ci_report_version: v0.7.0
       artifact_retention_days: '14'
       trusted_branch: main
-      existing_site_artifact_name: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && 'ci-report-site' || '' }}
+      # Fresh snapshot name avoids restoring the legacy ci-report-site artifact,
+      # which contains PR content and is rejected fail-closed by ci-reporting v0.7.0.
+      site_artifact_name: ci-report-site-nightly
+      existing_site_artifact_name: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && 'ci-report-site-nightly' || '' }}
       discover_existing_site: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && 'true' || 'false' }}
       retain_visual_evidence: 'true'
       max_retained_projects: '50'
