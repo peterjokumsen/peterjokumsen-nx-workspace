@@ -119,6 +119,19 @@ test('CI preserves required check identities and exactly seven repository lint c
   assert.match(lint, /GITHUB_STEP_SUMMARY/);
   assert.match(lint, /::error title=Repository check failed::/);
   assert.match(lint, /No secret-scan details are copied into this summary/);
+  assert.match(
+    ci,
+    /ACTIONLINT_COMMIT: '644076a59742c2d1540ebd4686eab3c308f0e562'/,
+  );
+  assert.match(
+    ci,
+    /actions\/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5/,
+  );
+  assert.match(ci, /codeload\.github\.com\/vvoland\/actionlint\/tar\.gz/);
+  assert.doesNotMatch(
+    ci,
+    /rhysd\/actionlint\/releases\/download\/v\$\{ACTIONLINT_VERSION\}/,
+  );
 });
 
 test('affected discovery is fail-closed, calculated once and CI opt-in E2E is target-driven', () => {
