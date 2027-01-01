@@ -9,7 +9,6 @@ This file is the mandatory entry point for coding agents. It links to
 authoritative playbooks and repository rules rather than duplicating their
 instructions.
 
-
 ## Simplification-first delivery
 
 - Deliver the smallest practical change with demonstrable user, operational,
