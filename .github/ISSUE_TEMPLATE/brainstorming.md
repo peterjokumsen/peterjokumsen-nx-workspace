@@ -7,6 +7,7 @@ assignees: ''
 ---
 
 ## Ideas
+
 <!-- Keep it brief. Record ideas or questions. -->
 
 <!-- Convert selected ideas into small-to-medium work issues before implementation. -->
