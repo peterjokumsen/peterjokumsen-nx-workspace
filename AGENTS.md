@@ -16,10 +16,14 @@ instructions.
 - Prefer deleting obsolete code, configuration, dependencies and duplicate
   tooling over adding replacements. Reuse native capabilities and existing
   code; justify each new dependency or abstraction against a current need.
-- Keep issues concise: Problem, Change, Acceptance criteria (normally under
-  150 words, excluding essential links, decisions and handover). Specify
-  outcomes, not speculative implementation steps. Consolidate overlaps and
-  explicitly cancel obsolete work rather than treating it as completed.
+- All actionable work issues use [the work issue template](.github/ISSUE_TEMPLATE/work.md):
+  What's changing?, Why?, Acceptance Criteria, and optional Out of Scope.
+  Keep each issue small to medium, independently deliverable, and normally
+  under 150 words with 1–4 short, testable outcomes (excluding essential
+  references and handover). Split larger work before implementation.
+  Brainstorming, coordination, and intake may use other formats; convert
+  actionable ideas into scoped work issues before implementation. Consolidate
+  overlaps and explicitly cancel obsolete work rather than treating it as completed.
 - Keep PRs focused, independently deliverable and easy to review. Stack only
   genuine dependencies. Avoid unrelated refactors and metric-only changes.
 - Test observable behavior and material regressions, not implementation
